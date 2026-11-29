@@ -224,7 +224,7 @@ test('compact Radar remains a 48 by 48 glyph with accessible status; only expand
   assert.match(content,/Нет доступных ближайших публичных игр/);
   assert.doesNotMatch(content,/Закрыть игрока|Здесь показана доступная информация/);
   assert.match(players,/expanded && person && preview && safeInspection/);
-  assert.match(players,/liveRadarPreview\(safeInspection\.preview, person\.publicPlayerId, now\)/);
+  assert.match(players,/person && safeInspection\?\.preview && liveRadarPreview\(safeInspection\.preview, person\.publicPlayerId, now\)/);
   assert.match(players,/snapshot.detail === profileResult.detail/);
 });
 
@@ -706,9 +706,39 @@ test('#522 live preview and manual open retire on expiry, player change and inva
   assert.equal(openRadarPreviewGame(preview, 'peer', 'g1', { valid: () => valid }, now), null);
   assert.equal(openRadarPreviewGame(preview, 'other', 'g1', { valid: () => true }, now), null);
   assert.equal(openRadarPreviewGame(null, 'peer', 'g1', { valid: () => true }, now), null);
-  assert.match(players, /openRadarPreviewGame\(preview, person\.publicPlayerId, gameId, safeInspection\.context, now\)/);
+  assert.match(players, /person && safeInspection\?\.preview && liveRadarPreview\(safeInspection\.preview, person\.publicPlayerId, now\)/);
+  assert.match(players, /openRadarPreviewGame\(preview, person\.publicPlayerId, gameId, safeInspection\.context, Date\.now\(\)\)/);
   assert.match(players, /pathname: '\/games\/\[id\]'/);
   assert.equal(appVersionCode(), 57);
+});
+
+test('#522 started game drops alone; remaining future games and tap stay live until radar/authority expiry', async () => {
+  const { helpers } = await uiFunctions();
+  const now = Date.now();
+  const preview = parseRadarPreview(upcomingFixture(now, [
+    { id: 'soon', startsAt: instant(now + 1_000), endsAt: instant(now + 3_600_000) },
+    { id: 'later', startsAt: instant(now + 20_000), endsAt: instant(now + 3_620_000) },
+    { id: 'last', startsAt: instant(now + 40_000), endsAt: instant(now + 3_640_000) },
+  ]), 'peer', now);
+  assert.deepEqual(helpers.radarPreviewUpcoming(preview, 'peer', now).map(g => g.id), ['soon', 'later', 'last']);
+  const afterFirst = now + 1_001;
+  assert.equal(liveRadarPreview(preview, 'peer', afterFirst), true);
+  assert.deepEqual(helpers.radarPreviewUpcoming(preview, 'peer', afterFirst).map(g => g.id), ['later', 'last']);
+  assert.equal(openRadarPreviewGame(preview, 'peer', 'soon', { valid: () => true }, afterFirst), null);
+  assert.equal(openRadarPreviewGame(preview, 'peer', 'later', { valid: () => true }, afterFirst), 'later');
+  const afterSecond = Date.parse(preview.upcomingGames[1]!.startsAt);
+  assert.equal(liveRadarPreview(preview, 'peer', afterSecond), true);
+  assert.deepEqual(helpers.radarPreviewUpcoming(preview, 'peer', afterSecond).map(g => g.id), ['last']);
+  assert.equal(openRadarPreviewGame(preview, 'peer', 'later', { valid: () => true }, afterSecond), null);
+  assert.equal(openRadarPreviewGame(preview, 'peer', 'last', { valid: () => true }, afterSecond), 'last');
+  const radarExpired = Date.parse(preview.radar.validUntil);
+  assert.equal(liveRadarPreview(preview, 'peer', radarExpired), false);
+  assert.equal(helpers.radarPreviewUpcoming(preview, 'peer', radarExpired).length, 0);
+  assert.equal(openRadarPreviewGame(preview, 'peer', 'last', { valid: () => true }, radarExpired), null);
+  assert.equal(openRadarPreviewGame(preview, 'peer', 'last', { valid: () => false }, afterSecond), null);
+  const staleTick = afterFirst - 500;
+  assert.equal(openRadarPreviewGame(preview, 'peer', 'soon', { valid: () => true }, staleTick), 'soon');
+  assert.equal(openRadarPreviewGame(preview, 'peer', 'soon', { valid: () => true }, afterFirst), null);
 });
 
 function appVersionCode() {

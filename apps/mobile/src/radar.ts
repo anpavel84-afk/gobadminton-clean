@@ -141,12 +141,12 @@ export function parseRadarPreview(v: unknown, target: string, now: number): Unif
   return { player: { publicPlayerId: player.publicPlayerId, displayName: player.displayName, trainer: player.trainer, level: player.level, avatar: player.avatar, canRequestContact: bool(p.canRequestContact) },
     proximityBand: null, radar: radar(r.radar, now), upcomingGames: upcomingGames(r.upcomingGames, now) };
 }
-/** Render-time fence: identity, radar TTL and every admitted game still in the future. */
+/** Render-time fence: identity, proximity, length and radar TTL. Started games are filtered, not a whole-preview fail. */
 export function liveRadarPreview(preview: UnifiedPreview, target: string, now: number): boolean {
   if (preview.player.publicPlayerId !== target || preview.proximityBand !== null || preview.upcomingGames.length > 3) return false;
   if (!Number.isFinite(Date.parse(preview.radar.validUntil)) || Date.parse(preview.radar.validUntil) <= now) return false;
   for (const game of preview.upcomingGames) {
-    if (!Number.isFinite(Date.parse(game.startsAt)) || Date.parse(game.startsAt) <= now) return false;
+    if (!Number.isFinite(Date.parse(game.startsAt))) return false;
   }
   return true;
 }

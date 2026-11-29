@@ -45,9 +45,10 @@ export function playerDistance(preview: UnifiedPreview): string {
 export function radarContactAvailable(row: UnifiedRow, preview: UnifiedPreview | null, now = Date.now()): boolean {
   return row.player.canRequestContact === true && (!preview || preview.player.publicPlayerId === row.publicPlayerId && preview.player.canRequestContact === true && Date.parse(preview.radar.validUntil) > now);
 }
-/** Live preview games only; expired/mismatched schedule never reaches navigation. */
+/** Live preview games still in the future; started entries drop individually without retiring the preview. */
 export function radarPreviewUpcoming(preview: UnifiedPreview | null, target: string, now = Date.now()): UnifiedUpcomingGame[] {
-  return preview && liveRadarPreview(preview, target, now) ? preview.upcomingGames.slice(0, 3) : [];
+  if (!preview || !liveRadarPreview(preview, target, now)) return [];
+  return preview.upcomingGames.filter(game => Date.parse(game.startsAt) > now).slice(0, 3);
 }
 /** Fresh authorized detail only; the Radar proof remains the inspection/contact authority. */
 export async function loadExpandedPlayerInspection(coordinator: PlayersCoordinator, context: RadarContactContext, preview: UnifiedPreview,
@@ -137,7 +138,7 @@ export default function Players() {
   const currentRows = mapOpen ? people : radarState.filterKey === key ? radarState.rows : [];
   const person = focused && selectedPerson && currentRows.includes(selectedPerson) && selectedPerson.radar && Date.parse(selectedPerson.radar.validUntil) > now ? selectedPerson : null;
   const safeInspection = person && inspection?.row === person && inspection.context.valid() ? inspection : null;
-  const preview = safeInspection?.preview && liveRadarPreview(safeInspection.preview, person.publicPlayerId, now) ? safeInspection.preview : null;
+  const preview = person && safeInspection?.preview && liveRadarPreview(safeInspection.preview, person.publicPlayerId, now) ? safeInspection.preview : null;
   useEffect(() => { setGamesView(false); }, [person?.publicPlayerId]);
   useEffect(() => { if (!expanded) setGamesView(false); }, [expanded]);
   useEffect(() => {
@@ -205,7 +206,7 @@ export default function Players() {
   const selectPerson = (row: UnifiedRow) => {setSelectedVenue(null);setExpanded(false);setGamesView(false);setSelectedPerson(row);};
   const openPreviewGame = (gameId: string) => {
     if (!person || !preview || !safeInspection) return;
-    const id = openRadarPreviewGame(preview, person.publicPlayerId, gameId, safeInspection.context, now);
+    const id = openRadarPreviewGame(preview, person.publicPlayerId, gameId, safeInspection.context, Date.now());
     if (id) router.push({ pathname: '/games/[id]', params: { id } });
   };
   const contact = async (row: UnifiedRow) => {
