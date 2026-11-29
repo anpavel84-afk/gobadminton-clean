@@ -14,6 +14,7 @@ import { canShareGame, deadline, formatLabel, gameTime, levelLabel, settlementLa
 import { canApply, dominantParticipation, participationLabels } from '../../src/participation.ts';
 import { GameChatEntryPanel } from '../../src/components/game-chat-entry.tsx';
 import { NativeGameComments } from '../../src/components/game-comments.tsx';
+import { NativeGameRecommendation } from '../../src/components/game-recommendation.tsx';
 import { GameCourtBookingPanel } from '../../src/components/game-court-booking.tsx';
 import { GameVenueCommunitySummaryPanel } from '../../src/components/game-venue-community-summary.tsx';
 import { PrivateGameVenueContactsPanel } from '../../src/components/private-game-venue-contacts.tsx';
@@ -51,6 +52,12 @@ export default function PublicGameDetails() {
       {canShareGame(game)
         ? <GameShare key={game.id} gameId={game.id} title="Поделиться" />
         : null}
+      <NativeGameRecommendation
+        gameId={game.id}
+        status={game.status}
+        visibility={game.visibility}
+        startsAt={game.startsAt}
+      />
       <PublicGameMedia key={game.id} game={game} />
       <View style={styles.card}>
         <Label accessibilityRole="header" style={styles.subtitle}>Когда и где</Label>

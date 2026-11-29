@@ -338,6 +338,19 @@ Status labels: **VERIFIED_SOURCE** (inspected code/docs), **GAP** (confirmed mis
 | Evidence | Source APK counter 57; `friendships*` owner/UI + API controller/OpenAPI nine-op NativeBearer + friends-s1 native journeys; focused `friendships.test.ts` + auth/entry `/friends`; twelve version pins |
 | Status | **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE** — #522 PARTIAL native friendship lifecycle; not VERIFIED_SOURCE / not device PASS / UAT=NOT_TESTED |
 
+## R-24 · Native public game recommendation to existing friend (#522 PARTIAL)
+
+| Field | Content |
+| --- | --- |
+| Authority | Accepted web `GameRecommendationButton` + `game-recommendations.ts`; existing FR-3A POST `/games/:id/recommendations` + GET `/me/game-recommendations` with narrow native principal admit (`requirePrincipalMutation` / `requirePrincipal`); same server eligibility/privacy/rate/idempotency/friendship authority; hide/withdraw remain cookie-only |
+| Entry | `/games/[id]` when displayed game is published+public+upcoming and social `gameRecommendations` capability permits |
+| Trigger | Explicit «Посоветовать другу» → accepted-friend picker → explicit «Отправить совет»; guest opens login return to canonical game path; never auto-send on open/login/return/foreground |
+| Expected | Advice ≠ invitation/seat; capability-off/guest/empty/error/disabled states; frozen UNKNOWN same-key hold; read-only sent-list refresh cannot settle UNKNOWN (empty/match/partial alike); explicit unlock → outstanding warning ack → only then a new deliberate command with new key; actor/game/session/view/foreground fences; stale unlock callbacks ignored |
+| Accessibility | Accepted-web Russian copy; existing Onest/theme/OutlineButton/Modal/48dp targets; large-text retained |
+| Non-scope | My Games received/sent redesign; messaging; hide/withdraw native actions; service/policy/migration; PROD; device/OTA/iOS completion; Mode B READY claim |
+| Evidence | Source APK counter 59 (unchanged); `game-recommendations*` client/coordinator/UI + controller/OpenAPI two-op NativeBearer + disposable native journeys; focused `game-recommendations.test.ts` |
+| Status | **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE** — #522 PARTIAL native public-game recommendation; not VERIFIED_SOURCE / not device PASS / UAT=NOT_TESTED / DATA_NOT_TESTED until bounded fixture |
+
 ## R-03 · MyGames invitations filter + in-card decisions (#522)
 
 | Field | Content |

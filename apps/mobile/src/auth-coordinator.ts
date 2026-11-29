@@ -20,6 +20,8 @@ import { GameCoverCoordinator, gameCoverMutationSucceeded } from './game-cover.t
 import { cloneDerivativeBytes } from './profile-avatar.ts';
 import { PrivateGameVenueContactsCoordinator } from './private-game-venue-contacts.ts';
 import { InvitationAuthoringCoordinator } from './invitation-authoring.ts';
+import { GameRecommendationsCoordinator } from './game-recommendations-coordinator.ts';
+import type { GameRecommendationPacket } from './game-recommendations.ts';
 import { MessagesCoordinator } from './messages-coordinator.ts';
 import { MessagesError } from './messages.ts';
 import { PlayersCoordinator, PlayersError } from './players.ts';
@@ -80,6 +82,7 @@ export class AuthCoordinator {
   readonly gameCover: GameCoverCoordinator;
   readonly privateGameVenueContacts: PrivateGameVenueContactsCoordinator;
   readonly invitationAuthoring: InvitationAuthoringCoordinator;
+  readonly gameRecommendations: GameRecommendationsCoordinator;
   readonly contact: ContactCoordinator;
   readonly safety: SafetyCoordinator;
   readonly postgame: PostgameCoordinator;
@@ -243,6 +246,21 @@ export class AuthCoordinator {
         }
         return deps.api.gameChat(access, gameId);
       }),
+    });
+    // Public game-detail «Посоветовать другу»: principal POST send + GET sent list; never auto-dispatch.
+    this.gameRecommendations = new GameRecommendationsCoordinator({
+      capabilities: actor => this.participationRead(access => deps.api.socialCapabilities(access), actor),
+      listFriends: (cursor, actor) => this.participationRead(
+        access => deps.api.listFriendships(access, 'accepted', cursor), actor,
+      ),
+      listSent: (cursor, actor) => this.participationRead(
+        access => deps.api.listGameRecommendations(access, 'sent', cursor), actor,
+      ),
+      send: (packet, permit) => this.participationRead(access => {
+        if (!permit()) throw new ParticipationError('stale');
+        return deps.api.sendGameRecommendation(access, packet);
+      }, packet.actor),
+      random: () => deps.random(),
     });
     // Private game-detail venue contacts: existing GET /games/:id bearer only; never via gameDetail() shared parser.
     // Surface/read permit rechecked after token await immediately before native-api.
@@ -474,6 +492,14 @@ export class AuthCoordinator {
     if (!permit()) throw new ParticipationError('stale');
     return this.deps.api.friendshipMutation(access, packet);
   }, packet.actor);
+  /** Closed game-recommendation ports share the existing private token and actor fences. */
+  listGameRecommendations = (view: 'sent' | 'received', cursor: string | null, actor: Actor) =>
+    this.participationRead(access => this.deps.api.listGameRecommendations(access, view, cursor), actor);
+  sendGameRecommendation = (packet: GameRecommendationPacket, permit: () => boolean) =>
+    this.participationRead(access => {
+      if (!permit()) throw new ParticipationError('stale');
+      return this.deps.api.sendGameRecommendation(access, packet);
+    }, packet.actor);
   /** Closed venue-only ports use the same actor/session/generation gate as participation. */
   communityOwn = (venueId: string, actor: Actor) => this.participationRead(access => this.deps.api.communityOwn(access, venueId), actor);
   communityComments = (query: CommunityQuery, actor: Actor) => this.participationRead(access => this.deps.api.communityComments(access, query), actor);
@@ -556,7 +582,9 @@ export class AuthCoordinator {
       this.gameChatEntry.setActor(actor);
       this.gameCover.setActor(actor);
       this.privateGameVenueContacts.setActor(actor);
-      this.invitationAuthoring.setActor(actor); this.contact.setActor(actor);
+      this.invitationAuthoring.setActor(actor);
+      this.gameRecommendations.setActor(actor);
+      this.contact.setActor(actor);
     }
     this.safety.setActor(this.snapshot.status === 'authenticated' ? actor : null);
     this.postgame.setActor(this.snapshot.status === 'authenticated' ? actor : null);
@@ -960,6 +988,7 @@ export class AuthCoordinator {
     if (forgetCreation) this.gameCover.forget();
     if (forgetCreation) this.privateGameVenueContacts.forget();
     if (forgetCreation) this.invitationAuthoring.forget();
+    if (forgetCreation) this.gameRecommendations.forget();
     if (forgetCreation) this.contact.forget();
     if (forgetCreation) this.safety.forget();
     if (forgetCreation) this.postgame.forget();
