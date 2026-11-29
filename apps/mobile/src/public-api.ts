@@ -25,9 +25,10 @@ export type PublicGame = Pick<Game, 'id' | 'title' | 'status' | 'visibility' | '
   'capacity' | 'confirmedCount' | 'externalReservedCount' | 'availablePlaces' |
   'cover' | 'formatKey' | 'levelRule' | 'settlement' | 'activityKind' | 'trainer' | 'trainingDescription'>;
 export type City = { id: string; nameRu: string; nameEn: string; countryCode: string; defaultTimezone: string };
-export type GameFilters = { day?: string; timezone?: string; activityKind?: 'all' | 'regular' | 'trainer_led' };
+export type GameFilters = { day?: string; timezone?: string; activityKind?: 'all' | 'regular' | 'trainer_led'; trainerRoleHandle?: string };
+const TRAINER_ROLE_HANDLE = /^[0-9a-f]{32}$/i;
 export function gamesResourceKey(cityId: string | null, filters: GameFilters = {}): string {
-  return JSON.stringify(['games', cityId, filters.day ?? '', filters.activityKind ?? 'all', filters.timezone ?? '']);
+  return JSON.stringify(['games', cityId, filters.day ?? '', filters.activityKind ?? 'all', filters.timezone ?? '', filters.trainerRoleHandle ?? '']);
 }
 export type GamePage = { items: PublicGame[]; nextCursor: string | null };
 export const API_ORIGIN = 'https://dev.gobadminton.ru';
@@ -188,8 +189,11 @@ export function createPublicApi(fetcher: typeof fetch = fetch, now: () => number
       if (day && (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(Date.parse(`${day}T00:00:00Z`))
         || new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) !== day || !zone(filters.timezone))) throw new PublicApiError('invalid');
       if (filters.activityKind && !['all', 'regular', 'trainer_led'].includes(filters.activityKind)) throw new PublicApiError('invalid');
+      const trainerRaw = filters.trainerRoleHandle;
+      if (trainerRaw !== undefined && !TRAINER_ROLE_HANDLE.test(trainerRaw)) throw new PublicApiError('invalid');
+      const trainerRoleHandle = trainerRaw ? trainerRaw.toLowerCase() : undefined;
       const { startsFrom, startsBefore } = futureDiscoveryBounds(day, filters.timezone ?? 'UTC', queryTime);
-      const query = `cityId=${encodeURIComponent(cityId)}&limit=20&startsFrom=${encodeURIComponent(startsFrom)}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}${startsBefore ? `&startsBefore=${encodeURIComponent(startsBefore)}` : ''}${filters.activityKind && filters.activityKind !== 'all' ? `&activityKind=${filters.activityKind}` : ''}`;
+      const query = `cityId=${encodeURIComponent(cityId)}&limit=20&startsFrom=${encodeURIComponent(startsFrom)}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}${startsBefore ? `&startsBefore=${encodeURIComponent(startsBefore)}` : ''}${filters.activityKind && filters.activityKind !== 'all' ? `&activityKind=${filters.activityKind}` : ''}${trainerRoleHandle ? `&trainerRoleHandle=${encodeURIComponent(trainerRoleHandle)}` : ''}`;
       const page = parsePage(await get(`/games?${query}`, signal));
       // Receipt time is authoritative: a delayed response can already be past.
       return { ...page, items: futureItems(page.items, now()) };

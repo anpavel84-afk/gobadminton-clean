@@ -57,9 +57,11 @@ export default function GamesMap() {
   },[routeKey]);
   const returnToList = useCallback(() => {
     if (!context) {router.replace('/games');return;}
-    // A push keeps the mounted origin list and its resource/cursor/scroll owner intact.
-    if (context.origin === 'list' && router.canGoBack()) router.dismissTo(gamesRoute({...context,cityId:cityId || context.cityId,day,activity},'list'));
-    else router.replace('/games');
+    // List origin: dismissTo keeps the mounted list. Direct/external map: typed gamesRoute
+    // keeps trusted trainer + current city/day/activity/level; never trust external listOffset.
+    const next = {...context,cityId:cityId || context.cityId,day,activity,...(context.origin === 'list' ? {} : {listOffset:0})};
+    if (context.origin === 'list' && router.canGoBack()) router.dismissTo(gamesRoute(next,'list'));
+    else router.replace(gamesRoute(next,'list'));
   },[router,context,cityId,day,activity]);
   const back = useCallback(() => {
     const next = mapBack(overlay);
@@ -131,6 +133,7 @@ export default function GamesMap() {
               style={{maxWidth:'100%',minHeight:44,flexDirection:'row',alignItems:'center',gap:8,paddingVertical:8,paddingHorizontal:12,borderRadius:999,borderWidth:1,borderColor:colors.line,backgroundColor:colors.card}}>
               <DiscoveryIcon name="filter" /><Label style={{flexShrink:1,fontSize:14,lineHeight:20,fontWeight:'600'}}>Фильтры</Label>
             </Pressable>
+            {context?.trainer ? <Label accessibilityLiveRegion="polite" style={{maxWidth:'100%',paddingHorizontal:12,paddingVertical:8,borderRadius:12,borderWidth:1,borderColor:colors.line,backgroundColor:colors.card,fontSize:13,lineHeight:19,color:colors.secondary}}>Карта показывает все тренировки и игры выбранного города. Фильтр личного тренера действует в списке; при возврате к списку он сохранится.</Label> : null}
           </View>
           <RadarControls compact />
         </View>

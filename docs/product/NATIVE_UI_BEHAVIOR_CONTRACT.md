@@ -361,7 +361,7 @@ Status labels: **VERIFIED_SOURCE** (inspected code/docs), **GAP** (confirmed mis
 | Expected | Advice ≠ invitation/seat/participation; capability-off/prerequisite/guest/empty/error/sparse empty+cursor honest; UNKNOWN preserves exact original decision packet — read-only list refresh (including missing hidden received) never settles UNKNOWN; unlock → outstanding warning ack before new command; actor/session/view/foreground + exact packet fences; account switch/logout invalidate; no backend/deps/business-rule duplicates |
 | Accessibility | Accepted-web Russian copy; existing native My Games layout/tokens/OutlineButton; large-text/safe-area retained |
 | Non-scope | Changing participation/invitation logic; game-detail send coordinator redesign; PROD; device/OTA/iOS completion; Mode B READY claim |
-| Evidence | Source APK counter 60 unchanged; `my-game-recommendations*` coordinator/UI + hide/withdraw OpenAPI NativeBearer + disposable native hide/withdraw role/version/cookie fences; focused `my-game-recommendations.test.ts` |
+| Evidence | Source APK counter 61; `my-game-recommendations*` coordinator/UI + hide/withdraw OpenAPI NativeBearer + disposable native hide/withdraw role/version/cookie fences; focused `my-game-recommendations.test.ts` |
 | Status | **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE** — #522 PARTIAL native My Games recommendations; not VERIFIED_SOURCE / not device PASS / UAT=NOT_TESTED |
 
 ## R-03 · MyGames invitations filter + in-card decisions (#522)
@@ -466,6 +466,19 @@ Status labels: **VERIFIED_SOURCE** (inspected code/docs), **GAP** (confirmed mis
 | Non-scope | Catalog redesign; backend/deps; device/share-sheet/a11y proof; PROD; Mode B READY claim |
 | Evidence | Existing `presentation.test.ts` `canShareGame` cases; source wiring in `[id].tsx` + exported `GameShare` |
 | Status | **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE** — #522 PARTIAL detail share; not VERIFIED_SOURCE / not device PASS / UAT=NOT_TESTED |
+
+## G-02 · Specific-trainer public games catalog link (#522 PARTIAL)
+
+| Field | Content |
+| --- | --- |
+| Authority | Accepted web `GamesDiscoveryPage` `/games?trainer=<32hex>` + list `trainerRoleHandle` on `GET /v1/games`; map intentionally unsupported for trainer wire with honest list-only copy |
+| Entry | Trusted public native `/games` and `/games/map` route context — already-valid web link, not a trainer directory or profile CTA |
+| Trigger | External/public intent or in-app list↔map/back carrying optional `trainer` query |
+| Expected | Exact 32 hex (case-insensitive → lowercase); host/origin/encoding/scalar/duplicate guards unchanged; invalid length/non-hex/array/duplicate/injection fail-closed without untrusted list requests; list filter identity + paging/bookmark include trainer and do not mix trainers; city/day/activity/level preserved; copy «Тренировки выбранного тренера» + clear «Все тренировки» clears trainer only; map retains trainer in route context, does not send `trainerRoleHandle` into map games load, shows accepted honesty notice; back to list restores same trainer; no writes / backend / deps / URL-guard weakening |
+| Accessibility | Polite live region for trainer helper + map honesty; existing Discovery tokens/TextButton |
+| Non-scope | Trainer directory/profile button; map API/server changes; ordinary «С тренером» activity chip redesign; PROD; device/OTA/iOS; Mode B READY claim |
+| Evidence | Mobile unit `maps.test.ts` + `public-api.test.ts`; wiring in `maps.ts` / `public-api.ts` / `app/games/index.tsx` / `app/games/map.tsx` |
+| Status | **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE** — #522 PARTIAL native trainer-link parity; not VERIFIED_SOURCE / not device PASS / UAT=NOT_TESTED |
 
 ## P-07 · Own saved game-contact preference read/save/remove (#522 PARTIAL)
 

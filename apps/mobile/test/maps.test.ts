@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { URL } from 'node:url';
 import { adaptNativeStyle, closeVenueSheet, expandedVenueCreate, gamesContext, gamesRoute, loadMapSnapshot, loadNativeStyle, mapBack, mapControlBottom, mapDataKey, mapPackForCity, markerActivation, nativeMapCamera, nativeResource, publicGamesIntent, resolveMapSelection, retainedGamesOffset, validMapCamera, venueMarkerLabel, venueScheduleDays, venueSchedules, verifiedNativeStyle, visibleMapVenues } from '../src/maps.ts';
 import { appendUpcomingPage } from '../src/upcoming.ts';
@@ -146,6 +147,96 @@ test('typed Games query/list return and hierarchical Back retain only public con
   const publicMap=publicGamesIntent(`/games?view=map&cityId=${pack.cityId}&day=2026-11-20&activity=regular`)!;
   assert.equal(new URL(publicMap,'https://dev.gobadminton.ru').pathname,'/games/map');
 });
+
+test('#522 specific trainer link: trusted 32hex preserved across list/map/back; invalid fail-closed; bookmark does not mix trainers', () => {
+  const handle='A'.repeat(32), normalized='a'.repeat(32), other='b'.repeat(32);
+  const withTrainer=gamesContext({cityId:pack.cityId,day:'2026-11-20',activity:'all',level:'',trainer:handle,listOffset:'400',origin:'list'})!;
+  assert.equal(withTrainer.trainer,normalized);
+  const map=gamesRoute(withTrainer,'map');
+  assert.equal(map.params.trainer,normalized);
+  assert.deepEqual(gamesContext(map.params),withTrainer);
+  const list=gamesRoute(withTrainer,'list');
+  assert.equal(list.params.trainer,normalized);
+  assert.equal(list.params.activity,'all');
+  const key=gamesResourceKey(pack.cityId,{day:'2026-11-20',activityKind:'all',timezone:venue.timezone,trainerRoleHandle:normalized});
+  const otherKey=gamesResourceKey(pack.cityId,{day:'2026-11-20',activityKind:'all',timezone:venue.timezone,trainerRoleHandle:other});
+  assert.notEqual(key,otherKey);
+  assert.notEqual(key,gamesResourceKey(pack.cityId,{day:'2026-11-20',activityKind:'all',timezone:venue.timezone}));
+  const bookmark={context:withTrainer,resourceKey:key};
+  assert.equal(retainedGamesOffset(bookmark,withTrainer,key),400);
+  assert.equal(retainedGamesOffset(bookmark,{...withTrainer,trainer:other},key),null);
+  assert.equal(retainedGamesOffset(bookmark,{...withTrainer,trainer:undefined},key),null);
+  const intent=publicGamesIntent(`/games?trainer=${handle}&cityId=${pack.cityId}&day=2026-11-20`)!;
+  assert.match(intent,/trainer=a{32}/);
+  assert.equal(publicGamesIntent(`/games?trainer=${'x'.repeat(31)}`),'/games');
+  assert.equal(publicGamesIntent(`/games?trainer=${'g'.repeat(32)}`),'/games');
+  assert.equal(publicGamesIntent(`/games?trainer=${normalized}&trainer=${other}`),'/games');
+  assert.equal(gamesContext({trainer:[normalized]}),null);
+  assert.equal(gamesContext({trainer:`${normalized}/../evil`}),null);
+  assert.equal(gamesContext({trainer:''}),null);
+  const listSource=readFileSync(new URL('../app/games/index.tsx',import.meta.url),'utf8');
+  const mapSource=readFileSync(new URL('../app/games/map.tsx',import.meta.url),'utf8');
+  assert.match(listSource,/Тренировки выбранного тренера/);
+  assert.match(listSource,/Все тренировки/);
+  assert.match(listSource,/trainerRoleHandle: trainer/);
+  assert.match(mapSource,/Карта показывает все тренировки и игры выбранного города/);
+  assert.doesNotMatch(mapSource,/trainerRoleHandle/);
+  assert.match(mapSource,/\.\.\.context,cityId:cityId \|\| context\.cityId,day,activity/);
+  assert.match(mapSource,/context\.origin === 'list' \? \{\} : \{listOffset:0\}/);
+  assert.match(mapSource,/router\.replace\(gamesRoute\(next,'list'\)\)/);
+  assert.match(listSource,/setParams\(\{trainer:undefined,day,activity:activityKind,level\}\)/);
+});
+test('#522 QAFIX1: direct map trainer back uses typed gamesRoute; clearTrainer keeps changed local filters', async () => {
+  const {stripTypeScriptTypes}=await import('node:module');
+  const {runInNewContext}=await import('node:vm');
+  const listSource=readFileSync(new URL('../app/games/index.tsx',import.meta.url),'utf8');
+  const mapSource=readFileSync(new URL('../app/games/map.tsx',import.meta.url),'utf8');
+  const handle='a'.repeat(32);
+  // Direct trusted /games/map?trainer=… (external origin): К списку must not bare-replace /games.
+  const external=gamesContext({cityId:pack.cityId,day:'2026-11-20',activity:'regular',level:'1.5',trainer:handle,listOffset:'999',origin:'external'})!;
+  assert.equal(external.listOffset,999);
+  const replaces:unknown[]=[], dismissals:unknown[]=[];
+  const callback=mapSource.slice(mapSource.indexOf('  const returnToList ='),mapSource.indexOf('  const back ='))+'\nreturn returnToList;';
+  const returnToList=runInNewContext(stripTypeScriptTypes(`(function(){${callback}})()`),{
+    useCallback:(fn:unknown)=>fn,context:external,cityId:pack.cityId,day:'2026-11-21',activity:'trainer_led',gamesRoute,
+    router:{canGoBack:()=>true,dismissTo:(route:unknown)=>dismissals.push(route),replace:(route:unknown)=>replaces.push(route)},
+  }) as ()=>void;
+  returnToList();
+  assert.equal(dismissals.length,0);
+  assert.equal(replaces.length,1);
+  assert.deepEqual(JSON.parse(JSON.stringify(replaces[0])),gamesRoute({...external,day:'2026-11-21',activity:'trainer_led',listOffset:0},'list'));
+  assert.equal((replaces[0] as {params:Record<string,string>}).params.trainer,handle);
+  assert.equal((replaces[0] as {params:Record<string,string>}).params.level,'1.5');
+  assert.equal((replaces[0] as {params:Record<string,string>}).params.listOffset,'0');
+  assert.equal((replaces[0] as {params:Record<string,string>}).params.origin,'external');
+  // List-origin dismissTo path still preserves trainer + bookmark offset identity.
+  const fromList=gamesContext({cityId:pack.cityId,day:'2026-11-20',activity:'all',level:'',trainer:handle,listOffset:'400',origin:'list'})!;
+  const listReturns:unknown[]=[];
+  const listBack=runInNewContext(stripTypeScriptTypes(`(function(){${callback}})()`),{
+    useCallback:(fn:unknown)=>fn,context:fromList,cityId:pack.cityId,day:'2026-11-20',activity:'all',gamesRoute,
+    router:{canGoBack:()=>true,dismissTo:(route:unknown)=>listReturns.push(route),replace:(route:unknown)=>listReturns.push(['replace',route])},
+  }) as ()=>void;
+  listBack();
+  assert.deepEqual(JSON.parse(JSON.stringify(listReturns[0])),gamesRoute(fromList,'list'));
+  // Changed local filters then clear: owning callback must emit current day/activity/level and drop trainer only.
+  const emitted:Record<string,unknown>[]=[];
+  let trainerState=handle;
+  const clear=listSource.match(/const clearTrainer = (.+);/)![1]!;
+  const clearTrainer=runInNewContext(`(${stripTypeScriptTypes(clear)})`,{
+    setTrainer:(value:string)=>{trainerState=value;},
+    router:{setParams:(value:Record<string,unknown>)=>emitted.push(value)},
+    day:'2026-11-22',activityKind:'trainer_led',level:'2.0',
+  }) as ()=>void;
+  clearTrainer();
+  assert.equal(trainerState,'');
+  assert.equal(emitted.length,1);
+  assert.equal(emitted[0]!.day,'2026-11-22');
+  assert.equal(emitted[0]!.activity,'trainer_led');
+  assert.equal(emitted[0]!.level,'2.0');
+  assert.equal(emitted[0]!.trainer,undefined);
+  assert.equal('trainer' in emitted[0]!,true);
+  assert.equal(Object.hasOwn(emitted[0]!,'cityId'),false);
+});
 test('drag never activates selection; create requires expanded verified venue and remains a typed inert intent', () => {
   const activation=markerActivation();activation.start(0,0);activation.move(10,0);assert.equal(activation.allow(),false);
   activation.start(0,0);activation.move(2,0);assert.equal(activation.allow(),true);activation.cancel();assert.equal(activation.allow(),false);
@@ -167,7 +258,7 @@ test('owning Games handlers carry the current query/scroll into map and restore 
   const scroll=runInNewContext(`(${stripTypeScriptTypes(onScroll)})`,{listOffset,restoreOffset:{current:null}}) as (event:unknown)=>void;
   scroll({nativeEvent:{contentOffset:{y:735}}});assert.equal(listOffset.current,735);
   const open=listSource.match(/const openMap = (.+);/)![1]!;
-  const openMap=runInNewContext(`(${stripTypeScriptTypes(open)})`,{cityId:pack.cityId,day:context.day,activityKind:context.activity,level:'',listOffset,mapBookmark,key,gamesRoute,router:{push:(route:unknown)=>pushes.push(route)}}) as ()=>void;
+  const openMap=runInNewContext(`(${stripTypeScriptTypes(open)})`,{cityId:pack.cityId,day:context.day,activityKind:context.activity,level:'',trainer:'',listOffset,mapBookmark,key,gamesRoute,router:{push:(route:unknown)=>pushes.push(route)}}) as ()=>void;
   openMap();assert.equal(pushes.length,1);
   assert.equal(retainedGamesOffset(mapBookmark.current,context,key),735);
   assert.deepEqual(JSON.parse(JSON.stringify(pushes[0])),gamesRoute(context,'map'));
@@ -214,7 +305,7 @@ test('mounted useResource retains real second/third cursor pages and local scrol
   const first=hook(key,task);assert.strictEqual(first.resource,initial.resource);assert.equal(first.state.data?.nextCursor,'second');
   const listSource=readFileSync(new URL('../app/games/index.tsx',import.meta.url),'utf8');
   const moreSource=listSource.slice(listSource.indexOf('  const more ='),listSource.indexOf('  const selectCity ='))+'\nmore;';
-  const more=()=>runInNewContext(stripTypeScriptTypes(moreSource),{cityId:pack.cityId,key,day:filters.day,activityKind:filters.activityKind,timezone:venue.timezone,
+  const more=()=>runInNewContext(stripTypeScriptTypes(moreSource),{cityId:pack.cityId,key,listFilters:filters,
     state:first.resource.state,resource:first.resource,publicApi:api,appendUpcomingPage:(old:GamePage,page:GamePage)=>appendUpcomingPage(old,page,now)}) as ()=>void;
   more()();await new Promise(resolve=>setImmediate(resolve));more()();await new Promise(resolve=>setImmediate(resolve));
   const loaded=hook(key,task).state.data!;

@@ -1,3 +1,11 @@
+## #522 APK62 release metadata — source pending
+
+Native Android versionCode **62**, same package/owned DEV certificate. Specific trainer catalog-link parity source is pending independent QA/CI/DEV/binary. Previous APK61 phone published PARTIAL from `2f4e3005`, PR706, CI46298995190 7/7, DEV r46299881105-a1; physical device, iOS and signed OTA remain unfinished.
+
+## #522 native specific-trainer game catalog link parity (source only) · NATIVE62
+
+SOURCE ONLY (#522 Owner assignment `OWNER522_NATIVE_SPECIFIC_TRAINER_LINK62_QAFIX1`; revision `6e487db3…`; **versionCode 62 (Root release metadata already applied)** — source repair only; no binary/device/CI/DEV claims for 62). Accepted-web `/games?trainer=<32hex>` for ONE trainer preserved on native list/map/back: trusted route parse (exact 32hex, lowercase normalize, fail-closed invalid/array/duplicate/injection); list `GET /v1/games` via `trainerRoleHandle` only; resource key/paging/scroll bookmark include trainer; accepted copy «Тренировки выбранного тренера» / clear «Все тренировки» (clears trainer only, keeps current local filters); direct/external map «К списку»/Back uses typed `gamesRoute` with trainer+filters (list-origin dismissTo unchanged; no external offset trust); map keeps context but does not send trainer into map games query and shows honest list-only notice. No backend/deps/writes/URL-guard weakening; not a trainer-directory feature. Focused `maps.test.ts` + `public-api.test.ts`. Behavior contract G-02 **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE**. Device/OTA/iOS/UAT=NOT_TESTED; #522 remains PARTIAL; not READY/ACTIVE; not independent QA.
+
 ## #522 APK61 release metadata — source pending
 
 Native Android versionCode **61**, same package and owned DEV certificate. Numeric configuration/test pins updated by Root in one metadata commit before independent QA. New My Games recommendation source is NOT binary/device accepted. Previous APK60 is published PARTIAL from `7de7a480`, PR705, CI7/7 `46293863728`, DEV ACCEPTED `r46294816845-a1`; phone artifact SHA256 `d31e0ea2c6927389c4c1ebc456339d06735be4f22c041f0abca88c2d3dd44a99`. OTA/iOS/full parity remain unfinished.
