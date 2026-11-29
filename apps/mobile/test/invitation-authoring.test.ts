@@ -346,6 +346,7 @@ test('#522 APK45 source wiring: DM chooser, create opt-in (create retained; revo
   assert.match(authoring, /isGameOpenForInvitation/);
   assert.match(authoring, /invitationCreateWire/);
   assert.match(authoring, /releaseSurface/);
+  assert.match(authoring, /closeOwnedOrigin/);
   assert.match(authoring, /fresh\.id !== gameId/);
   assert.match(authoring, /permit:\s*\(\)\s*=>\s*boolean/);
   assert.match(authoring, /openNewContact/);
@@ -382,6 +383,15 @@ test('#522 APK45 source wiring: DM chooser, create opt-in (create retained; revo
   assert.match(editor, /kind: 'new-contact'/);
   assert.match(editor, /mayInviteFromDirectory/);
   assert.match(editor, /retireDirectoryInviteAuthority/);
+  // P2 QA address3: ownership-scoped lease release — never global close from first-contact host.
+  assert.match(editor, /closeOwnedOrigin/);
+  assert.match(editor, /inviteLeaseRef/);
+  assert.match(editor, /releaseOwnedInvite/);
+  assert.doesNotMatch(editor, /invitationAuthoring\.close\(\)/);
+  assert.match(editor, /type ComponentRef \} from 'react'/);
+  // UNKNOWN/progress recovery must render outside the loading-only branch.
+  assert.match(editor, /inviteRecovery/);
+  assert.ok(editor.indexOf('{inviteRecovery}') < editor.indexOf('Загружаем профиль'));
 
   const contact = read('../src/contact-coordinator.ts');
   assert.match(contact, /mayInviteFromDirectory/);
@@ -417,7 +427,7 @@ test('#522 APK45 source wiring: DM chooser, create opt-in (create retained; revo
 test('#522 directory first-contact: open/load do not send; explicit invite fresh version; cancel keeps surface clear', async () => {
   const viewGeneration = 7;
   const sent: InvitationCreatePacket[] = [];
-  let directoryOk = true;
+  const directoryOk = true;
   const owner = new InvitationAuthoringCoordinator({
     managed: async () => ({ items: [managed({ id: 'game-open' })], nextCursor: null }),
     game: async id => managed({ id, version: 11 }),
@@ -454,6 +464,80 @@ test('#522 directory first-contact: open/load do not send; explicit invite fresh
   owner.close();
   assert.equal(owner.getSnapshot().surface, null);
   assert.equal(sent.length, 2);
+});
+
+test('#522 address3: old new-contact lease cleanup cannot close newer DM surface; matching lease still retires', async () => {
+  const viewGeneration = 5;
+  const owner = new InvitationAuthoringCoordinator({
+    managed: async () => ({ items: [managed({ id: 'game-open' })], nextCursor: null }),
+    game: async id => managed({ id, version: 2 }),
+    send: async (packet, _a, permit) => {
+      if (!permit()) throw new ParticipationError('stale');
+      return inviteReceipt(packet.gameId, packet.peerId);
+    },
+    isPeerHeld: () => false,
+    mayInitialOrigin: () => true,
+  }, () => 'invite-key-lease-xxx', () => Date.parse('2026-11-24T10:00:00.000Z'));
+  owner.setActor(actor);
+  const oldLease = Object.freeze({ kind: 'new-contact' as const, peerId: peer, viewGeneration });
+  owner.openNewContact(peer, viewGeneration);
+  const oldGen = owner.getSnapshot().surface!.surfaceGen;
+  // Newer DM surface (production seam after navigating away from first-contact).
+  owner.open(conversationId, peer);
+  const dmGen = owner.getSnapshot().surface!.surfaceGen;
+  assert.notEqual(oldGen, dmGen);
+  assert.equal(owner.getSnapshot().surface?.origin.kind, 'direct');
+  // Blurred ContactEditor cleanup with captured first-contact lease must not global-close DM.
+  owner.closeOwnedOrigin(oldLease);
+  assert.equal(owner.getSnapshot().surface?.surfaceGen, dmGen);
+  assert.equal(owner.getSnapshot().surface?.origin.kind, 'direct');
+  // Stale other-peer / other-view leases are also no-ops against the live DM.
+  owner.closeOwnedOrigin({ kind: 'new-contact', peerId: 'other-peer', viewGeneration });
+  owner.closeOwnedOrigin({ kind: 'new-contact', peerId: peer, viewGeneration: viewGeneration + 1 });
+  assert.equal(owner.getSnapshot().surface?.surfaceGen, dmGen);
+  // Matching live new-contact lease still retires only that surface.
+  owner.openNewContact(peer, viewGeneration);
+  const ncGen = owner.getSnapshot().surface!.surfaceGen;
+  owner.closeOwnedOrigin(oldLease);
+  assert.equal(owner.getSnapshot().surface, null);
+  assert.notEqual(ncGen, dmGen);
+});
+
+test('#522 address3: UNKNOWN exact retry retained across directory retire→loading (no new-send authority)', async () => {
+  const viewGeneration = 4;
+  let phase: 'network' | 'ok' = 'network';
+  const sent: InvitationCreatePacket[] = [];
+  const owner = new InvitationAuthoringCoordinator({
+    managed: async () => ({ items: [managed({ id: 'game-open' })], nextCursor: null }),
+    game: async id => managed({ id, version: 2 }),
+    send: async (packet, _a, permit) => {
+      if (!permit()) throw new ParticipationError('stale');
+      sent.push(packet);
+      if (phase === 'network') throw new ParticipationError('network');
+      return inviteReceipt(packet.gameId, packet.peerId);
+    },
+    isPeerHeld: () => false,
+    mayInitialOrigin: origin => origin.kind === 'new-contact'
+      && origin.viewGeneration === viewGeneration && origin.peerId === peer,
+  }, () => 'invite-key-load-unk', () => Date.parse('2026-11-24T10:00:00.000Z'));
+  owner.setActor(actor);
+  owner.openNewContact(peer, viewGeneration);
+  await owner.load();
+  await owner.invite('game-open');
+  assert.equal(owner.getSnapshot().command?.status, 'unknown');
+  const key = owner.getSnapshot().command!.packet.key;
+  const body = owner.getSnapshot().command!.packet.body;
+  // Chooser close + lost directory permit (ContactCoordinator retire → loading) — packet stays.
+  owner.closeOwnedOrigin({ kind: 'new-contact', peerId: peer, viewGeneration });
+  assert.equal(owner.getSnapshot().surface, null);
+  assert.equal(owner.getSnapshot().command?.status, 'unknown');
+  assert.equal(owner.getSnapshot().command?.packet.peerId, peer);
+  // Exact retry does not require live directory-read / surface authority.
+  phase = 'ok';
+  await owner.retry();
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1]!.key, key);
+  assert.deepEqual(sent[1]!.body, body);
 });
 
 test('#522 directory first-contact: deferred fresh GET + permit retirement / same-target reopen → zero POST', async () => {

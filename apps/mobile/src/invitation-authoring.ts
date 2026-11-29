@@ -300,6 +300,17 @@ export class InvitationAuthoringCoordinator {
     this.close();
   };
 
+  /**
+   * Close live surface only while it still matches this origin lease.
+   * Blurred first-contact AppState/focus cleanup cannot tear down a newer
+   * DM / other-target / other-view surface (global close would).
+   */
+  closeOwnedOrigin = (origin: InvitationOrigin) => {
+    const surface = this.state.surface;
+    if (!surface || !sameInvitationOrigin(surface.origin, origin)) return;
+    this.close();
+  };
+
   /** Cancel chooser UI — returns to DM; keeps UNKNOWN packet and never auto-sends. */
   close = () => {
     this.surfaceSerial++;
