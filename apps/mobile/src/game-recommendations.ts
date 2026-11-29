@@ -37,6 +37,14 @@ export type GameRecommendationReceipt = {
   outcome: 'sent';
 };
 
+export type GameRecommendationDecisionReceipt = {
+  id: string;
+  version: number;
+  outcome: 'hidden' | 'withdrawn';
+};
+
+export type GameRecommendationDecisionAction = 'hide' | 'withdraw';
+
 export type RecommendableFriend = {
   friendshipId: string;
   publicPlayerId: string;
@@ -124,6 +132,19 @@ export function parseGameRecommendationReceipt(value: unknown): GameRecommendati
   return { id: r.id, version: r.version, outcome: 'sent' };
 }
 
+/** Terminal hide/withdraw receipt — exact outcome for the admitted action only. */
+export function parseGameRecommendationDecisionReceipt(
+  value: unknown,
+  action: GameRecommendationDecisionAction,
+): GameRecommendationDecisionReceipt {
+  const expected = action === 'hide' ? 'hidden' : 'withdrawn';
+  const r = record(value);
+  if (!validUuid(r.id) || typeof r.version !== 'number' || !Number.isInteger(r.version) || r.version < 1
+    || r.outcome !== expected) return invalid();
+  if ('friendshipId' in r || 'idempotencyKey' in r || 'recipient_hidden' in r) return invalid();
+  return { id: r.id, version: r.version, outcome: expected };
+}
+
 /** Product UI follows server gameRecommendations only. Do not override. */
 export function recommendationsUiEnabled(capabilities: SocialCapabilities | null | undefined): boolean {
   return Boolean(capabilities?.gameRecommendations);
@@ -195,6 +216,23 @@ export function sendGameRecommendationPath(gameId: string): string {
   return `/games/${encodeURIComponent(gameId)}/recommendations`;
 }
 
+export function hideGameRecommendationPath(id: string): string {
+  if (!validUuid(id)) return invalid();
+  return `/me/game-recommendations/${encodeURIComponent(id)}/hide`;
+}
+
+export function withdrawGameRecommendationPath(id: string): string {
+  if (!validUuid(id)) return invalid();
+  return `/me/game-recommendations/${encodeURIComponent(id)}/withdraw`;
+}
+
+export function recommendationDecisionPath(
+  id: string,
+  action: GameRecommendationDecisionAction,
+): string {
+  return action === 'hide' ? hideGameRecommendationPath(id) : withdrawGameRecommendationPath(id);
+}
+
 export function listGameRecommendationsPath(
   view: 'sent' | 'received',
   cursor: string | null = null,
@@ -232,6 +270,17 @@ export type GameRecommendationPacket = Readonly<{
   viewLease: number;
 }>;
 
+export type GameRecommendationDecisionPacket = Readonly<{
+  actor: Readonly<Actor>;
+  recommendationId: string;
+  action: GameRecommendationDecisionAction;
+  expectedVersion: number;
+  key: string;
+  path: string;
+  body: Readonly<{ expectedVersion: number }>;
+  viewLease: number;
+}>;
+
 /** Native closed path/body allowlist. Never serialize actor or extra caller fields. */
 export function recommendationWire(packet: GameRecommendationPacket) {
   if (typeof packet.key !== 'string' || /^[A-Za-z0-9_-]{8,128}$/.exec(packet.key)?.[0] !== packet.key) {
@@ -243,4 +292,42 @@ export function recommendationWire(packet: GameRecommendationPacket) {
     return invalid();
   }
   return { path: packet.path, body: { friendshipId: packet.friendshipId } };
+}
+
+/** Native closed hide/withdraw path/body — exact expectedVersion number only. */
+export function recommendationDecisionWire(packet: GameRecommendationDecisionPacket) {
+  if (typeof packet.key !== 'string' || /^[A-Za-z0-9_-]{8,128}$/.exec(packet.key)?.[0] !== packet.key) {
+    return invalid();
+  }
+  if (!validUuid(packet.recommendationId)) return invalid();
+  if (packet.action !== 'hide' && packet.action !== 'withdraw') return invalid();
+  if (typeof packet.expectedVersion !== 'number' || !Number.isInteger(packet.expectedVersion)
+    || packet.expectedVersion < 1 || packet.expectedVersion > 2147483647) return invalid();
+  if (packet.path !== recommendationDecisionPath(packet.recommendationId, packet.action)) return invalid();
+  if (packet.body.expectedVersion !== packet.expectedVersion || Object.keys(packet.body).length !== 1) {
+    return invalid();
+  }
+  return { path: packet.path, body: { expectedVersion: packet.expectedVersion } };
+}
+
+/**
+ * Attach received advice beside already-shown games; remainder stays in the compact list.
+ * Pure partition — does not invent rows or leak existence beyond loaded items.
+ */
+export function partitionReceivedRecommendations(
+  items: readonly GameRecommendation[],
+  gameIds: ReadonlySet<string>,
+): { attached: Map<string, GameRecommendation[]>; secondary: GameRecommendation[] } {
+  const attached = new Map<string, GameRecommendation[]>();
+  const secondary: GameRecommendation[] = [];
+  for (const item of items) {
+    if (gameIds.has(item.game.id)) {
+      const group = attached.get(item.game.id) ?? [];
+      group.push(item);
+      attached.set(item.game.id, group);
+    } else {
+      secondary.push(item);
+    }
+  }
+  return { attached, secondary };
 }

@@ -91,11 +91,11 @@ describe("FR-3A strict transport, role and current relationship policies",()=>{
     await expect(controller.send(request as never,reply as never,id)).rejects.toThrow("unknown commit");
     expect(reply.status).not.toHaveBeenCalled();
   });
-  it("list uses requirePrincipal; hide/withdraw remain cookie mutation",async()=>{
+  it("list uses requirePrincipal; hide/withdraw use requirePrincipalMutation",async()=>{
     const auth={
       requirePrincipal:vi.fn().mockResolvedValue({userId:a,sessionId:b}),
-      requireCookieMutation:vi.fn().mockResolvedValue({userId:a,sessionId:b}),
-      requirePrincipalMutation:vi.fn(),
+      requireCookieMutation:vi.fn(),
+      requirePrincipalMutation:vi.fn().mockResolvedValue({userId:a,sessionId:b}),
     };
     const list=vi.fn().mockResolvedValue({items:[],nextCursor:null,asOf:"2026-11-29T00:00:00.000Z"});
     const decide=vi.fn().mockResolvedValue({statusCode:200,body:{id,version:2,outcome:"hidden"}});
@@ -106,7 +106,8 @@ describe("FR-3A strict transport, role and current relationship policies",()=>{
     const reply={status:vi.fn()};
     expect(await controller.hide({headers:{"idempotency-key":"fr3a-synthetic-key-hide-1"},body:{expectedVersion:1}} as never,reply as never,id))
       .toEqual({id,version:2,outcome:"hidden"});
-    expect(auth.requireCookieMutation).toHaveBeenCalled();
-    expect(auth.requirePrincipalMutation).not.toHaveBeenCalled();
+    expect(auth.requirePrincipalMutation).toHaveBeenCalled();
+    expect(auth.requireCookieMutation).not.toHaveBeenCalled();
+    expect(decide).toHaveBeenCalledWith(a,b,"fr3a-synthetic-key-hide-1",id,"hide",{expectedVersion:1});
   });
 });

@@ -21,7 +21,10 @@ import { cloneDerivativeBytes } from './profile-avatar.ts';
 import { PrivateGameVenueContactsCoordinator } from './private-game-venue-contacts.ts';
 import { InvitationAuthoringCoordinator } from './invitation-authoring.ts';
 import { GameRecommendationsCoordinator } from './game-recommendations-coordinator.ts';
-import type { GameRecommendationPacket } from './game-recommendations.ts';
+import { MyGameRecommendationsCoordinator } from './my-game-recommendations-coordinator.ts';
+import type {
+  GameRecommendationDecisionPacket, GameRecommendationPacket,
+} from './game-recommendations.ts';
 import { MessagesCoordinator } from './messages-coordinator.ts';
 import { MessagesError } from './messages.ts';
 import { PlayersCoordinator, PlayersError } from './players.ts';
@@ -83,6 +86,7 @@ export class AuthCoordinator {
   readonly privateGameVenueContacts: PrivateGameVenueContactsCoordinator;
   readonly invitationAuthoring: InvitationAuthoringCoordinator;
   readonly gameRecommendations: GameRecommendationsCoordinator;
+  readonly myGameRecommendations: MyGameRecommendationsCoordinator;
   readonly contact: ContactCoordinator;
   readonly safety: SafetyCoordinator;
   readonly postgame: PostgameCoordinator;
@@ -259,6 +263,19 @@ export class AuthCoordinator {
       send: (packet, permit) => this.participationRead(access => {
         if (!permit()) throw new ParticipationError('stale');
         return deps.api.sendGameRecommendation(access, packet);
+      }, packet.actor),
+      random: () => deps.random(),
+    });
+    // My Games received/sent lists + explicit hide/withdraw — separate from detail send coordinator.
+    this.myGameRecommendations = new MyGameRecommendationsCoordinator({
+      capabilities: actor => this.participationRead(access => deps.api.socialCapabilities(access), actor),
+      ownProfile: actor => this.participationRead(access => deps.api.ownProfile(access), actor),
+      list: (view, cursor, actor) => this.participationRead(
+        access => deps.api.listGameRecommendations(access, view, cursor), actor,
+      ),
+      decide: (packet, permit) => this.participationRead(access => {
+        if (!permit()) throw new ParticipationError('stale');
+        return deps.api.decideGameRecommendation(access, packet);
       }, packet.actor),
       random: () => deps.random(),
     });
@@ -500,6 +517,11 @@ export class AuthCoordinator {
       if (!permit()) throw new ParticipationError('stale');
       return this.deps.api.sendGameRecommendation(access, packet);
     }, packet.actor);
+  decideGameRecommendation = (packet: GameRecommendationDecisionPacket, permit: () => boolean) =>
+    this.participationRead(access => {
+      if (!permit()) throw new ParticipationError('stale');
+      return this.deps.api.decideGameRecommendation(access, packet);
+    }, packet.actor);
   /** Closed venue-only ports use the same actor/session/generation gate as participation. */
   communityOwn = (venueId: string, actor: Actor) => this.participationRead(access => this.deps.api.communityOwn(access, venueId), actor);
   communityComments = (query: CommunityQuery, actor: Actor) => this.participationRead(access => this.deps.api.communityComments(access, query), actor);
@@ -584,6 +606,7 @@ export class AuthCoordinator {
       this.privateGameVenueContacts.setActor(actor);
       this.invitationAuthoring.setActor(actor);
       this.gameRecommendations.setActor(actor);
+      this.myGameRecommendations.setActor(actor);
       this.contact.setActor(actor);
     }
     this.safety.setActor(this.snapshot.status === 'authenticated' ? actor : null);
@@ -989,6 +1012,7 @@ export class AuthCoordinator {
     if (forgetCreation) this.privateGameVenueContacts.forget();
     if (forgetCreation) this.invitationAuthoring.forget();
     if (forgetCreation) this.gameRecommendations.forget();
+    if (forgetCreation) this.myGameRecommendations.forget();
     if (forgetCreation) this.contact.forget();
     if (forgetCreation) this.safety.forget();
     if (forgetCreation) this.postgame.forget();

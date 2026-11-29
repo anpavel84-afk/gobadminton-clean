@@ -35,10 +35,13 @@ import {
 } from './friendships.ts';
 import type { FriendshipPacket, FriendsTab } from './friendships.ts';
 import {
-  GameRecommendationError, listGameRecommendationsPath, parseGameRecommendationList,
-  parseGameRecommendationReceipt, recommendationWire, sendGameRecommendationPath,
+  GameRecommendationError, listGameRecommendationsPath, parseGameRecommendationDecisionReceipt,
+  parseGameRecommendationList, parseGameRecommendationReceipt, recommendationDecisionWire,
+  recommendationWire, sendGameRecommendationPath,
 } from './game-recommendations.ts';
-import type { GameRecommendationPacket } from './game-recommendations.ts';
+import type {
+  GameRecommendationDecisionPacket, GameRecommendationPacket,
+} from './game-recommendations.ts';
 import { RadarError, RADAR_WIRE, resultProof } from './radar.ts';
 import type { RadarRead, RadarCommand } from './radar.ts';
 import { SafetyError, parseSafetyReceipt, safetyWire } from './safety.ts';
@@ -185,8 +188,14 @@ export function createNativeApi(fetcher: typeof fetch = fetch) {
       throw new FriendshipError(error instanceof SyntaxError ? 'invalid' : 'network');
     } finally { clearTimeout(timeout); }
   }
-  async function recommendationRequest(path: string, access: string, packet?: GameRecommendationPacket) {
-    const wire = packet ? recommendationWire(packet) : null;
+  async function recommendationRequest(
+    path: string,
+    access: string,
+    packet?: GameRecommendationPacket | GameRecommendationDecisionPacket,
+  ) {
+    const wire = packet
+      ? ('action' in packet ? recommendationDecisionWire(packet) : recommendationWire(packet))
+      : null;
     if (wire && wire.path !== path) throw new GameRecommendationError('invalid');
     const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 15_000);
     try {
@@ -561,6 +570,13 @@ export function createNativeApi(fetcher: typeof fetch = fetch) {
       const wire = recommendationWire(packet);
       if (wire.path !== sendGameRecommendationPath(packet.gameId)) throw new GameRecommendationError('invalid');
       return parseGameRecommendationReceipt(await recommendationRequest(wire.path, access, packet));
+    },
+    decideGameRecommendation: async (access: string, packet: GameRecommendationDecisionPacket) => {
+      const wire = recommendationDecisionWire(packet);
+      return parseGameRecommendationDecisionReceipt(
+        await recommendationRequest(wire.path, access, packet),
+        packet.action,
+      );
     },
     radarRead: async (access: string, operation: RadarRead, previewKey: string) => {
       if (operation.kind === 'config') return radarRequest('/radar/config', 'GET', access);
