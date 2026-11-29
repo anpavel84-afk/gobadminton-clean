@@ -326,7 +326,7 @@ run("FR-3A protected recommendations — disposable synthetic PostGIS",()=>{
     await sessions.revokeSession(a.sessionId);expect((await send(a,g.id,f.friendshipId)).statusCode).toBe(401);
     expect((await inbox(a,"sent")).statusCode).toBe(401);
   });
-  it("native bearer POST send and GET sent share cookie records; hide stays cookie-only",async()=>{
+  it("native bearer POST send/GET/hide/withdraw share cookie records; role and version fences",async()=>{
     const f=await accepted(),g=await game(),tokenA=await nativeCredentials(a),tokenB=await nativeCredentials(b);
     const idem=key();
     const sent=await nativePost(tokenA.accessToken,`/v1/games/${g.id}/recommendations`,{friendshipId:f.friendshipId},idem);
@@ -349,28 +349,51 @@ run("FR-3A protected recommendations — disposable synthetic PostGIS",()=>{
     expect(nativeSent.json().items[0].id).toBe(cookieSent.json().items[0].id);
     const received=await nativeGet(tokenB.accessToken,"/v1/me/game-recommendations?view=received");
     expect(received.statusCode).toBe(200);expect(received.json().items).toHaveLength(1);
-    // Hide/withdraw stay cookie-only — bearer must not authenticate those routes.
-    expect((await nativePost(tokenB.accessToken,`/v1/me/game-recommendations/${receipt.id}/hide`,{expectedVersion:1})).statusCode).toBe(403);
-    expect((await action(b,receipt,"hide")).statusCode).toBe(200);
+    // Wrong role / stale version fail closed; cookie hide still works after principal opt-in.
+    expect((await nativePost(tokenA.accessToken,`/v1/me/game-recommendations/${receipt.id}/hide`,{expectedVersion:1})).statusCode).toBe(404);
+    expect((await nativePost(tokenB.accessToken,`/v1/me/game-recommendations/${receipt.id}/withdraw`,{expectedVersion:1})).statusCode).toBe(404);
+    expect((await nativePost(tokenB.accessToken,`/v1/me/game-recommendations/${receipt.id}/hide`,{expectedVersion:99})).statusCode).toBe(409);
+    const hideKey=key();
+    const hidden=await nativePost(tokenB.accessToken,`/v1/me/game-recommendations/${receipt.id}/hide`,{expectedVersion:1},hideKey);
+    expect(hidden.statusCode).toBe(200);
+    expect(hidden.json()).toEqual({id:receipt.id,version:2,outcome:"hidden"});
+    expect((await nativePost(tokenB.accessToken,`/v1/me/game-recommendations/${receipt.id}/hide`,{expectedVersion:1},hideKey)).json()).toEqual(hidden.json());
+    expect((await nativeGet(tokenB.accessToken,"/v1/me/game-recommendations?view=received")).json().items).toEqual([]);
+    const withdrawKey=key();
+    const withdrawn=await nativePost(tokenA.accessToken,`/v1/me/game-recommendations/${receipt.id}/withdraw`,{expectedVersion:2},withdrawKey);
+    expect(withdrawn.statusCode).toBe(200);
+    expect(withdrawn.json()).toEqual({id:receipt.id,version:3,outcome:"withdrawn"});
+    expect((await nativeGet(tokenA.accessToken,"/v1/me/game-recommendations?view=sent")).json().items[0].state).toBe("withdrawn");
+    // Cookie Origin/CSRF path remains for terminal actions on a fresh row.
+    // Reuse the already-accepted friendship — second accepted() for the same pair fails the fixture.
+    const g2=await game(),r2=(await send(a,g2.id,f.friendshipId)).json();
+    expect((await action(b,r2,"hide")).statusCode).toBe(200);
   });
   it("native malformed/revoked/mixed credentials fail closed without cookie fallback",async()=>{
     const f=await accepted(),g=await game(),credentials=await nativeCredentials(a);
     expect((await nativeGet("not-a-token","/v1/me/game-recommendations?view=sent")).statusCode).toBe(401);
     expect((await nativePost("not-a-token",`/v1/games/${g.id}/recommendations`,{friendshipId:f.friendshipId})).statusCode).toBe(401);
+    expect((await nativePost("not-a-token",`/v1/me/game-recommendations/${randomUUID()}/hide`,{expectedVersion:1})).statusCode).toBe(401);
     expect((await app.inject({method:"GET",url:"/v1/me/game-recommendations?view=sent",
       headers:{authorization:`Bearer ${credentials.accessToken}`,cookie:a.cookie}})).statusCode).toBe(403);
     expect((await app.inject({method:"POST",url:`/v1/games/${g.id}/recommendations`,payload:{friendshipId:f.friendshipId},
       headers:{authorization:`Bearer ${credentials.accessToken}`,cookie:a.cookie,"idempotency-key":key()}})).statusCode).toBe(403);
+    expect((await app.inject({method:"POST",url:`/v1/me/game-recommendations/${randomUUID()}/hide`,payload:{expectedVersion:1},
+      headers:{authorization:`Bearer ${credentials.accessToken}`,cookie:a.cookie,"idempotency-key":key()}})).statusCode).toBe(403);
     // Cookie POST still requires Origin+CSRF after principal opt-in.
     expect((await app.inject({method:"POST",url:`/v1/games/${g.id}/recommendations`,payload:{friendshipId:f.friendshipId},
+      headers:{cookie:a.cookie,"idempotency-key":key(),"x-csrf-token":a.csrfToken}})).statusCode).toBe(403);
+    expect((await app.inject({method:"POST",url:`/v1/me/game-recommendations/${randomUUID()}/withdraw`,payload:{expectedVersion:1},
       headers:{cookie:a.cookie,"idempotency-key":key(),"x-csrf-token":a.csrfToken}})).statusCode).toBe(403);
     await pool.query("UPDATE app_sessions SET revoked_at=clock_timestamp() WHERE id=$1",[credentials.sessionId]);
     expect((await nativeGet(credentials.accessToken,"/v1/me/game-recommendations?view=sent")).statusCode).toBe(401);
     expect((await nativePost(credentials.accessToken,`/v1/games/${g.id}/recommendations`,{friendshipId:f.friendshipId})).statusCode).toBe(401);
+    expect((await nativePost(credentials.accessToken,`/v1/me/game-recommendations/${randomUUID()}/withdraw`,{expectedVersion:1})).statusCode).toBe(401);
     const fresh=await nativeCredentials(a);
     await pool.query("UPDATE native_access_tokens SET expires_at=clock_timestamp()-interval '1 second' WHERE session_id=$1",
       [fresh.sessionId]);
     expect((await nativePost(fresh.accessToken,`/v1/games/${g.id}/recommendations`,{friendshipId:f.friendshipId})).statusCode).toBe(401);
+    expect((await nativePost(fresh.accessToken,`/v1/me/game-recommendations/${randomUUID()}/hide`,{expectedVersion:1})).statusCode).toBe(401);
     expect(await count(g.id)).toBe(0);
   });
   it("bounded rate limits do not charge duplicate sends; recipient cap is neutral 404",async()=>{

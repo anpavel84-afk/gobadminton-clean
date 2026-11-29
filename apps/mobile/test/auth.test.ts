@@ -3213,3 +3213,13 @@ test('#522 APK54 root: delayed token game safety permit yields zero POST after b
   assert.strictEqual(safety.getSnapshot().command?.packet, sendingPacket);
   assert.match(readFileSync(new URL('../src/auth-coordinator.ts', import.meta.url), 'utf8'), /mayDispatchGameSafety/);
 });
+
+test('#522 My Games recommendations owner is wired beside detail send coordinator', () => {
+  const source = readFileSync(new URL('../src/auth-coordinator.ts', import.meta.url), 'utf8');
+  assert.match(source, /readonly myGameRecommendations: MyGameRecommendationsCoordinator/);
+  assert.match(source, /decideGameRecommendation/);
+  assert.match(source, /this\.myGameRecommendations\.setActor\(actor\)/);
+  assert.match(source, /this\.myGameRecommendations\.forget\(\)/);
+  const api = readFileSync(new URL('../src/native-api.ts', import.meta.url), 'utf8');
+  assert.match(api, /decideGameRecommendation:/);
+});

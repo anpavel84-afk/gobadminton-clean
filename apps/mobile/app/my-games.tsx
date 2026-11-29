@@ -18,8 +18,14 @@ import {
 import { colors } from '../src/theme.ts';
 import { GameCard } from '../src/components/game-card.tsx';
 import { MyGameInvitations } from '../src/components/my-game-invitation.tsx';
+import {
+  MyGameRecommendationAttached, MyGameRecommendations,
+} from '../src/components/my-game-recommendations.tsx';
 import { PostgameSurface, CommandReview, ReminderActions, SourceNotice } from '../src/components/postgame.tsx';
 import { PrivateFeedbackHistoryEntry } from '../src/components/postgame-feedback.tsx';
+import { nativeAuth } from '../src/auth-runtime.ts';
+import { partitionReceivedRecommendations } from '../src/game-recommendations.ts';
+import type { GameRecommendation } from '../src/game-recommendations.ts';
 import { DiscoveryChip, ErrorState, Header, Label, Loading, OutlineButton, Page, PrimaryButton, TextButton, styles } from '../src/components/ui.tsx';
 const filters = [
   { value: 'all', label: 'Все' },
@@ -31,6 +37,11 @@ export default function MyGames() {
   const auth = useAuth(), router = useRouter(), owner = auth.postgame, participation = auth.participation;
   const s = useSyncExternalStore(owner.subscribe, owner.getSnapshot, owner.getSnapshot);
   const p = useSyncExternalStore(participation.subscribe, participation.getSnapshot, participation.getSnapshot);
+  const advice = useSyncExternalStore(
+    nativeAuth.myGameRecommendations.subscribe,
+    nativeAuth.myGameRecommendations.getSnapshot,
+    nativeAuth.myGameRecommendations.getSnapshot,
+  );
   const actor = auth.me?.id, session = auth.me?.session.id;
   const current = auth.status === 'authenticated' && s.actor?.actorId === actor && s.actor?.sessionId === session && p.actor?.actorId === actor;
   const [activeInvite, setActiveInvite] = useState<string | null>(null);
@@ -48,6 +59,11 @@ export default function MyGames() {
   const pendingPartial = Boolean(s.invitations.data?.nextCursor);
   const inviteBadge = s.invitations.status === 'ready' && pendingLoaded > 0
     ? `${pendingLoaded}${pendingPartial ? '+' : ''}` : null;
+  // Attach only to currently rendered hub cards; filtered-out advice stays in compact remainder.
+  const gameIds = new Set(rows.map(row => row.gameId));
+  const attachedAdvice = current
+    ? partitionReceivedRecommendations(advice.receivedItems, gameIds).attached
+    : new Map();
   const groups = [['upcoming', 'Предстоящие'], ['draft', 'Черновики'], ['past', 'История'], ['terminal', 'Завершённые заявки и отмены'], ['unknown', 'Дата недоступна']] as const;
   return <PostgameSurface><Page header={<Header />}>
     <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
@@ -85,14 +101,22 @@ export default function MyGames() {
           {!items.length && complete && (bucket === 'upcoming'
             ? <><Label>В этом фильтре нет предстоящих игр.</Label><OutlineButton title="Найти игру" onPress={() => router.push('/games')} /></>
             : <Label>В загруженных источниках история этого фильтра пуста.</Label>)}
-          {items.map(row => <OwnGame key={`${actor}:${session}:${row.gameId}`} row={row} activeInvite={activeInvite} onActiveInvite={setActiveInvite} />)}</View>;
+          {items.map(row => <OwnGame
+            key={`${actor}:${session}:${row.gameId}`}
+            row={row}
+            activeInvite={activeInvite}
+            onActiveInvite={setActiveInvite}
+            advice={attachedAdvice.get(row.gameId) ?? []}
+          />)}</View>;
       })}
       {s.invitations.data?.nextCursor && <TextButton title={s.invitations.status === 'loading' ? 'Загружаем…' : 'Показать ещё приглашения'} onPress={() => void owner.loadInvitations(true)} />}
       {s.own.data?.nextCursor && <TextButton title={s.own.status === 'loading' ? 'Загружаем…' : 'Показать ещё итоги'} onPress={() => void owner.loadOwn(true)} />}
       <TextButton title="Обновить мои игры" onPress={() => {
         void participation.loadOwn(); void participation.loadManaged();
         void owner.loadOwn(); void owner.loadReminders(); void owner.loadInvitations();
+        nativeAuth.myGameRecommendations.refresh();
       }} />
+      <MyGameRecommendations gameIds={gameIds} />
       <View style={{ gap: 8 }}>
         <Label accessibilityRole="header" style={{ fontSize: 20, fontWeight: '700' }}>Отзывы</Label>
         <PrivateFeedbackHistoryEntry />
@@ -119,8 +143,9 @@ function PublicOwnReviewsEntry({ onOpen }: { onOpen: () => void }) {
     <Label>Мои публичные отзывы о ролях</Label>
   </Pressable>;
 }
-function OwnGame({ row, activeInvite, onActiveInvite }: {
+function OwnGame({ row, activeInvite, onActiveInvite, advice }: {
   row: HubRow; activeInvite: string | null; onActiveInvite: (id: string | null) => void;
+  advice: GameRecommendation[];
 }) {
   const router = useRouter(), auth = useAuth(), owner = auth.participation;
   const p = useSyncExternalStore(owner.subscribe, owner.getSnapshot, owner.getSnapshot);
@@ -153,6 +178,7 @@ function OwnGame({ row, activeInvite, onActiveInvite }: {
         />
       </View>)}
       {row.invites.length > 0 ? <MyGameInvitations invitations={row.invites} activeId={activeInvite} onActive={onActiveInvite} /> : null}
+      {advice.length > 0 ? <MyGameRecommendationAttached gameId={row.gameId} items={advice} /> : null}
       {row.own.length === 0
         ? <TextButton title="Участники / Итоги" onPress={() => router.push({ pathname: '/my-games/[gameId]/results', params: { gameId: row.gameId } })} />
         : null}

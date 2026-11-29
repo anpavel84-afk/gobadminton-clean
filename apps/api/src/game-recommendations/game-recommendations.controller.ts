@@ -21,7 +21,8 @@ export class GameRecommendationsController {
     return this.recommendations.list(a.userId,a.sessionId,query);
   }
   private async decision(req:FastifyRequest,reply:FastifyReply,id:string,action:Action) {
-    const a=await this.auth.requireCookieMutation(req);
+    // Narrow native principal admit (same as send): cookie Origin/CSRF retained; bearer has no cookie fallback.
+    const a=await this.auth.requirePrincipalMutation(req);
     const result=await this.recommendations.decide(a.userId,a.sessionId,
       this.idempotency.requireKey(req.headers["idempotency-key"]),id,action,req.body);
     reply.status(result.statusCode);return result.body;
