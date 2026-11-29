@@ -153,6 +153,25 @@ test('decision paths/wire/receipt and received partition match web attach semant
   assert.equal(secondary[0]!.game.id, gameB);
 });
 
+test('filtered-out hub game recommendation stays reachable in secondary remainder', () => {
+  // My Games derives attachment IDs from rendered `rows`, not the full hub union.
+  const page = readFileSync(new URL('../app/my-games.tsx', import.meta.url), 'utf8');
+  assert.match(page, /new Set\(rows\.map\(row => row\.gameId\)\)/);
+  assert.doesNotMatch(page, /new Set\(all\.map\(row => row\.gameId\)\)/);
+  const visible = item(recId, gameA);
+  const filteredOut = item('40000000-0000-4000-8000-000000000004', gameB);
+  // Filter shows only gameA — advice for gameB must not attach (card not rendered).
+  const { attached, secondary } = partitionReceivedRecommendations(
+    [visible, filteredOut],
+    new Set([gameA]),
+  );
+  assert.equal(attached.get(gameA)?.[0]?.id, recId);
+  assert.equal(attached.has(gameB), false);
+  assert.equal(secondary.length, 1);
+  assert.equal(secondary[0]!.id, filteredOut.id);
+  assert.equal(secondary[0]!.game.id, gameB);
+});
+
 test('activate loads both lanes; capability-off and prerequisite stay honest', async () => {
   const { o, reads } = setup();
   await activateReady(o);
@@ -288,4 +307,22 @@ test('refusal clears command and reloads; late response after deactivate holds U
   await pending;
   // Surface deactivated mid-flight → hold UNKNOWN for same actor (no silent success paint).
   assert.equal(late.o.getSnapshot().command?.status, 'unknown');
+});
+
+test('mismatched decision receipt id holds UNKNOWN; does not clear command or announce success', async () => {
+  const foreignId = '40000000-0000-4000-8000-000000000099';
+  const { o, decisions } = setup({
+    received: [item(recId, gameA)],
+    decide: async () => ({ id: foreignId, version: 2, outcome: 'hidden' }),
+  });
+  await activateReady(o);
+  await o.hide(item(recId, gameA));
+  assert.equal(decisions.length, 1);
+  assert.equal(decisions[0]!.recommendationId, recId);
+  const snap = o.getSnapshot();
+  assert.equal(snap.command?.status, 'unknown');
+  assert.equal(snap.command?.packet.recommendationId, recId);
+  assert.equal(snap.command?.packet, decisions[0]);
+  assert.equal(snap.successNotice, null);
+  assert.equal(snap.notice, RECOMMENDATION_UNKNOWN_NOTICE);
 });

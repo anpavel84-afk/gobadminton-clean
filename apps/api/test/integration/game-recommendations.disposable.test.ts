@@ -365,7 +365,8 @@ run("FR-3A protected recommendations — disposable synthetic PostGIS",()=>{
     expect(withdrawn.json()).toEqual({id:receipt.id,version:3,outcome:"withdrawn"});
     expect((await nativeGet(tokenA.accessToken,"/v1/me/game-recommendations?view=sent")).json().items[0].state).toBe("withdrawn");
     // Cookie Origin/CSRF path remains for terminal actions on a fresh row.
-    const again=await accepted(),g2=await game(),r2=(await send(a,g2.id,again.friendshipId)).json();
+    // Reuse the already-accepted friendship — second accepted() for the same pair fails the fixture.
+    const g2=await game(),r2=(await send(a,g2.id,f.friendshipId)).json();
     expect((await action(b,r2,"hide")).statusCode).toBe(200);
   });
   it("native malformed/revoked/mixed credentials fail closed without cookie fallback",async()=>{

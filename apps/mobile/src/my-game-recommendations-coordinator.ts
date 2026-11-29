@@ -546,12 +546,17 @@ export class MyGameRecommendationsCoordinator {
       this.holdUnknown(packet);
     };
     try {
-      parseGameRecommendationDecisionReceipt(
+      const receipt = parseGameRecommendationDecisionReceipt(
         await this.port.decide(packet, () => valid()),
         packet.action,
       );
       if (!valid()) {
         holdIfStillOwner();
+        return;
+      }
+      // Well-shaped foreign id must not clear command / announce success — keep exact packet.
+      if (receipt.id !== packet.recommendationId) {
+        this.holdUnknown(packet);
         return;
       }
       // Success reloads lanes; never infers commit from a prior read.

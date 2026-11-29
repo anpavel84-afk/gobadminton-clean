@@ -59,7 +59,8 @@ export default function MyGames() {
   const pendingPartial = Boolean(s.invitations.data?.nextCursor);
   const inviteBadge = s.invitations.status === 'ready' && pendingLoaded > 0
     ? `${pendingLoaded}${pendingPartial ? '+' : ''}` : null;
-  const gameIds = new Set(all.map(row => row.gameId));
+  // Attach only to currently rendered hub cards; filtered-out advice stays in compact remainder.
+  const gameIds = new Set(rows.map(row => row.gameId));
   const attachedAdvice = current
     ? partitionReceivedRecommendations(advice.receivedItems, gameIds).attached
     : new Map();

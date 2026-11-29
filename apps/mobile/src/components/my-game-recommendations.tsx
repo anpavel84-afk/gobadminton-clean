@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
-import { AppState, View } from 'react-native';
+import { AppState, Pressable, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { nativeAuth } from '../auth-runtime.ts';
 import {
@@ -9,7 +9,21 @@ import type { GameRecommendation } from '../game-recommendations.ts';
 import type {
   MyGameRecommendationUnknownBind, MyGameRecommendationWarningBind,
 } from '../my-game-recommendations-coordinator.ts';
+import { colors } from '../theme.ts';
 import { Label, Loading, OutlineButton, TextButton, styles } from './ui.tsx';
+
+/** Ghost control — TextButton has no disabled; keep textButton look with a11y + callback guard. */
+function SoftTextButton({ title, onPress, disabled = false }: { title: string; onPress: () => void; disabled?: boolean }) {
+  return <Pressable
+    accessibilityRole="button"
+    accessibilityState={{ disabled }}
+    disabled={disabled}
+    onPress={() => { if (disabled) return; onPress(); }}
+    style={({ pressed }) => [styles.textButton, { opacity: disabled ? 0.5 : 1 }, !disabled && pressed && { backgroundColor: colors.paper }]}
+  >
+    <Label style={{ color: colors.ink, textAlign: 'center' }}>{title}</Label>
+  </Pressable>;
+}
 
 /**
  * Accepted-web My Games recommendations: received beside matching games + compact remainder;
@@ -183,7 +197,7 @@ export function MyGameRecommendations({ gameIds }: { gameIds: ReadonlySet<string
         {state.receivedStatus === 'error' ? (
           <View style={{ gap: 8 }}>
             <Label accessibilityRole="alert">Не удалось загрузить рекомендации</Label>
-            <TextButton title="Обновить" disabled={locked} onPress={() => owner.refresh()} />
+            <SoftTextButton title="Обновить" disabled={locked} onPress={() => owner.refresh()} />
           </View>
         ) : null}
         {receivedReady && state.receivedItems.length === 0 && !state.receivedNextCursor ? (
@@ -219,7 +233,7 @@ export function MyGameRecommendations({ gameIds }: { gameIds: ReadonlySet<string
       {state.sentStatus === 'error' ? (
         <View style={{ gap: 8 }}>
           <Label accessibilityRole="alert">Не удалось загрузить ваши советы</Label>
-          <TextButton title="Обновить" disabled={locked} onPress={() => owner.refresh()} />
+          <SoftTextButton title="Обновить" disabled={locked} onPress={() => owner.refresh()} />
         </View>
       ) : null}
       {state.sentStatus === 'ready' && state.sentItems.length === 0 && !state.sentNextCursor ? (
