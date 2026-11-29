@@ -15,9 +15,9 @@ import {
 } from '../src/game-recommendations.ts';
 import type { FriendshipView } from '../src/friendships.ts';
 
-test('APK59 recommendation source keeps versionCode and mounts on public game detail', () => {
+test('APK60 recommendation source keeps versionCode and mounts on public game detail', () => {
   const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
-  assert.equal(JSON.parse(read('../app.json')).expo.android.versionCode, 59);
+  assert.equal(JSON.parse(read('../app.json')).expo.android.versionCode, 60);
   const detail = read('../app/games/[id].tsx');
   assert.match(detail, /NativeGameRecommendation/);
   assert.match(detail, /Посоветовать другу|NativeGameRecommendation/);
