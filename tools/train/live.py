@@ -657,6 +657,36 @@ def item_eligible(item):
     return True, 'eligible'
 
 
+# GitHub issue comments REST page size. Issues with >100 comments (e.g. #522)
+# require page=2+ so later Owner admissions/HOLDs remain visible.
+COMMENTS_PER_PAGE = 100
+
+
+def fetch_issue_comments_paginated(number, gh_api_fn=None):
+    """Complete issue comment history via existing gh_api page loop.
+
+    Fail closed: any failed or malformed page raises LiveError before a partial
+    concatenation is returned. Callers must treat the raise as zero admission
+    for that issue — never scan an incomplete history.
+    """
+    api = gh_api_fn if gh_api_fn is not None else gh_api
+    all_comments = []
+    page = 1
+    while True:
+        path = (
+            f'repos/{REPO}/issues/{int(number)}/comments'
+            f'?per_page={COMMENTS_PER_PAGE}&page={page}'
+        )
+        # LiveError from gh_api propagates unchanged (comments_unreadable).
+        comments = api(path)
+        if not isinstance(comments, list):
+            raise LiveError('comments_invalid', f'page={page} non-list')
+        all_comments.extend(comments)
+        if len(comments) < COMMENTS_PER_PAGE:
+            return all_comments
+        page += 1
+
+
 def fetch_project_admissions(gh_api_fn=None, *, config=None, admit_comment=None,
                              extract_from_issue=None):
     """Canonical queue = Project projection ∩ Owner admission comments.
@@ -674,6 +704,7 @@ def fetch_project_admissions(gh_api_fn=None, *, config=None, admit_comment=None,
     admissions = []
     ordered = []
     holds = list(projection.get('holds') or [])
+    api = gh_api_fn if gh_api_fn is not None else gh_api
     for item in projection.get('items') or []:
         ok, why = item_eligible(item)
         ordered.append({
@@ -686,13 +717,14 @@ def fetch_project_admissions(gh_api_fn=None, *, config=None, admit_comment=None,
             continue
         number = int(item['issue'])
         # Owner admission comments freeze exact role/scope/acceptance.
+        # Paginate fully; incomplete/invalid history → zero admission for issue.
         try:
-            comments = gh_api(f'repos/{REPO}/issues/{number}/comments?per_page=100')
+            comments = fetch_issue_comments_paginated(number, gh_api_fn=api)
         except LiveError as err:
-            holds.append({'issue': number, 'reason': 'comments_unreadable:' + err.code})
-            continue
-        if not isinstance(comments, list):
-            holds.append({'issue': number, 'reason': 'comments_invalid'})
+            if err.code == 'comments_invalid':
+                holds.append({'issue': number, 'reason': 'comments_invalid'})
+            else:
+                holds.append({'issue': number, 'reason': 'comments_unreadable:' + err.code})
             continue
         issue = {
             'number': number, 'state': 'open' if str(item.get('state')).upper() == 'OPEN' else 'closed',
