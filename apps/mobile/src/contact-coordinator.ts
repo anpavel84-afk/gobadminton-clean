@@ -87,6 +87,48 @@ export class ContactCoordinator {
   private valid(actor: Actor, serial: number, target: string) {
     return serial === this.serial && sameActor(actor, this.snapshot.actor) && target === this.snapshot.target;
   }
+  /**
+   * Narrow ordinary-directory first-contact invitation permit.
+   * Not derived from ready alone, player presence, or a known publicPlayerId —
+   * requires confirmed directory origin (not Radar), matching actor/target/view,
+   * contact.state=none + canRequestContact, player canRequestContact, no first-message
+   * command, and no safety hold.
+   */
+  mayInviteFromDirectory = (
+    target: string,
+    expectedActor: Actor | null = this.snapshot.actor,
+    expectedView = this.snapshot.viewGeneration,
+  ): boolean => {
+    const s = this.snapshot;
+    if (expectedView !== s.viewGeneration) return false;
+    if (!s.actor || !sameActor(expectedActor, s.actor)) return false;
+    if (s.target !== target) return false;
+    if (this.radarEntry || this.radarContext) return false;
+    if (s.command) return false;
+    if (this.safetyPeers.has(target)) return false;
+    if (s.status !== 'ready') return false;
+    if (!s.contact || s.contact.state !== 'none' || s.contact.canRequestContact !== true) return false;
+    if (!s.player || s.player.publicPlayerId !== target || s.player.canRequestContact !== true) return false;
+    return true;
+  };
+  /**
+   * Retire ready first-contact projection (background / invite ABA) without clearing
+   * drafts or UNKNOWN first-message packets. Fresh openComposer required before new invite.
+   */
+  retireDirectoryInviteAuthority = () => {
+    if (!this.snapshot.target && this.snapshot.status === 'idle') return;
+    ++this.serial;
+    this.show({
+      viewGeneration: this.serial,
+      status: this.snapshot.target ? 'loading' : 'idle',
+      contact: null,
+      player: null,
+      conversation: null,
+      ...(this.snapshot.command
+        ? { command: { ...this.snapshot.command, status: 'unknown' }, notice: unknownNotice }
+        : { notice: null }),
+    });
+  };
   blur = () => {
     ++this.serial;
     this.show({ viewGeneration: this.serial, target: null, status: 'idle', contact: null, player: null, conversation: null,

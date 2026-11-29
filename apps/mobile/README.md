@@ -1,3 +1,11 @@
+## #522 APK59 release metadata — source pending
+
+Native Android versionCode **58→59**, same package and owned DEV certificate. Numeric configuration/test pins only; functional first-contact invitation source remains Cursor candidate `2a38a3a9` after independent QA findings on `065d9a34` (FAIL preserved). QA/CI/DEV/binary/device NOT_ACCEPTED for APK59 until actual receipts. APK58 published PARTIAL from `50710157`; no OTA, iOS or full-parity claim.
+
+## #522 directory first-contact invitation before first message (source only)
+
+SOURCE ONLY (#522 Owner assignment `OWNER522_FIRST_CONTACT_INVITATION_QA_ADDRESS4_SCOPED_PROGRESS` revision `acac1ecf…`; counter **59** unchanged). Accepted-web `NewContact` «Пригласить на игру» on native `/messages/new/[publicPlayerId]`: reuse single `InvitationAuthoringCoordinator` + `InvitationChooser` with distinct `new-contact` origin (no fake conversationId); `ContactCoordinator.mayInviteFromDirectory` gates ordinary-directory ready only (Radar ready/staged/pending first-message/safety refuse); post-token + post-fresh-GET origin permit; blur/background/retire ABA; UNKNOWN exact retry retained on first-contact screen. Address3 preserved: captured `closeOwnedOrigin` lease (never global `close`); actor/peer-scoped UNKNOWN outside loading. Address4: route-scoped outside progress via production `invitationRouteProgressLabel` / `invitationRouteUnknownOwned` (checking→live origin peer; sending→immutable packet peer/actor — A progress never paints on B); focus-owned AppState + lease capture so unfocused Stack hosts cannot openComposer/overwrite lease. Existing DM `direct` origin preserved. Behavior contract R-11b **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE**. Device/OTA/iOS/UAT=NOT_TESTED; #522 remains PARTIAL; not READY/ACTIVE; not independent QA.
+
 ## #522 APK58 release metadata — source pending
 
 Native Android versionCode **57→58**, same package and owned DEV certificate planned. Numeric configuration/test pins only; functional share source remains Cursor candidate `0bdf2038`. QA/CI/DEV/binary/device NOT_ACCEPTED for APK58 until actual receipts. APK57 remains published PARTIAL; no OTA, iOS or full-parity claim.

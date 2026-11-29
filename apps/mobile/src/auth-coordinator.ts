@@ -281,8 +281,9 @@ export class AuthCoordinator {
         },packet.actor);
       },
     },deps.random);
-    // DM peer invitation create: managed list + fresh game GET + POST create; Messages safety fence for held peers.
-    // Final actor/session + surface/peer/safety permit runs after token await, immediately before createInvitation.
+    // DM or directory first-contact invitation create: managed list + fresh game GET + POST create.
+    // Messages safety fence for held peers; new-contact also binds ContactCoordinator directory permit.
+    // Final actor/session + surface/peer/safety/origin permit runs after token await, immediately before createInvitation.
     this.invitationAuthoring = new InvitationAuthoringCoordinator({
       managed: cursor => this.participationRead(access => deps.api.managedGames(access, cursor)),
       game: id => this.participationRead(access => deps.api.gameDetail(access, id)),
@@ -291,6 +292,11 @@ export class AuthCoordinator {
         return deps.api.createInvitation(access, packet);
       }, authority),
       isPeerHeld: peerId => this.messages.isPeerSafetyHeld(peerId),
+      mayInitialOrigin: origin => {
+        if (origin.kind === 'direct') return true;
+        const contact = this.contact.getSnapshot();
+        return this.contact.mayInviteFromDirectory(origin.peerId, contact.actor, origin.viewGeneration);
+      },
     }, deps.random, this.now);
     this.safety = new SafetyCoordinator({
       send: (packet, authority, permit) => {

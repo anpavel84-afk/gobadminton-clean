@@ -475,8 +475,7 @@ export function NativeMessageThread({ resource }: { resource: MessageResource })
     </View>
     {/* Keep mounted while DM is invite-eligible so DiscoverySheet visible=false can restore inviteTrigger focus; lease still scoped to open(visible). */}
     {direct && !safetyHeld ? <InvitationChooser
-      conversationId={direct.id}
-      peerId={direct.peer.publicPlayerId}
+      origin={{ kind: 'direct', conversationId: direct.id, peerId: direct.peer.publicPlayerId }}
       visible={chooser}
       onClose={() => setChooser(false)}
       returnFocusRef={inviteTrigger}

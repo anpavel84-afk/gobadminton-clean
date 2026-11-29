@@ -165,9 +165,22 @@ Status labels: **VERIFIED_SOURCE** (inspected code/docs), **GAP** (confirmed mis
 | Trigger | Manual chooser open; managed-games load/retry with cursor/dedup/fence; explicit send after fresh game GET; UNKNOWN exact-packet retry; cancel returns same DM/draft |
 | Expected | Russian web copy; eligibility at action time (published/future start/open deadline); no fake seat reservation; blocked/safety-held peer cannot open/send; actor/session/surface fences; stale 409 refreshes list without auto-resend; success opens existing invitation detail only while surface remains intended; clear on logout/account switch |
 | Accessibility | Sheet title/hint; busy/UNKNOWN announced; return-focus to invite control; large-text/safe-area retained |
-| Non-scope | New-contact/Discovery/manager outgoing-list/recommendations; preferredGameId create-resume; PROD; device/OTA/iOS completion |
+| Non-scope | Discovery/manager outgoing-list/recommendations; preferredGameId create-resume; PROD; device/OTA/iOS completion (directory first-contact is R-11b) |
 | Evidence | Mobile unit `invitation-authoring.test.ts` / `auth.test.ts`; API `native-messages.foundation` create NativeBearer case; source APK counter 45 |
 | Status | **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE** — #522 PARTIAL native DM invite create; not VERIFIED_SOURCE / not device PASS / UAT=NOT_TESTED |
+
+## R-11b · Native directory first-contact game invitation before first message (#522 PARTIAL)
+
+| Field | Content |
+| --- | --- |
+| Authority | Accepted web `NewContact` «Пригласить на игру» + existing native `InvitationChooser` / `InvitationAuthoringCoordinator` root owner; `ContactCoordinator.mayInviteFromDirectory`; same `POST /games/:gameId/invitations` body `{inviteePublicPlayerId,expectedGameVersion}` |
+| Entry | Authenticated ordinary-directory `/messages/new/[publicPlayerId]` with contact.state=none, canRequestContact, no first-message command, no safety hold — not Radar ready/staged |
+| Trigger | Explicit chooser open (no auto message/invite); managed list + fresh game GET + explicit send; Cancel returns to composer keeping draft; UNKNOWN exact retry from first-contact screen after chooser close |
+| Expected | Distinct `new-contact` origin (no fake conversationId); origin/view/actor/safety rechecked after fresh GET and post-token; blur/background/target-actor change/first-message/retire ABA → zero new POST; first-contact cleanup/AppState release only the captured new-contact origin lease (`closeOwnedOrigin`) so a blurred Stack host cannot close a newer DM/other-target surface; AppState + lease capture are focus-owned (unfocused Stack host must not openComposer/overwrite lease); outside-chooser checking/sending progress is route-scoped to live origin peer (checking) or immutable packet peer/actor (sending) so peer A operation never paints on peer B; actor/peer-scoped UNKNOWN notice+exact retry remain visible while directory refresh is loading (retry needs no new-send/directory-read authority); late ACK does not navigate foreign/reopened surface; existing DM direct origin unchanged |
+| Accessibility | Same sheet copy/tokens as R-11; return-focus to invite control; busy/UNKNOWN outside chooser announced (including during directory loading, own route only) |
+| Non-scope | Radar invitation UX; discoveryProof on invite wire; API/versionCode/counter59 change; PROD; device/OTA/iOS |
+| Evidence | Mobile unit `invitation-authoring.test.ts` / `contact.test.ts` / `auth.test.ts`; reuse accepted API create NativeBearer evidence |
+| Status | **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE** — #522 PARTIAL directory first-contact invite source; not VERIFIED_SOURCE / not device PASS / UAT=NOT_TESTED / not READY/ACTIVE |
 
 ## R-12 · Native invitation detail manager revoke + Open game (#522 PARTIAL)
 
