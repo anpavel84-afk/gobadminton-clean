@@ -205,7 +205,8 @@ describe("WEB708 first-contact inbox refresh", () => {
     });
     await waitFor(() => {
       expect(inboxPanel().textContent).toContain(peer.displayName);
-      expect(inboxPanel().textContent).toContain("Привет из первого контакта");
+      expect(inboxPanel().querySelector(`a[href="/messages?conversation=${conversation.id}"]`)).toBeTruthy();
+      expect(inboxPanel().textContent).toContain("Запрос на общение");
     }, { timeout: 2000 });
 
     expect(transport.listInbox.mock.calls.length).toBeGreaterThan(callsBefore);
@@ -227,7 +228,7 @@ describe("WEB708 first-contact inbox refresh", () => {
       code: "PRIVATE_TEXT_CONTENT_REJECTED", title: "t", status: 422, type: "", requestId: "r1",
     } });
     fireEvent.click(send);
-    await waitFor(() => expect(screen.getByRole("status").textContent).toMatch(/не отправлено/i));
+    await waitFor(() => expect(screen.getByText("Сообщение не отправлено. Измените текст и попробуйте снова.")).toBeTruthy());
     expect(nav.push).not.toHaveBeenCalled();
     expect(transport.listInbox.mock.calls.length).toBe(callsAfterReady);
     expect(inboxPanel().textContent).toMatch(/Пока нет сообщений/);
@@ -277,7 +278,8 @@ describe("WEB708 first-contact inbox refresh", () => {
     await waitFor(() => {
       expect(inboxCalls).toBeGreaterThan(1);
       expect(inboxPanel().textContent).toContain(peer.displayName);
-      expect(inboxPanel().textContent).toContain("Привет из первого контакта");
+      expect(inboxPanel().querySelector(`a[href="/messages?conversation=${conversation.id}"]`)).toBeTruthy();
+      expect(inboxPanel().textContent).toContain("Запрос на общение");
     }, { timeout: 2000 });
   });
 });
