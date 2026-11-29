@@ -225,24 +225,29 @@ export async function loadNativeStyle(pack: CityMapPack, digest: ByteDigest, sig
   } finally { clearTimeout(timeout); signal.removeEventListener('abort',abort); }
 }
 
-export type GamesContext = { cityId?: string; day: string; activity: 'all' | 'regular' | 'trainer_led'; level: string; selectedVenue?: string; listOffset: number; origin: 'list' | 'external' };
+const TRAINER_ROLE_HANDLE = /^[0-9a-f]{32}$/i;
+export type GamesContext = { cityId?: string; day: string; activity: 'all' | 'regular' | 'trainer_led'; level: string; trainer?: string; selectedVenue?: string; listOffset: number; origin: 'list' | 'external' };
 export type RouteParams = Record<string, string | string[] | undefined>;
 export function gamesContext(params: RouteParams): GamesContext | null {
-  const allowed = ['view','cityId','day','activity','level','selectedVenue','listOffset','origin'];
+  const allowed = ['view','cityId','day','activity','level','trainer','selectedVenue','listOffset','origin'];
   if (Object.keys(params).some(key => !allowed.includes(key) || Array.isArray(params[key]) || typeof params[key] === 'string' && forbiddenUrlScalars(params[key] as string))) return null;
   const cityId = params.cityId as string | undefined, day = (params.day as string) ?? '', activity = (params.activity as string) ?? 'all';
   const selectedVenue = params.selectedVenue as string | undefined, level = (params.level as string) ?? '';
+  const trainerRaw = params.trainer as string | undefined;
   const offset = params.listOffset === undefined ? 0 : Number(params.listOffset);
   if (cityId !== undefined && !isVenueId(cityId) || selectedVenue !== undefined && !isVenueId(selectedVenue) ||
     day && (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(Date.parse(`${day}T00:00:00Z`)) || new Date(`${day}T00:00:00Z`).toISOString().slice(0,10) !== day) ||
     !['all','regular','trainer_led'].includes(activity) || level && !levelGuideSkillFor(level) ||
+    trainerRaw !== undefined && !TRAINER_ROLE_HANDLE.test(trainerRaw) ||
     !Number.isFinite(offset) || offset < 0 || offset > 10_000_000 || params.origin !== undefined && !['list','external'].includes(String(params.origin)) ||
     params.view !== undefined && !['map','list'].includes(String(params.view))) return null;
-  return { ...(cityId ? {cityId} : {}), day, activity: activity as GamesContext['activity'], level, ...(selectedVenue ? {selectedVenue} : {}), listOffset: offset, origin: params.origin === 'list' ? 'list' : 'external' };
+  const trainer = trainerRaw ? trainerRaw.toLowerCase() : undefined;
+  return { ...(cityId ? {cityId} : {}), day, activity: activity as GamesContext['activity'], level, ...(trainer ? {trainer} : {}), ...(selectedVenue ? {selectedVenue} : {}), listOffset: offset, origin: params.origin === 'list' ? 'list' : 'external' };
 }
 export function gamesRoute(context: GamesContext, view: 'list' | 'map'): { pathname: '/games' | '/games/map'; params: Record<string,string> } {
   return { pathname: view === 'map' ? '/games/map' : '/games', params: {
     ...(context.cityId ? {cityId:context.cityId} : {}), day: context.day, activity: context.activity, level: context.level,
+    ...(context.trainer ? {trainer:context.trainer} : {}),
     listOffset: String(context.listOffset), origin: context.origin, ...(view === 'map' && context.selectedVenue ? {selectedVenue:context.selectedVenue} : {}),
   } };
 }
@@ -253,6 +258,7 @@ export function retainedGamesOffset(bookmark:GamesListBookmark | null, context:G
   if (!bookmark || !context || context.origin !== 'list' || bookmark.resourceKey !== resourceKey) return null;
   const old = bookmark.context;
   return old.cityId === context.cityId && old.day === context.day && old.activity === context.activity && old.level === context.level
+    && old.trainer === context.trainer
     ? old.listOffset : null;
 }
 /** Only exact public Games links are adapted; auth callbacks keep their separate verified owner. */

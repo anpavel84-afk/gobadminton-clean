@@ -30,6 +30,7 @@ export default function GuestGames() {
   const [selectedDay, setSelectedDay] = useState(context?.day ?? '');
   const [activityKind, setActivityKind] = useState<NonNullable<GameFilters['activityKind']>>(context?.activity ?? 'all');
   const [level, setLevel] = useState(context?.level ?? '');
+  const [trainer, setTrainer] = useState(context?.trainer ?? '');
   const [sheet, setSheet] = useState<'day' | 'level' | null>(null);
   const [levelChoices, setLevelChoices] = useState(false), [help, setHelp] = useState(false);
   const filterTrigger = useRef<ComponentRef<typeof Pressable>>(null), dayTrigger = useRef<ComponentRef<typeof Pressable>>(null);
@@ -42,7 +43,7 @@ export default function GuestGames() {
     const next = gamesContext(params);
     if (!next) {router.replace('/games');return;}
     if (params.view === 'map') {router.replace(gamesRoute({...next,origin:'external'},'map'));return;}
-    setSelectedDay(next.day);setActivityKind(next.activity);setLevel(next.level);
+    setSelectedDay(next.day);setActivityKind(next.activity);setLevel(next.level);setTrainer(next.trainer ?? '');
     // POP_TO retains this route instance, resource, loaded pages and native list.
     // External offsets have no local bookmark. A changed query gets a fresh list.
     const offset = retainedGamesOffset(mapBookmark.current,next,key);
@@ -59,9 +60,10 @@ export default function GuestGames() {
     return () => clearTimeout(timer);
   }, [today, timezone]);
   useEffect(() => { if (day !== selectedDay) setSelectedDay(day); }, [day, selectedDay]);
-  const key = gamesResourceKey(cityId, { day, activityKind, timezone });
+  const listFilters: GameFilters = { day, activityKind, timezone, ...(trainer ? { trainerRoleHandle: trainer } : {}) };
+  const key = gamesResourceKey(cityId, listFilters);
   const gamesTask = useCallback((signal: AbortSignal): Promise<GamePage> => cityId
-    ? publicApi.games(cityId, undefined, signal, { day, activityKind, timezone }) : Promise.resolve({ items: [], nextCursor: null }), [cityId, day, activityKind, timezone]);
+    ? publicApi.games(cityId, undefined, signal, listFilters) : Promise.resolve({ items: [], nextCursor: null }), [cityId, day, activityKind, timezone, trainer]);
   const { state, retry, resource } = useResource(key, gamesTask);
   // The raw upcoming list/cursor stays owned by the resource. Level never changes its key/task.
   const items = useUpcomingItems(state.data?.items ?? noGames);
@@ -69,13 +71,15 @@ export default function GuestGames() {
   const more = () => {
     const cursor = state.data?.nextCursor;
     if (!cityId || !cursor || state.status === 'loading') return;
-    void resource.load(key, signal => publicApi.games(cityId, cursor, signal, { day, activityKind, timezone }), appendUpcomingPage);
+    void resource.load(key, signal => publicApi.games(cityId, cursor, signal, listFilters), appendUpcomingPage);
   };
   const selectCity = () => {router.setParams({cityId:undefined});router.push('/city');};
-  const openMap = () => {if (cityId) {const context = {cityId,day,activity:activityKind,level,listOffset:listOffset.current,origin:'list' as const};mapBookmark.current={context,resourceKey:key};router.push(gamesRoute(context,'map'));}};
+  const clearTrainer = () => {setTrainer('');router.setParams({trainer:undefined});};
+  const openMap = () => {if (cityId) {const context = {cityId,day,activity:activityKind,level,...(trainer ? {trainer} : {}),listOffset:listOffset.current,origin:'list' as const};mapBookmark.current={context,resourceKey:key};router.push(gamesRoute(context,'map'));}};
   const dayLabel = day ? discoveryDateLabel(day) : 'Все ближайшие';
   const skill = levelGuideSkillFor(level);
   const closeSheet = () => setSheet(null);
+  const filterActive = activityKind !== 'all' || Boolean(trainer);
   const emptySettled = !!city && state.status === 'ready' && !items.length;
   const mapEntry = (placement: 'inline' | 'floating') => city ? (
     <Pressable accessibilityRole="button" accessibilityLabel="Все игры на карте" onPress={openMap}
@@ -131,16 +135,20 @@ export default function GuestGames() {
               <Pressable accessibilityRole="button" accessibilityLabel="Обновить игры" accessibilityState={{ disabled: state.status === 'loading' }} disabled={state.status === 'loading'} onPress={retry} style={feed.iconButton}><DiscoveryIcon name="refresh" /></Pressable>
             </View>
           </View>
+          {trainer ? <Label accessibilityLiveRegion="polite" style={feed.body}>Тренировки выбранного тренера · {dayLabel}</Label> : null}
+          {trainer ? <TextButton title="Все тренировки" onPress={clearTrainer} /> : null}
           {level && <Label accessibilityLiveRegion="polite" style={feed.body}>Уровень {skill?.label} · только загруженные игры (ntrp v1)</Label>}
           {state.status === 'loading' && <Loading />}
           {state.status === 'error' && <ErrorState error={state.error} retry={state.data?.nextCursor ? more : retry} />}
           {state.status === 'ready' && !items.length && <View style={{ gap: 12, alignItems: 'flex-start' }} accessibilityLiveRegion="polite">
             <Label accessible={false} style={{ fontSize: 28, lineHeight: 32, fontWeight: '700', color: colors.purple }}>↗</Label>
-            <Label accessibilityRole="header" style={styles.subtitle}>{activityKind !== 'all' ? 'По этим условиям игр пока нет' : 'Пока нет игр'}</Label>
-            <Label style={feed.body}>{day ? 'Выберите другую дату или вернитесь ко всем ближайшим играм.' : activityKind !== 'all' ? 'Сбросьте фильтр активности или соберите свою игру.' : 'Соберите своих на площадке — создайте игру.'}</Label>
-            {activityKind !== 'all'
-              ? <TextButton title="Сбросить фильтр" onPress={() => setActivityKind('all')} />
-              : <PrimaryButton title="Создать игру" onPress={() => router.push('/games/create')} />}
+            <Label accessibilityRole="header" style={styles.subtitle}>{filterActive ? 'По этим условиям игр пока нет' : 'Пока нет игр'}</Label>
+            <Label style={feed.body}>{day ? 'Выберите другую дату или вернитесь ко всем ближайшим играм.' : filterActive ? 'Сбросьте фильтр активности или соберите свою игру.' : 'Соберите своих на площадке — создайте игру.'}</Label>
+            {trainer
+              ? <TextButton title="Все тренировки" onPress={clearTrainer} />
+              : activityKind !== 'all'
+                ? <TextButton title="Сбросить фильтр" onPress={() => setActivityKind('all')} />
+                : <PrimaryButton title="Создать игру" onPress={() => router.push('/games/create')} />}
             {mapEntry('inline')}
           </View>}
           {list.levelEmpty && <View style={styles.card} accessibilityLiveRegion="polite">

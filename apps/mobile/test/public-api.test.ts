@@ -140,6 +140,27 @@ test('real games query sends catalog-city selected-day bounds and activity while
   for (const bad of [{ day: '2026-02-30', timezone: 'Asia/Tokyo' }, { day: '2026-11-16' }, { day: '2026-11-16', timezone: 'bad-zone' }]) await assert.rejects(api.games('city', undefined, undefined, bad), PublicApiError);
   assert.equal(calls.length, 3);
 });
+
+test('#522 specific trainerRoleHandle: exact wire + identity/paging; invalid never requests', async () => {
+  const calls: URL[] = [];
+  const api = createPublicApi(async url => { calls.push(new URL(String(url))); return Response.json({ items: [], nextCursor: 'next' }); }, () => fixedNow);
+  const handle = 'A'.repeat(32), normalized = 'a'.repeat(32);
+  await api.games('city', undefined, undefined, { day: '2026-11-16', timezone: 'Asia/Tokyo', activityKind: 'all', trainerRoleHandle: handle });
+  assert.equal(calls[0]!.searchParams.get('trainerRoleHandle'), normalized);
+  assert.equal(calls[0]!.searchParams.has('activityKind'), false);
+  await api.games('city', 'page-2', undefined, { timezone: 'Asia/Tokyo', trainerRoleHandle: normalized });
+  assert.equal(calls[1]!.searchParams.get('cursor'), 'page-2');
+  assert.equal(calls[1]!.searchParams.get('trainerRoleHandle'), normalized);
+  for (const bad of ['', 'x'.repeat(31), 'g'.repeat(32), `${normalized}/x`, `${normalized},${normalized}`]) {
+    await assert.rejects(api.games('city', undefined, undefined, { trainerRoleHandle: bad }), PublicApiError);
+  }
+  assert.equal(calls.length, 2);
+  const base = gamesResourceKey('city', { day: '2026-11-16', timezone: 'Asia/Tokyo', activityKind: 'all' });
+  const keyed = gamesResourceKey('city', { day: '2026-11-16', timezone: 'Asia/Tokyo', activityKind: 'all', trainerRoleHandle: normalized });
+  assert.notEqual(base, keyed);
+  assert.notEqual(keyed, gamesResourceKey('city', { day: '2026-11-16', timezone: 'Asia/Tokyo', activityKind: 'all', trainerRoleHandle: 'b'.repeat(32) }));
+});
+
 test('day/activity changes reset loaded cursor and fence stale A→B→A pages; populated refresh replaces', async () => {
   const resource = new LatestResource<GamePage>();
   const a = { day: '2026-11-16', timezone: 'Europe/Moscow', activityKind: 'all' } as const;
