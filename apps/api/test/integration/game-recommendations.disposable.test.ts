@@ -7,6 +7,7 @@ import path from "node:path";
 import { Pool, type PoolClient } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { SESSION_COOKIE } from "../../src/auth/constants";
+import { NativeSessionService } from "../../src/auth/native-session.service";
 import { SessionService } from "../../src/auth/session.service";
 import { MutationRunner } from "../../src/common/mutation-runner.service";
 import { ProblemExceptionFilter } from "../../src/common/problem.filter";
@@ -19,7 +20,8 @@ import { VenuesModule } from "../../src/venues/venues.module";
 import { buildTestCoreModule } from "./test-core.module";
 
 const run=process.env.RUN_DB_INTEGRATION==="1"?describe:describe.skip;
-const origin="http://127.0.0.1:3001";
+const origin="https://localhost:3001";
+const nativeClientId="fr3a-recommendations-native-fixture";
 /** Dedicated local DB, or the exact existing ephemeral Actions recipe. No fallback. */
 function disposableUrl() {
   const raw=process.env.DATABASE_URL;
@@ -51,7 +53,7 @@ class ObservedPairs extends PairFenceService {
 type Actor={userId:string;publicPlayerId:string;sessionId:string;csrfToken:string;cookie:string};
 type Response=Awaited<ReturnType<NestFastifyApplication["inject"]>>;
 run("FR-3A protected recommendations — disposable synthetic PostGIS",()=>{
-  let app:NestFastifyApplication,pool:Pool,env:AppEnv,sessions:SessionService,runner:MutationRunner;
+  let app:NestFastifyApplication,pool:Pool,env:AppEnv,sessions:SessionService,native:NativeSessionService,runner:MutationRunner;
   let a:Actor,b:Actor,c:Actor;
   const pairs=new ObservedPairs();
   const migrations=path.resolve(__dirname,"../../migrations");
@@ -64,18 +66,22 @@ run("FR-3A protected recommendations — disposable synthetic PostGIS",()=>{
     // N-1 recommendations schema: migrations before 0041 only. Venue gallery 0045 is independent
     // additive (current venues API); applied after 0041 rollback proof so N-1 stays free of 0041.
     for(const file of (await readdir(migrations)).filter(f=>f.endsWith(".sql")&&f<"0041").sort()) await migrate(file);
-    env=loadEnv({NODE_ENV:"test",APP_ENV:"local",DATABASE_URL:databaseUrl,PUBLIC_API_ORIGIN:"http://127.0.0.1:3000",
-      PUBLIC_WEB_ORIGIN:origin,COOKIE_SECURE:"false",AUTH_PEPPER:"fr3a-synthetic-fixture-pepper-only",
+    env=loadEnv({NODE_ENV:"test",APP_ENV:"local",HOST:"127.0.0.1",DATABASE_URL:databaseUrl,
+      PUBLIC_API_ORIGIN:"https://localhost:3000",PUBLIC_WEB_ORIGIN:origin,
+      COOKIE_SECURE:"true",AUTH_PEPPER:"fr3a-synthetic-fixture-pepper-only",
       CONTENT_MODERATION_PROVIDER:"fake",CONTENT_MODERATION_FINGERPRINT_SECRET:"fr3a-synthetic-fingerprint-fixture-only",
       SOCIAL_DIRECTORY_ENABLED:"1",FRIENDS_INTERNAL_ENABLED:"1",FRIENDS_REQUEST_TTL_SECONDS:"120",
-      FRIENDS_RATE_WINDOW_SECONDS:"600",FRIENDS_SEND_LIMIT:"100",FRIENDS_RECEIVE_LIMIT:"100"});
+      FRIENDS_RATE_WINDOW_SECONDS:"600",FRIENDS_SEND_LIMIT:"100",FRIENDS_RECEIVE_LIMIT:"100",
+      NATIVE_AUTH_ENABLED:"1",
+      NATIVE_AUTH_CLIENTS_JSON:JSON.stringify([{clientId:nativeClientId,redirectUris:["https://app.example.test/auth/callback"]}])});
     // Test-only constructed environment: exercise existing local policy overlays without enabling Admin runtime.
     env.USER_RESTRICTIONS_INTERNAL_ENABLED=true;env.GAME_MODERATION_INTERNAL_ENABLED=true;
     const ref=await Test.createTestingModule({imports:[buildTestCoreModule(env,pool),GameRecommendationsModule,VenuesModule]})
       .overrideProvider(PairFenceService).useValue(pairs).compile();
     app=ref.createNestApplication<NestFastifyApplication>(new FastifyAdapter({logger:false}));
     await app.register(cookie);app.setGlobalPrefix("v1");app.useGlobalFilters(new ProblemExceptionFilter());
-    await app.init();await app.getHttpAdapter().getInstance().ready();sessions=ref.get(SessionService);runner=ref.get(MutationRunner);
+    await app.init();await app.getHttpAdapter().getInstance().ready();
+    sessions=ref.get(SessionService);native=ref.get(NativeSessionService);runner=ref.get(MutationRunner);
     // Current N app on N-1 schema: reads/capability empty and writes fail closed.
     const old=await actor("N-1 synthetic");
     expect((await get(old,"/v1/me/social-capabilities")).json().gameRecommendations).toBe(false);
@@ -95,11 +101,15 @@ run("FR-3A protected recommendations — disposable synthetic PostGIS",()=>{
     await migrate("0061_content_moderation_text.sql");
     await migrate("0062_content_moderation_comments.sql");
     await migrate("0065_moderation_venue_public_fields.sql");
-    expect((await pool.query("SELECT count(*)::int AS n FROM schema_migrations")).rows[0].n).toBe(45);
+    // Native bearer principal admissions need 0072 tables (families/access tokens).
+    // Applied after N-1/rollback proof — no production migration change.
+    await migrate("0072_native_auth_sessions.sql");
+    expect((await pool.query("SELECT count(*)::int AS n FROM schema_migrations")).rows[0].n).toBe(46);
     expect((await pool.query("SELECT 1 FROM schema_migrations WHERE id='0045_venue_gallery'")).rowCount).toBe(1);
     expect((await pool.query("SELECT 1 FROM schema_migrations WHERE id='0061_content_moderation_text'")).rowCount).toBe(1);
     expect((await pool.query("SELECT 1 FROM schema_migrations WHERE id='0062_content_moderation_comments'")).rowCount).toBe(1);
     expect((await pool.query("SELECT 1 FROM schema_migrations WHERE id='0065_moderation_venue_public_fields'")).rowCount).toBe(1);
+    expect((await pool.query("SELECT 1 FROM schema_migrations WHERE id='0072_native_auth_sessions'")).rowCount).toBe(1);
     // After 0041 + Friends admission, FR-3B capability follows friends eligibility.
     expect((await get(old,"/v1/me/social-capabilities")).json()).toEqual({
       friends:true,gameRecommendations:true,gameAttention:false,socialPush:false});
@@ -129,6 +139,19 @@ run("FR-3A protected recommendations — disposable synthetic PostGIS",()=>{
   function post(who:Actor,url:string,payload:unknown,idem=key()):Promise<Response>{return app.inject({method:"POST",url,
     payload:payload as object,headers:headers(who,idem)}) as Promise<Response>;}
   function get(who:Actor,url:string):Promise<Response>{return app.inject({method:"GET",url,headers:{cookie:who.cookie}}) as Promise<Response>;}
+  async function nativeCredentials(who:Actor) {
+    return native.transaction(async client => {
+      await client.query("SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE", [who.userId]);
+      return native.issue(client, who.userId, nativeClientId);
+    });
+  }
+  function nativeGet(token:string,url:string):Promise<Response> {
+    return app.inject({method:"GET",url,headers:{authorization:`Bearer ${token}`}}) as Promise<Response>;
+  }
+  function nativePost(token:string,url:string,payload:unknown,idem=key()):Promise<Response> {
+    return app.inject({method:"POST",url,payload:payload as object,
+      headers:{authorization:`Bearer ${token}`,"idempotency-key":idem}}) as Promise<Response>;
+  }
   async function accepted(from=a,to=b){
     const r=await post(from,"/v1/friend-requests",{targetPublicPlayerId:to.publicPlayerId});expect(r.statusCode).toBe(201);
     const decision=await post(to,`/v1/friend-requests/${r.json().requestId}/accept`,{expectedVersion:r.json().version});
@@ -302,6 +325,53 @@ run("FR-3A protected recommendations — disposable synthetic PostGIS",()=>{
     expect(await count(g.id)).toBe(0);
     await sessions.revokeSession(a.sessionId);expect((await send(a,g.id,f.friendshipId)).statusCode).toBe(401);
     expect((await inbox(a,"sent")).statusCode).toBe(401);
+  });
+  it("native bearer POST send and GET sent share cookie records; hide stays cookie-only",async()=>{
+    const f=await accepted(),g=await game(),tokenA=await nativeCredentials(a),tokenB=await nativeCredentials(b);
+    const idem=key();
+    const sent=await nativePost(tokenA.accessToken,`/v1/games/${g.id}/recommendations`,{friendshipId:f.friendshipId},idem);
+    expect(sent.statusCode).toBe(201);
+    expect(sent.headers["cache-control"]).toBe("no-store");
+    const receipt=sent.json() as Receipt;
+    expect(receipt).toEqual({id:expect.any(String),version:1,outcome:"sent"});
+    expect((await nativePost(tokenA.accessToken,`/v1/games/${g.id}/recommendations`,{friendshipId:f.friendshipId},idem)).json()).toEqual(receipt);
+    const duplicate=await nativePost(tokenA.accessToken,`/v1/games/${g.id}/recommendations`,{friendshipId:f.friendshipId});
+    expect(duplicate.statusCode).toBe(200);expect(duplicate.json()).toEqual(receipt);
+    const cookieSent=await inbox(a,"sent");
+    expect(cookieSent.statusCode).toBe(200);
+    expect(cookieSent.json().items).toHaveLength(1);
+    const nativeSent=await nativeGet(tokenA.accessToken,"/v1/me/game-recommendations?view=sent");
+    expect(nativeSent.statusCode).toBe(200);
+    expect(nativeSent.json().items).toHaveLength(1);
+    const item=nativeSent.json().items[0];
+    expect(Object.keys(item).sort()).toEqual(["createdAt","expiresAt","game","id","peer","state","version"]);
+    expect(item).not.toHaveProperty("friendshipId");
+    expect(nativeSent.json().items[0].id).toBe(cookieSent.json().items[0].id);
+    const received=await nativeGet(tokenB.accessToken,"/v1/me/game-recommendations?view=received");
+    expect(received.statusCode).toBe(200);expect(received.json().items).toHaveLength(1);
+    // Hide/withdraw stay cookie-only — bearer must not authenticate those routes.
+    expect((await nativePost(tokenB.accessToken,`/v1/me/game-recommendations/${receipt.id}/hide`,{expectedVersion:1})).statusCode).toBe(403);
+    expect((await action(b,receipt,"hide")).statusCode).toBe(200);
+  });
+  it("native malformed/revoked/mixed credentials fail closed without cookie fallback",async()=>{
+    const f=await accepted(),g=await game(),credentials=await nativeCredentials(a);
+    expect((await nativeGet("not-a-token","/v1/me/game-recommendations?view=sent")).statusCode).toBe(401);
+    expect((await nativePost("not-a-token",`/v1/games/${g.id}/recommendations`,{friendshipId:f.friendshipId})).statusCode).toBe(401);
+    expect((await app.inject({method:"GET",url:"/v1/me/game-recommendations?view=sent",
+      headers:{authorization:`Bearer ${credentials.accessToken}`,cookie:a.cookie}})).statusCode).toBe(403);
+    expect((await app.inject({method:"POST",url:`/v1/games/${g.id}/recommendations`,payload:{friendshipId:f.friendshipId},
+      headers:{authorization:`Bearer ${credentials.accessToken}`,cookie:a.cookie,"idempotency-key":key()}})).statusCode).toBe(403);
+    // Cookie POST still requires Origin+CSRF after principal opt-in.
+    expect((await app.inject({method:"POST",url:`/v1/games/${g.id}/recommendations`,payload:{friendshipId:f.friendshipId},
+      headers:{cookie:a.cookie,"idempotency-key":key(),"x-csrf-token":a.csrfToken}})).statusCode).toBe(403);
+    await pool.query("UPDATE app_sessions SET revoked_at=clock_timestamp() WHERE id=$1",[credentials.sessionId]);
+    expect((await nativeGet(credentials.accessToken,"/v1/me/game-recommendations?view=sent")).statusCode).toBe(401);
+    expect((await nativePost(credentials.accessToken,`/v1/games/${g.id}/recommendations`,{friendshipId:f.friendshipId})).statusCode).toBe(401);
+    const fresh=await nativeCredentials(a);
+    await pool.query("UPDATE native_access_tokens SET expires_at=clock_timestamp()-interval '1 second' WHERE session_id=$1",
+      [fresh.sessionId]);
+    expect((await nativePost(fresh.accessToken,`/v1/games/${g.id}/recommendations`,{friendshipId:f.friendshipId})).statusCode).toBe(401);
+    expect(await count(g.id)).toBe(0);
   });
   it("bounded rate limits do not charge duplicate sends; recipient cap is neutral 404",async()=>{
     const f=await accepted(),g=await game();env.FRIENDS_SEND_LIMIT=1;

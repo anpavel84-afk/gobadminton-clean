@@ -1,3 +1,11 @@
+## #522 APK60 release metadata — source pending
+
+Native Android versionCode **60**, same package and owned DEV certificate. Numeric configuration/test pins unchanged this slice; functional recommendation QA address3 on APK60 metadata base. QA/CI/DEV/binary/device NOT_ACCEPTED for APK60 until actual receipts. APK59 published PARTIAL from `48cda787`; no OTA, iOS or full-parity claim.
+
+## #522 APK60 native public game recommendation to existing friend (source only) · R-24
+
+SOURCE ONLY (#522 Owner assignment `OWNER522_NATIVE_GAME_RECOMMENDATION_QA_ADDRESS3`; revision `6dfad634…`; **versionCode 60 unchanged**). Addresses remaining QA: ineligible mid-send recovery focus + post-unlock warning remount on A; nonempty first sent page then later-page facts stay inspectable (no permanent first-3 window). Preserves prior fences: principal admit; capability + eligibility; UNKNOWN unlock; sparse next-page; neutral 200/201 copy; migration 0072; hide/withdraw cookie-only. Behavior contract R-24 **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE**. Device multi-actor UAT DATA_NOT_TESTED until bounded fixture; UAT=NOT_TESTED; #522 remains PARTIAL; not READY/ACTIVE; not independent QA.
+
 ## #522 APK59 release metadata — source pending
 
 Native Android versionCode **58→59**, same package and owned DEV certificate. Numeric configuration/test pins only; functional first-contact invitation source remains Cursor candidate `2a38a3a9` after independent QA findings on `065d9a34` (FAIL preserved). QA/CI/DEV/binary/device NOT_ACCEPTED for APK59 until actual receipts. APK58 published PARTIAL from `50710157`; no OTA, iOS or full-parity claim.

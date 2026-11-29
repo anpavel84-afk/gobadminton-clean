@@ -10,14 +10,14 @@ export class GameRecommendationsController {
     private readonly recommendations:GameRecommendationsService) {}
   @Post("games/:gameId/recommendations") @Header("Cache-Control","no-store")
   async send(@Req() req:FastifyRequest,@Res({passthrough:true}) reply:FastifyReply,@Param("gameId") id:string) {
-    const a=await this.auth.requireCookieMutation(req);
+    const a=await this.auth.requirePrincipalMutation(req);
     const result=await this.recommendations.send(a.userId,a.sessionId,
       this.idempotency.requireKey(req.headers["idempotency-key"]),id,req.body);
     reply.status(result.statusCode);return result.body;
   }
   @Get("me/game-recommendations") @Header("Cache-Control","no-store")
   async list(@Req() req:FastifyRequest,@Query() query:unknown) {
-    const a=await this.auth.requireSession(req);
+    const a=await this.auth.requirePrincipal(req);
     return this.recommendations.list(a.userId,a.sessionId,query);
   }
   private async decision(req:FastifyRequest,reply:FastifyReply,id:string,action:Action) {

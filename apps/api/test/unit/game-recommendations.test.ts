@@ -78,16 +78,35 @@ describe("FR-3A strict transport, role and current relationship policies",()=>{
     expect(send).not.toHaveBeenCalled();
   });
   it("preserves the authenticated actor, session and idempotency key; unknown outcome is no receipt",async()=>{
-    const auth={requireCookieMutation:vi.fn().mockResolvedValue({userId:a,sessionId:b})};
+    const auth={requirePrincipalMutation:vi.fn().mockResolvedValue({userId:a,sessionId:b})};
     const send=vi.fn().mockResolvedValue({statusCode:201,body:{id,version:1,outcome:"sent"}});
     const controller=new GameRecommendationsController(auth as never,new IdempotencyService({} as never,env),{send} as never);
     const body={friendshipId:id},reply={status:vi.fn()};
     const request={headers:{"idempotency-key":"fr3a-synthetic-key-12345"},body};
     expect(await controller.send(request as never,reply as never,id)).toEqual({id,version:1,outcome:"sent"});
+    expect(auth.requirePrincipalMutation).toHaveBeenCalled();
     expect(send).toHaveBeenCalledWith(a,b,"fr3a-synthetic-key-12345",id,body);
     expect(reply.status).toHaveBeenCalledWith(201);
     send.mockRejectedValue(new Error("unknown commit"));reply.status.mockClear();
     await expect(controller.send(request as never,reply as never,id)).rejects.toThrow("unknown commit");
     expect(reply.status).not.toHaveBeenCalled();
+  });
+  it("list uses requirePrincipal; hide/withdraw remain cookie mutation",async()=>{
+    const auth={
+      requirePrincipal:vi.fn().mockResolvedValue({userId:a,sessionId:b}),
+      requireCookieMutation:vi.fn().mockResolvedValue({userId:a,sessionId:b}),
+      requirePrincipalMutation:vi.fn(),
+    };
+    const list=vi.fn().mockResolvedValue({items:[],nextCursor:null,asOf:"2026-11-29T00:00:00.000Z"});
+    const decide=vi.fn().mockResolvedValue({statusCode:200,body:{id,version:2,outcome:"hidden"}});
+    const controller=new GameRecommendationsController(auth as never,new IdempotencyService({} as never,env),{list,decide} as never);
+    expect(await controller.list({headers:{}} as never,{view:"sent"})).toEqual({items:[],nextCursor:null,asOf:"2026-11-29T00:00:00.000Z"});
+    expect(auth.requirePrincipal).toHaveBeenCalled();
+    expect(list).toHaveBeenCalledWith(a,b,{view:"sent"});
+    const reply={status:vi.fn()};
+    expect(await controller.hide({headers:{"idempotency-key":"fr3a-synthetic-key-hide-1"},body:{expectedVersion:1}} as never,reply as never,id))
+      .toEqual({id,version:2,outcome:"hidden"});
+    expect(auth.requireCookieMutation).toHaveBeenCalled();
+    expect(auth.requirePrincipalMutation).not.toHaveBeenCalled();
   });
 });
