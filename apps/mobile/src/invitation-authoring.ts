@@ -117,6 +117,46 @@ export function sameInvitationOrigin(a: InvitationOrigin, b: InvitationOrigin): 
   return false;
 }
 
+/**
+ * Route-scoped outside-chooser progress for a first-contact host.
+ * Checking keys off the live surface origin (command may not exist yet);
+ * sending keys off the immutable packet peer/actor. Foreign peer → null.
+ */
+export function invitationRouteProgressLabel(
+  snap: Pick<InvitationAuthoringSnapshot, 'checking' | 'command' | 'surface' | 'actor'>,
+  peerId: string,
+  routeActor: Actor | null | undefined,
+): 'Проверяем игру…' | 'Отправляем…' | null {
+  if (!peerId) return null;
+  if (snap.checking) {
+    const origin = snap.surface?.origin;
+    if (!origin || origin.peerId !== peerId) return null;
+    if (routeActor && !sameActor(snap.actor, routeActor)) return null;
+    return 'Проверяем игру…';
+  }
+  const command = snap.command;
+  if (command?.status === 'sending') {
+    if (command.packet.peerId !== peerId) return null;
+    if (routeActor && command.packet.actor.actorId !== routeActor.actorId) return null;
+    return 'Отправляем…';
+  }
+  return null;
+}
+
+/** Actor/peer-scoped UNKNOWN — visible without live directory/send authority. */
+export function invitationRouteUnknownOwned(
+  snap: Pick<InvitationAuthoringSnapshot, 'command'>,
+  peerId: string,
+  routeActor: Actor | null | undefined,
+): boolean {
+  const command = snap.command;
+  return !!command
+    && command.status === 'unknown'
+    && !!peerId
+    && command.packet.peerId === peerId
+    && (!routeActor || command.packet.actor.actorId === routeActor.actorId);
+}
+
 export type InvitationSurface = Readonly<{
   origin: InvitationOrigin;
   surfaceGen: number;

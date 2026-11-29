@@ -9,6 +9,8 @@ import {
   invitationCreateWire,
   invitationEligibilityBlockReason,
   invitationEligibilityNotice,
+  invitationRouteProgressLabel,
+  invitationRouteUnknownOwned,
   isGameOpenForInvitation,
   nextInvitationEligibilityBoundary,
   type InvitationCreatePacket,
@@ -352,6 +354,8 @@ test('#522 APK45 source wiring: DM chooser, create opt-in (create retained; revo
   assert.match(authoring, /openNewContact/);
   assert.match(authoring, /kind: 'new-contact'/);
   assert.match(authoring, /mayInitialOrigin/);
+  assert.match(authoring, /invitationRouteProgressLabel/);
+  assert.match(authoring, /invitationRouteUnknownOwned/);
 
   const chooser = read('../src/components/invitation-chooser.tsx');
   assert.match(chooser, /Пригласить на игру/);
@@ -392,6 +396,11 @@ test('#522 APK45 source wiring: DM chooser, create opt-in (create retained; revo
   // UNKNOWN/progress recovery must render outside the loading-only branch.
   assert.match(editor, /inviteRecovery/);
   assert.ok(editor.indexOf('{inviteRecovery}') < editor.indexOf('Загружаем профиль'));
+  // Address4: ContactEditor consumes production route-scoped progress/UNKNOWN seam (not global busy).
+  assert.match(editor, /invitationRouteProgressLabel\(inviteAuthoring, target, state\.actor\)/);
+  assert.match(editor, /invitationRouteUnknownOwned\(inviteAuthoring, target, state\.actor\)/);
+  assert.match(editor, /useFocusEffect\(useCallback\(\(\) => \{[\s\S]*AppState\.addEventListener/);
+  assert.doesNotMatch(editor, /inviteAuthoring\.checking \? 'Проверяем игру…'/);
 
   const contact = read('../src/contact-coordinator.ts');
   assert.match(contact, /mayInviteFromDirectory/);
@@ -501,6 +510,79 @@ test('#522 address3: old new-contact lease cleanup cannot close newer DM surface
   owner.closeOwnedOrigin(oldLease);
   assert.equal(owner.getSnapshot().surface, null);
   assert.notEqual(ncGen, dmGen);
+});
+
+test('#522 address4: route-scoped progress seam — A pending not on B; own A under loading; UNKNOWN retry; actor fence', async () => {
+  const viewGeneration = 6;
+  const otherPeer = 'peer-public-B';
+  const gameGate = deferred<ReturnType<typeof managed>>();
+  const sendGate = deferred<GameInvitation>();
+  const owner = new InvitationAuthoringCoordinator({
+    managed: async () => ({ items: [managed({ id: 'game-open' })], nextCursor: null }),
+    game: async id => gameGate.promise.then(() => managed({ id, version: 2 })),
+    send: async (packet, _a, permit) => {
+      if (!permit()) throw new ParticipationError('stale');
+      return sendGate.promise;
+    },
+    isPeerHeld: () => false,
+    mayInitialOrigin: () => true,
+  }, () => 'invite-key-scope-xxx', () => Date.parse('2026-11-24T10:00:00.000Z'));
+  owner.setActor(actor);
+  owner.openNewContact(peer, viewGeneration);
+  await owner.load();
+  const invite = owner.invite('game-open');
+  await new Promise(r => setImmediate(r));
+  // Checking uses live surface origin — foreign first-contact B must show no progress.
+  assert.equal(owner.getSnapshot().checking, true);
+  assert.equal(invitationRouteProgressLabel(owner.getSnapshot(), peer, actor), 'Проверяем игру…');
+  assert.equal(invitationRouteProgressLabel(owner.getSnapshot(), otherPeer, actor), null);
+  // Own progress remains addressable while directory projection would be loading (same peer, actor present or not).
+  assert.equal(invitationRouteProgressLabel(owner.getSnapshot(), peer, null), 'Проверяем игру…');
+  assert.equal(invitationRouteProgressLabel(owner.getSnapshot(), peer, { actorId: 'B', sessionId: 'x', generation: 1 }), null);
+
+  gameGate.resolve(managed({ id: 'game-open', version: 2 }));
+  await new Promise(r => setImmediate(r));
+  assert.equal(owner.getSnapshot().command?.status, 'sending');
+  // Sending keys off immutable packet peer/actor — B still blank; own A still visible.
+  assert.equal(invitationRouteProgressLabel(owner.getSnapshot(), peer, actor), 'Отправляем…');
+  assert.equal(invitationRouteProgressLabel(owner.getSnapshot(), otherPeer, actor), null);
+  assert.equal(invitationRouteProgressLabel(owner.getSnapshot(), peer, null), 'Отправляем…');
+  assert.equal(invitationRouteProgressLabel(owner.getSnapshot(), peer, { actorId: 'B', sessionId: 'x', generation: 1 }), null);
+  sendGate.resolve(inviteReceipt('game-open', peer));
+  await invite;
+
+  // UNKNOWN via network reject — closed origin still owns retry for A; B does not.
+  const failOwner = new InvitationAuthoringCoordinator({
+    managed: async () => ({ items: [managed({ id: 'game-open' })], nextCursor: null }),
+    game: async id => managed({ id, version: 2 }),
+    send: async (_p, _a, permit) => {
+      if (!permit()) throw new ParticipationError('stale');
+      throw new ParticipationError('network');
+    },
+    isPeerHeld: () => false,
+    mayInitialOrigin: () => true,
+  }, () => 'invite-key-unk-scope', () => Date.parse('2026-11-24T10:00:00.000Z'));
+  failOwner.setActor(actor);
+  failOwner.openNewContact(peer, viewGeneration);
+  await failOwner.load();
+  await failOwner.invite('game-open');
+  assert.equal(failOwner.getSnapshot().command?.status, 'unknown');
+  failOwner.closeOwnedOrigin({ kind: 'new-contact', peerId: peer, viewGeneration });
+  assert.equal(failOwner.getSnapshot().surface, null);
+  assert.equal(invitationRouteUnknownOwned(failOwner.getSnapshot(), peer, actor), true);
+  assert.equal(invitationRouteUnknownOwned(failOwner.getSnapshot(), otherPeer, actor), false);
+  assert.equal(invitationRouteUnknownOwned(failOwner.getSnapshot(), peer, null), true);
+  assert.equal(invitationRouteUnknownOwned(failOwner.getSnapshot(), peer, { actorId: 'B', sessionId: 'x', generation: 1 }), false);
+  assert.equal(invitationRouteProgressLabel(failOwner.getSnapshot(), peer, actor), null);
+  // Actor replacement drops prior packet; route helper must not claim foreign UNKNOWN.
+  failOwner.setActor({ actorId: 'B', sessionId: 'session-B', generation: 1 });
+  assert.equal(failOwner.getSnapshot().command, undefined);
+  assert.equal(invitationRouteUnknownOwned(failOwner.getSnapshot(), peer, { actorId: 'B', sessionId: 'session-B', generation: 1 }), false);
+
+  // ContactEditor must wire the production helpers (source seam, not mirrored predicate).
+  const editor = read('../src/components/contact-editor.tsx');
+  assert.match(editor, /invitationRouteProgressLabel\(inviteAuthoring, target, state\.actor\)/);
+  assert.match(editor, /invitationRouteUnknownOwned\(inviteAuthoring, target, state\.actor\)/);
 });
 
 test('#522 address3: UNKNOWN exact retry retained across directory retire→loading (no new-send authority)', async () => {

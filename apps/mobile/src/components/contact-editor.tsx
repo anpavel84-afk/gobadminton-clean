@@ -3,7 +3,11 @@ import { AppState, Platform, Pressable, TextInput } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useAuth } from '../auth.tsx';
 import { nativeAuth } from '../auth-runtime.ts';
-import type { InvitationOrigin } from '../invitation-authoring.ts';
+import {
+  invitationRouteProgressLabel,
+  invitationRouteUnknownOwned,
+  type InvitationOrigin,
+} from '../invitation-authoring.ts';
 import { colors } from '../theme.ts';
 import { BackLink, Header, Label, Loading, Page, PrimaryButton, TextButton, styles } from './ui.tsx';
 import { InvitationChooser } from './invitation-chooser.tsx';
@@ -58,24 +62,15 @@ export function ContactEditor({ target }: { target: string }) {
   const directoryInviteOk = current
     && auth.status === 'authenticated'
     && owner.mayInviteFromDirectory(target, state.actor, state.viewGeneration);
-  // Hold the origin that admitted / would bind the chooser; survives retire→loading.
-  useEffect(() => {
-    if (!directoryInviteOk) return;
-    inviteLeaseRef.current = Object.freeze({
-      kind: 'new-contact' as const,
-      peerId: target,
-      viewGeneration: state.viewGeneration,
-    });
-  }, [directoryInviteOk, target, state.viewGeneration]);
-  // Ownership-scoped blur release — must not global-close a newer DM/other-target lease.
+  // Focus-owned lease + AppState — unfocused Stack hosts must not openComposer / overwrite lease / retire.
   useFocusEffect(useCallback(() => {
-    return () => {
-      setChooser(false);
-      releaseOwnedInvite();
-    };
-  }, [releaseOwnedInvite]));
-  // Background retires directory invite + ready projection; foreground requires fresh openComposer.
-  useEffect(() => {
+    if (directoryInviteOk) {
+      inviteLeaseRef.current = Object.freeze({
+        kind: 'new-contact' as const,
+        peerId: target,
+        viewGeneration: state.viewGeneration,
+      });
+    }
     const sub = AppState.addEventListener('change', next => {
       if (next !== 'active') {
         setChooser(false);
@@ -85,8 +80,12 @@ export function ContactEditor({ target }: { target: string }) {
         void owner.openComposer(target);
       }
     });
-    return () => sub.remove();
-  }, [auth.status, current, owner, target, releaseOwnedInvite]);
+    return () => {
+      sub.remove();
+      setChooser(false);
+      releaseOwnedInvite();
+    };
+  }, [directoryInviteOk, target, state.viewGeneration, auth.status, current, owner, releaseOwnedInvite]));
   // First-message command / lost directory permit close chooser; inviteBusy alone does not.
   useEffect(() => {
     if (!chooser) return;
@@ -99,17 +98,12 @@ export function ContactEditor({ target }: { target: string }) {
   const text = current ? state.drafts[target] ?? '' : '';
   const inviteBusy = inviteAuthoring.checking || inviteAuthoring.command?.status === 'sending';
   const canOpenInvite = directoryInviteOk && !inviteBusy;
+  // Route-scoped progress — A checking/sending must not paint on B (incl. under directory loading).
   const inviteOutsideProgress = !chooser
-    ? inviteAuthoring.checking ? 'Проверяем игру…'
-      : inviteAuthoring.command?.status === 'sending' ? 'Отправляем…'
-        : null
+    ? invitationRouteProgressLabel(inviteAuthoring, target, state.actor)
     : null;
   // Actor/peer-scoped UNKNOWN — visible while directory refresh is pending (no new-send authority needed).
-  const ownInviteUnknown = !!inviteAuthoring.command
-    && inviteAuthoring.command.status === 'unknown'
-    && inviteAuthoring.command.packet.peerId === target
-    && (!state.actor || inviteAuthoring.command.packet.actor.actorId === state.actor.actorId)
-    && !chooser;
+  const ownInviteUnknown = !chooser && invitationRouteUnknownOwned(inviteAuthoring, target, state.actor);
   const inviteOrigin = {
     kind: 'new-contact' as const,
     peerId: target,
