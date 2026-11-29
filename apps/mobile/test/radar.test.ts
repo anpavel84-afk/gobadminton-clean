@@ -7,10 +7,10 @@ import { PlayersCoordinator, PlayersError } from '../src/players.ts';
 import type { PlayersSnapshot } from '../src/players.ts';
 import { RadarCoordinator } from '../src/radar-coordinator.ts';
 import { ContactCoordinator } from '../src/contact-coordinator.ts';
-import { RADAR_WIRE, RADAR_POLICY, DISCLOSURE_HASH, DISCLOSURE_ID, freshRadarFix, parseRadarConfig, parseRadarStatus, parseRadarSnapshot, mergeRadarPlayers, RadarError } from '../src/radar.ts';
+import { RADAR_WIRE, RADAR_POLICY, DISCLOSURE_HASH, DISCLOSURE_ID, freshRadarFix, parseRadarConfig, parseRadarStatus, parseRadarSnapshot, parseRadarPreview, liveRadarPreview, openRadarPreviewGame, mergeRadarPlayers, RadarError } from '../src/radar.ts';
 import type { RadarSnapshot } from '../src/radar-coordinator.ts';
 import type { RadarContactContext } from '../src/contact.ts';
-import type { UnifiedRow, UnifiedPreview, UnifiedActivation } from '../src/radar.ts';
+import type { UnifiedRow, UnifiedPreview, UnifiedUpcomingGame, UnifiedActivation } from '../src/radar.ts';
 import type { RadarRead, RadarCommand, ForegroundPermission } from '../src/radar.ts';
 import { createNativeApi } from '../src/native-api.ts';
 import { mapPackForCity, nativeRadarMapAllowed, nativeRadarPeople, playersMapContext } from '../src/maps.ts';
@@ -129,17 +129,18 @@ async function uiFunctions() {
   const {runInNewContext} = await import('node:vm');
   const controls = readFileSync(new NodeURL('../src/components/radar-controls.tsx',import.meta.url),'utf8');
   const players = readFileSync(new NodeURL('../app/players/index.tsx',import.meta.url),'utf8');
-  const {activationDeadline,parseRadarPreview} = await import('../src/radar.ts');
+  const {activationDeadline,parseRadarPreview,liveRadarPreview,openRadarPreviewGame,radarUpcomingWhen} = await import('../src/radar.ts');
   const source = controls.slice(controls.indexOf('export function radarControlPresentation'),controls.indexOf('export function RadarControls')).replace('export function','function');
   const helpers = players.slice(players.indexOf('export async function loadPlayerInspection'),players.indexOf('export default function Players')).replaceAll('export ','');
   return {controls,players,stripTypeScriptTypes,runInNewContext,
     presentation: runInNewContext(stripTypeScriptTypes(`${source}\nradarControlPresentation;`),{activationDeadline}) as
       (state: RadarSnapshot,now:number)=>{active:boolean;running:boolean;tone:string;progress:number;remaining:string},
-    helpers: runInNewContext(stripTypeScriptTypes(`${helpers}\n({loadPlayerInspection,loadExpandedPlayerInspection,radarContactAvailable,playerDistance});`),{parseRadarPreview}) as {
+    helpers: runInNewContext(stripTypeScriptTypes(`${helpers}\n({loadPlayerInspection,loadExpandedPlayerInspection,radarContactAvailable,playerDistance,radarPreviewUpcoming});`),{parseRadarPreview,liveRadarPreview,openRadarPreviewGame,radarUpcomingWhen}) as {
       loadPlayerInspection:(context: RadarContactContext,read:(operation:RadarRead,scope:typeof actor)=>Promise<unknown>,now:()=>number)=>Promise<UnifiedPreview>;
       loadExpandedPlayerInspection:(coordinator:PlayersCoordinator,context:RadarContactContext,preview:UnifiedPreview,current:()=>boolean,now?:()=>number)=>Promise<PlayersSnapshot['detail']>;
       radarContactAvailable:(row:UnifiedRow,preview:UnifiedPreview|null,now?:number)=>boolean;
       playerDistance:(preview:UnifiedPreview)=>string;
+      radarPreviewUpcoming:(preview:UnifiedPreview|null,target:string,now?:number)=>UnifiedUpcomingGame[];
     }};
 }
 
@@ -215,12 +216,15 @@ test('compact Radar remains a 48 by 48 glyph with accessible status; only expand
   assert.match(controls,/Включить Radar/);
   assert.match(controls,/Radar включён/);
   const content=players.slice(players.indexOf('  const personContent ='),players.indexOf('  return <ScreenFrame'));
-  const expansion=content.indexOf('{expanded && <>');
+  const expansion=content.indexOf('{expanded && !gamesView && <>');
   assert.ok(expansion>0);assert.match(content.slice(0,expansion),/PlayerAvatar/);
-  assert.doesNotMatch(content.slice(0,expansion),/PrimaryButton|TextButton|PlayerProfile/);
+  assert.doesNotMatch(content.slice(0,content.indexOf('{expanded &&')),/PrimaryButton|TextButton|PlayerProfile|Открыть игру|Ближайшие публичные игры/);
   assert.match(content.slice(expansion),/<PlayerProfile/);assert.match(content.slice(expansion),/radarContactAvailable\(person,preview\)/);
+  assert.match(content,/Ближайшие публичные игры/);assert.match(content,/Открыть игру/);assert.match(content,/openPreviewGame\(game\.id\)/);
+  assert.match(content,/Нет доступных ближайших публичных игр/);
   assert.doesNotMatch(content,/Закрыть игрока|Здесь показана доступная информация/);
   assert.match(players,/expanded && person && preview && safeInspection/);
+  assert.match(players,/person && safeInspection\?\.preview && liveRadarPreview\(safeInspection\.preview, person\.publicPlayerId, now\)/);
   assert.match(players,/snapshot.detail === profileResult.detail/);
 });
 
@@ -650,3 +654,93 @@ test('late update receipt never automatically retries an already UNKNOWN cleanup
   assert.equal(f.owner.getSnapshot().phase,'off');
   assert.equal(f.owner.getSnapshot().activation?.state,'off');assert.equal(f.reads.filter(op=>op.kind==='query').length,1);
 });
+
+function upcomingFixture(now: number, games: Partial<UnifiedUpcomingGame>[] = [{}]): unknown {
+  const base = (over: Partial<UnifiedUpcomingGame> = {}, index = 0): UnifiedUpcomingGame => ({
+    id: over.id ?? `game-${index}`, title: over.title ?? `Игра ${index}`, activityKind: over.activityKind ?? 'regular',
+    startsAt: over.startsAt ?? instant(now + 86_400_000 * (index + 1)), endsAt: over.endsAt ?? instant(now + 86_400_000 * (index + 1) + 3_600_000),
+    timezone: over.timezone ?? 'Europe/Moscow', cover: over.cover ?? { uploadedUrl: null },
+    venue: over.venue ?? { name: 'Зал', cover: { uploadedUrl: null } },
+  });
+  const radar = { consentPolicyVersion: RADAR_POLICY, validUntil: instant(now + 60_000), distance: null,
+    geo: { latitude: 55.75, longitude: 37.62, crs: 'EPSG:4326', model: 'regional_grid_1000m_v1', gridSizeMeters: 1000,
+      uncertaintyMeters: 1000, quality: 'degraded', sourceTimestampBucket: instant(now), sourceAgeSeconds: 1 } };
+  return { player: { publicPlayerId: 'peer', displayName: 'Игрок', level: null, trainer: false, avatar: { uploadedUrl: null, providerUrl: null }, canRequestContact: true },
+    proximityBand: null, radar, upcomingGames: games.map((g, i) => base(g, i)) };
+}
+
+test('#522 parseRadarPreview keeps ≤3 ordered public upcoming games and rejects unsafe schedules', () => {
+  const now = Date.now();
+  const ok = parseRadarPreview(upcomingFixture(now, [{}, { id: 'game-1', activityKind: 'trainer_led' }, { id: 'game-2' }]), 'peer', now);
+  assert.equal(ok.upcomingGames.length, 3);
+  assert.equal(ok.upcomingGames[1]!.activityKind, 'trainer_led');
+  assert.equal(parseRadarPreview(upcomingFixture(now, []), 'peer', now).upcomingGames.length, 0);
+  const invalid: unknown[] = [
+    upcomingFixture(now, [{}, {}, {}, {}]),
+    upcomingFixture(now, [{ id: 'dup' }, { id: 'dup', startsAt: instant(now + 172_800_000), endsAt: instant(now + 176_400_000) }]),
+    upcomingFixture(now, [{ startsAt: instant(now - 1) }]),
+    upcomingFixture(now, [{ timezone: 'Invalid/Zone' }]),
+    upcomingFixture(now, [{ id: 'b', startsAt: instant(now + 86_400_000) }, { id: 'a', startsAt: instant(now + 86_400_000), endsAt: instant(now + 90_000_000) }]),
+    { ...upcomingFixture(now) as object, upcomingGames: [{ ...(upcomingFixture(now) as { upcomingGames: UnifiedUpcomingGame[] }).upcomingGames[0]!, userId: 'secret' }] },
+    { ...upcomingFixture(now) as object, upcomingGames: [{ ...(upcomingFixture(now) as { upcomingGames: UnifiedUpcomingGame[] }).upcomingGames[0]!,
+      venue: { name: 'Зал', cover: { uploadedUrl: null }, bookingNote: 'secret' } }] },
+    { ...upcomingFixture(now) as object, contact: 'secret' },
+    { ...upcomingFixture(now) as object, player: { ...(upcomingFixture(now) as { player: { publicPlayerId: string } }).player, publicPlayerId: 'other' } },
+  ];
+  for (const value of invalid) assert.throws(() => parseRadarPreview(value, 'peer', now));
+});
+
+test('#522 live preview and manual open retire on expiry, player change and invalid context', async () => {
+  const { helpers, players } = await uiFunctions();
+  const now = Date.now();
+  const preview = parseRadarPreview(upcomingFixture(now, [{ id: 'g1' }, { id: 'g2' }]), 'peer', now);
+  assert.equal(liveRadarPreview(preview, 'peer', now), true);
+  assert.deepEqual(helpers.radarPreviewUpcoming(preview, 'peer', now).map(g => g.id), ['g1', 'g2']);
+  assert.equal(liveRadarPreview(preview, 'other', now), false);
+  assert.equal(helpers.radarPreviewUpcoming(preview, 'peer', Date.parse(preview.radar.validUntil)).length, 0);
+  assert.equal(helpers.radarPreviewUpcoming({ ...preview, upcomingGames: [{ ...preview.upcomingGames[0]!, startsAt: instant(now) }] }, 'peer', now).length, 0);
+  let valid = true;
+  assert.equal(openRadarPreviewGame(preview, 'peer', 'g1', { valid: () => valid }, now), 'g1');
+  assert.equal(openRadarPreviewGame(preview, 'peer', 'missing', { valid: () => valid }, now), null);
+  valid = false;
+  assert.equal(openRadarPreviewGame(preview, 'peer', 'g1', { valid: () => valid }, now), null);
+  assert.equal(openRadarPreviewGame(preview, 'other', 'g1', { valid: () => true }, now), null);
+  assert.equal(openRadarPreviewGame(null, 'peer', 'g1', { valid: () => true }, now), null);
+  assert.match(players, /person && safeInspection\?\.preview && liveRadarPreview\(safeInspection\.preview, person\.publicPlayerId, now\)/);
+  assert.match(players, /openRadarPreviewGame\(preview, person\.publicPlayerId, gameId, safeInspection\.context, Date\.now\(\)\)/);
+  assert.match(players, /pathname: '\/games\/\[id\]'/);
+  assert.equal(appVersionCode(), 57);
+});
+
+test('#522 started game drops alone; remaining future games and tap stay live until radar/authority expiry', async () => {
+  const { helpers } = await uiFunctions();
+  const now = Date.now();
+  const preview = parseRadarPreview(upcomingFixture(now, [
+    { id: 'soon', startsAt: instant(now + 1_000), endsAt: instant(now + 3_600_000) },
+    { id: 'later', startsAt: instant(now + 20_000), endsAt: instant(now + 3_620_000) },
+    { id: 'last', startsAt: instant(now + 40_000), endsAt: instant(now + 3_640_000) },
+  ]), 'peer', now);
+  assert.deepEqual(helpers.radarPreviewUpcoming(preview, 'peer', now).map(g => g.id), ['soon', 'later', 'last']);
+  const afterFirst = now + 1_001;
+  assert.equal(liveRadarPreview(preview, 'peer', afterFirst), true);
+  assert.deepEqual(helpers.radarPreviewUpcoming(preview, 'peer', afterFirst).map(g => g.id), ['later', 'last']);
+  assert.equal(openRadarPreviewGame(preview, 'peer', 'soon', { valid: () => true }, afterFirst), null);
+  assert.equal(openRadarPreviewGame(preview, 'peer', 'later', { valid: () => true }, afterFirst), 'later');
+  const afterSecond = Date.parse(preview.upcomingGames[1]!.startsAt);
+  assert.equal(liveRadarPreview(preview, 'peer', afterSecond), true);
+  assert.deepEqual(helpers.radarPreviewUpcoming(preview, 'peer', afterSecond).map(g => g.id), ['last']);
+  assert.equal(openRadarPreviewGame(preview, 'peer', 'later', { valid: () => true }, afterSecond), null);
+  assert.equal(openRadarPreviewGame(preview, 'peer', 'last', { valid: () => true }, afterSecond), 'last');
+  const radarExpired = Date.parse(preview.radar.validUntil);
+  assert.equal(liveRadarPreview(preview, 'peer', radarExpired), false);
+  assert.equal(helpers.radarPreviewUpcoming(preview, 'peer', radarExpired).length, 0);
+  assert.equal(openRadarPreviewGame(preview, 'peer', 'last', { valid: () => true }, radarExpired), null);
+  assert.equal(openRadarPreviewGame(preview, 'peer', 'last', { valid: () => false }, afterSecond), null);
+  const staleTick = afterFirst - 500;
+  assert.equal(openRadarPreviewGame(preview, 'peer', 'soon', { valid: () => true }, staleTick), 'soon');
+  assert.equal(openRadarPreviewGame(preview, 'peer', 'soon', { valid: () => true }, afterFirst), null);
+});
+
+function appVersionCode() {
+  return JSON.parse(readFileSync(new NodeURL('../app.json', import.meta.url), 'utf8')).expo.android.versionCode;
+}

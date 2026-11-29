@@ -5,8 +5,8 @@ import { NativeMap } from '../../src/components/native-map.tsx';
 import { VenueSheet } from '../../src/components/venue-sheet.tsx';
 import { loadMapSnapshot, mapControlBottom, mapDataKey, mapPackForCity, nativeRadarMapAllowed, nativeRadarPeople, playersMapContext, venueSchedules, visibleMapVenues } from '../../src/maps.ts';
 import type { MapCamera, MapSnapshot, SheetMeasurement } from '../../src/maps.ts';
-import { mergeRadarPlayers, parseRadarPreview, radarPlayer } from '../../src/radar.ts';
-import type { UnifiedRow, UnifiedPreview, RadarRead } from '../../src/radar.ts';
+import { mergeRadarPlayers, parseRadarPreview, liveRadarPreview, openRadarPreviewGame, radarUpcomingWhen, radarPlayer } from '../../src/radar.ts';
+import type { UnifiedRow, UnifiedPreview, UnifiedUpcomingGame, RadarRead } from '../../src/radar.ts';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ComponentRef } from 'react';
 import { FlatList, Modal, Platform, Pressable, ScrollView, TextInput, View, useWindowDimensions } from 'react-native';
@@ -45,6 +45,11 @@ export function playerDistance(preview: UnifiedPreview): string {
 export function radarContactAvailable(row: UnifiedRow, preview: UnifiedPreview | null, now = Date.now()): boolean {
   return row.player.canRequestContact === true && (!preview || preview.player.publicPlayerId === row.publicPlayerId && preview.player.canRequestContact === true && Date.parse(preview.radar.validUntil) > now);
 }
+/** Live preview games still in the future; started entries drop individually without retiring the preview. */
+export function radarPreviewUpcoming(preview: UnifiedPreview | null, target: string, now = Date.now()): UnifiedUpcomingGame[] {
+  if (!preview || !liveRadarPreview(preview, target, now)) return [];
+  return preview.upcomingGames.filter(game => Date.parse(game.startsAt) > now).slice(0, 3);
+}
 /** Fresh authorized detail only; the Radar proof remains the inspection/contact authority. */
 export async function loadExpandedPlayerInspection(coordinator: PlayersCoordinator, context: RadarContactContext, preview: UnifiedPreview,
   current: () => boolean, now = Date.now): Promise<PlayersSnapshot['detail']> {
@@ -82,7 +87,7 @@ export default function Players() {
   useFocusEffect(useCallback(() => {focusedRef.current=true;setFocused(true);return () => {focusedRef.current=false;setFocused(false);};}, []));
   const mapOpen = routeContext?.view === 'map' && focused;
   const [camera,setCamera] = useState<MapCamera | null>(null), [selectedVenue,setSelectedVenue] = useState<string | null>(null);
-  const [selectedPerson,setSelectedPerson] = useState<UnifiedRow | null>(null), [expanded,setExpanded] = useState(false);
+  const [selectedPerson,setSelectedPerson] = useState<UnifiedRow | null>(null), [expanded,setExpanded] = useState(false), [gamesView,setGamesView] = useState(false);
   const [showPeople,setShowPeople] = useState(true), [venueMode,setVenueMode] = useState<'all'|'with_games'>('all');
   const [mapFilter,setMapFilter] = useState(false), filterTrigger = useRef<ComponentRef<typeof Pressable>>(null);
   const personTrigger = useRef<ComponentRef<typeof Pressable>>(null);
@@ -133,7 +138,9 @@ export default function Players() {
   const currentRows = mapOpen ? people : radarState.filterKey === key ? radarState.rows : [];
   const person = focused && selectedPerson && currentRows.includes(selectedPerson) && selectedPerson.radar && Date.parse(selectedPerson.radar.validUntil) > now ? selectedPerson : null;
   const safeInspection = person && inspection?.row === person && inspection.context.valid() ? inspection : null;
-  const preview = safeInspection?.preview && Date.parse(safeInspection.preview.radar.validUntil) > now ? safeInspection.preview : null;
+  const preview = person && safeInspection?.preview && liveRadarPreview(safeInspection.preview, person.publicPlayerId, now) ? safeInspection.preview : null;
+  useEffect(() => { setGamesView(false); }, [person?.publicPlayerId]);
+  useEffect(() => { if (!expanded) setGamesView(false); }, [expanded]);
   useEffect(() => {
     setInspection(null);
     if (!person) return;
@@ -196,7 +203,12 @@ export default function Players() {
   };
   const contactView = useRef(0), contactViewKey = JSON.stringify([focused,mapOpen,key,selectedPerson?.publicPlayerId,selectedVenue,mapFilter]);
   useLayoutEffect(() => {contactView.current++;return () => {contactView.current++;};},[contactViewKey]);
-  const selectPerson = (row: UnifiedRow) => {setSelectedVenue(null);setExpanded(false);setSelectedPerson(row);};
+  const selectPerson = (row: UnifiedRow) => {setSelectedVenue(null);setExpanded(false);setGamesView(false);setSelectedPerson(row);};
+  const openPreviewGame = (gameId: string) => {
+    if (!person || !preview || !safeInspection) return;
+    const id = openRadarPreviewGame(preview, person.publicPlayerId, gameId, safeInspection.context, Date.now());
+    if (id) router.push({ pathname: '/games/[id]', params: { id } });
+  };
   const contact = async (row: UnifiedRow) => {
     const view = contactView.current;
     if (!focusedRef.current || !radarContactAvailable(row,inspection?.row === row ? inspection.preview : null)) return;
@@ -219,6 +231,7 @@ export default function Players() {
   };
   const visibleRows = radarState.filterKey === key ? radarState.rows.filter(row => row.radar && Date.parse(row.radar.validUntil) > now) : [];
   const merged = mergeRadarPlayers(list?.data?.items ?? [],visibleRows);
+  const upcoming = person && preview ? radarPreviewUpcoming(preview, person.publicPlayerId, now) : [];
   const personContent = person && <View style={{gap:12}}>
     {preview ? <>
       <Pressable accessibilityRole="button" accessibilityLabel={`Открыть игрока ${preview.player.displayName}`} accessibilityState={{expanded}}
@@ -230,7 +243,20 @@ export default function Players() {
           <Label style={{fontSize:12,lineHeight:18}}>{playerDistance(preview)}</Label></View>
         <Label accessible={false}>{expanded ? '↓' : '↑'}</Label>
       </Pressable>
-      {expanded && <>
+      {expanded && gamesView && <>
+        <TextButton title={`← ${preview.player.displayName}`} onPress={() => setGamesView(false)} />
+        <Label style={{color:colors.secondary,fontSize:11,lineHeight:16,letterSpacing:0.8,textTransform:'uppercase'}}>Публичные будущие события</Label>
+        <Label accessibilityRole="header" style={[styles.subtitle,{fontSize:20,lineHeight:26}]}>Ближайшие публичные игры</Label>
+        {upcoming.length === 0 ? <Label accessible accessibilityLiveRegion="polite">Нет доступных ближайших публичных игр</Label> :
+          upcoming.map(game => <View key={game.id} style={[styles.card,{gap:8}]}>
+            <Label style={{fontSize:12,lineHeight:18}}>{game.activityKind === 'trainer_led' ? 'С тренером' : 'Обычная игра'}</Label>
+            <Label style={{fontWeight:'700'}}>{game.title}</Label>
+            <Label>{radarUpcomingWhen(game)}</Label>
+            <Label>{game.venue.name}</Label>
+            <TextButton title="Открыть игру" onPress={() => openPreviewGame(game.id)} />
+          </View>)}
+      </>}
+      {expanded && !gamesView && <>
         {profileDetail?.status === 'ready' && profileDetail.data ? <PlayerProfile
           key={`${profileOwner?.scope}:${person.publicPlayerId}:${profileDetail.data.cover?.uploadedUrl}`}
           player={profileDetail.data} city={cities.state.data?.find(c => c.id === profileDetail.data?.cityId)?.nameRu} />
@@ -238,12 +264,14 @@ export default function Players() {
             ? 'Загружаем профиль…' : 'Полный профиль недоступен. Доступная информация показана выше.'}</Label>}
         <Label>Местоположение и расстояние приблизительные.</Label>
         {radarContactAvailable(person,preview) ? <PrimaryButton title="Написать" onPress={() => {void contact(person);}} /> : <Label>Написать сейчас нельзя.</Label>}
+        <TextButton title="Ближайшие публичные игры" onPress={() => setGamesView(true)} />
+        <Label style={{fontSize:12,lineHeight:18,color:colors.secondary}}>Только публичная информация</Label>
       </>}
     </> : <>
       <Label accessible accessibilityLiveRegion="polite">{safeInspection && !safeInspection.failed && !safeInspection.preview ? 'Проверяем доступность игрока…' : 'Карточка игрока временно недоступна.'}</Label>
       {(!safeInspection || safeInspection.failed || safeInspection.preview && !preview) && <TextButton title="Повторить" onPress={() => setInspectionAttempt(value => value+1)} />}
     </>}
-    {expanded && <TextButton title="Свернуть карточку игрока" onPress={() => setExpanded(false)} />}
+    {expanded && <TextButton title="Свернуть карточку игрока" onPress={() => {setGamesView(false);setExpanded(false);}} />}
   </View>;
   return <ScreenFrame keyboard header={<Header />}>
     <Modal visible={mapOpen} animationType="none" presentationStyle="fullScreen" onRequestClose={closeMap} supportedOrientations={iosModalOrientations}>
