@@ -8,6 +8,7 @@ import {
   inviteWhenLabel,
   isGameOpenForInvitation,
   nextInvitationEligibilityBoundary,
+  type InvitationOrigin,
 } from '../invitation-authoring.ts';
 import type { ManagedGame } from '../participation.ts';
 import { colors } from '../theme.ts';
@@ -15,14 +16,12 @@ import { DiscoverySheet, Label, OutlineButton, PrimaryButton, TextButton, styles
 
 /** Accepted-web Russian chooser copy — own future published/open games only; explicit send. */
 export function InvitationChooser({
-  conversationId,
-  peerId,
+  origin,
   visible,
   onClose,
   returnFocusRef,
 }: {
-  conversationId: string;
-  peerId: string;
+  origin: InvitationOrigin;
   visible: boolean;
   onClose: () => void;
   returnFocusRef: RefObject<ComponentRef<typeof Pressable> | null>;
@@ -39,21 +38,25 @@ export function InvitationChooser({
     }
     opened.current = true;
     // Scoped lease: blur/unmount/peer-rebind release closes only this surfaceGen.
-    const release = owner.open(conversationId, peerId);
+    const release = owner.openOrigin(origin);
     void owner.load();
     return () => {
       opened.current = false;
       release();
     };
-  }, [visible, conversationId, peerId, owner]);
+  }, [visible, origin.kind, origin.peerId,
+    origin.kind === 'direct' ? origin.conversationId : origin.viewGeneration,
+    owner]);
 
   useEffect(() => {
     if (!visible) return;
-    const receipt = owner.takeReceiptForSurface(conversationId, peerId);
+    const receipt = owner.takeReceiptForOrigin(origin);
     if (!receipt) return;
     onClose();
     router.push(`/messages/invitations/${receipt.id}` as '/messages');
-  }, [visible, conversationId, peerId, state.receipt, owner, onClose, router]);
+  }, [visible, origin.kind, origin.peerId,
+    origin.kind === 'direct' ? origin.conversationId : origin.viewGeneration,
+    state.receipt, owner, onClose, router]);
 
   useEffect(() => {
     if (!visible || state.listStatus !== 'ready') return;

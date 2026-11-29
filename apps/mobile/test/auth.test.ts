@@ -2899,6 +2899,67 @@ test('#522 APK45: invitation-authoring AuthCoordinator fences, create transport,
   assert.equal(calls.filter(c => c.method === 'POST').length, postCount);
 });
 
+test('#522 directory first-contact via AuthCoordinator: contact permit retirement after token await → zero POST', async () => {
+  const s = setup(sessionEnvelope());
+  await s.auth.hydrate();
+  const owner = s.auth.invitationAuthoring;
+  const contact = s.auth.contact;
+  const posts: string[] = [];
+  const startsAt = '2027-06-01T15:00:00.000Z';
+  const game = {
+    id: 'game-open', version: 3, title: 'Evening', status: 'published', visibility: 'public',
+    organizer: { id: 'org', displayName: 'Host', publicContact: 'telegram:@h' },
+    venue: { id: 'v', name: 'Court', address: 'Addr', cityId: 'city', timezone: 'Europe/Moscow' },
+    startsAt, endsAt: '2027-06-01T17:00:00.000Z', applicationDeadlineAt: '2027-05-31T15:00:00.000Z',
+    timezone: 'Europe/Moscow', capacity: 4, confirmedCount: 1, externalReservedCount: 0, availablePlaces: 3,
+    formatKey: 'doubles', levelRule: { scaleId: 'ntrp', scaleVersion: 1, allowedLevelIds: ['3.0'] },
+    settlement: { mode: 'external', purpose: 'no_trainer_fee', priceMinor: null, currency: null, terms: 'Outside' },
+    activityKind: 'regular', trainingDescription: null, trainer: null,
+    management: { role: 'owner', createdByMe: true },
+  };
+  const player = {
+    publicPlayerId: 'peer-1', displayName: 'Peer', cityId: null, areaKey: null, bio: null,
+    level: null, trainer: false, lookingForGame: false, canRequestContact: true,
+  };
+  const none = { targetPublicPlayerId: 'peer-1', state: 'none', canRequestContact: true };
+  const tokenGate = deferred<typeof credentials>();
+  s.setHandler(async path => {
+    if (path === '/me') return me;
+    if (path === '/auth/native/refresh') return tokenGate.promise;
+    if (path.startsWith('/me/contact-state?')) return none;
+    if (path.startsWith('/players/')) return player;
+    if (path.startsWith('/me/games')) return { items: [game], nextCursor: null };
+    if (path === '/games/game-open') {
+      const access = (s.auth as unknown as { access: { expiresAt: number } | null }).access;
+      if (access) access.expiresAt = 0;
+      return game;
+    }
+    if (path === '/games/game-open/invitations') {
+      posts.push(path);
+      return {
+        id: 'inv-nc', gameId: 'game-open', status: 'pending', version: 1,
+        inviterPublicPlayerId: 'public-a', inviteePublicPlayerId: 'peer-1',
+        expiresAt: null, decidedAt: null, participationId: null, createdAt: '2026-11-24T10:00:00.000Z',
+      };
+    }
+    return { ok: true };
+  });
+  await contact.open('peer-1');
+  const view = contact.getSnapshot().viewGeneration;
+  assert.equal(contact.mayInviteFromDirectory('peer-1', contact.getSnapshot().actor, view), true);
+  owner.openNewContact('peer-1', view);
+  await owner.load();
+  const invite = owner.invite('game-open');
+  await new Promise(r => setImmediate(r));
+  assert.equal(posts.length, 0);
+  contact.retireDirectoryInviteAuthority();
+  assert.equal(contact.mayInviteFromDirectory('peer-1', contact.getSnapshot().actor, view), false);
+  tokenGate.resolve(credentials);
+  await invite;
+  assert.equal(posts.length, 0);
+  assert.equal(owner.getSnapshot().command, undefined);
+});
+
 test('#522 APK45: deferred token fence — surface close before createInvitation yields zero POSTs', async () => {
   const s = setup(sessionEnvelope());
   await s.auth.hydrate();

@@ -377,3 +377,67 @@ test('Radar preview can deny new contact while the validated existing DM opens w
     assert.equal(s.calls.some(c=>c.path.startsWith('/players/')),false);
   }
 });
+
+test('#522 production ContactCoordinator.mayInviteFromDirectory — directory ready admits; Radar/pending/blocked refuse', async () => {
+  const s = setup();
+  await s.owner.open('peer');
+  const snap = s.owner.getSnapshot();
+  assert.equal(snap.status, 'ready');
+  assert.equal(s.owner.mayInviteFromDirectory('peer', snap.actor, snap.viewGeneration), true);
+  assert.equal(s.owner.mayInviteFromDirectory('other', snap.actor, snap.viewGeneration), false);
+  assert.equal(s.owner.mayInviteFromDirectory('peer', snap.actor, snap.viewGeneration + 1), false);
+  // Ready alone is not enough once Radar owns the composer.
+  const radar = setup();
+  const r = radarContactFixture(radar);
+  assert.equal(radar.owner.stageRadar(r.context), true);
+  await radar.owner.openComposer('peer');
+  assert.equal(radar.owner.getSnapshot().status, 'ready');
+  const rs = radar.owner.getSnapshot();
+  assert.equal(radar.owner.mayInviteFromDirectory('peer', rs.actor, rs.viewGeneration), false);
+  // Staged Radar context without open still blocks directory authority.
+  const staged = setup();
+  const sr = radarContactFixture(staged);
+  assert.equal(staged.owner.stageRadar(sr.context), true);
+  await staged.owner.open('peer'); // ordinary open clears radarEntry via open(target) without context
+  // After ordinary open, radar is cleared — admit again.
+  const os = staged.owner.getSnapshot();
+  if (os.status === 'ready') {
+    assert.equal(staged.owner.mayInviteFromDirectory('peer', os.actor, os.viewGeneration), true);
+  }
+  // Pending first-message command refuses new invitation.
+  const pending = setup();
+  await compose(pending);
+  const gate = deferred<unknown>();
+  pending.setHandler(async path => path === '/conversations/requests' ? gate.promise : path.startsWith('/players/') ? player : none);
+  const sendWork = pending.owner.send();
+  await new Promise(r => setImmediate(r));
+  const ps = pending.owner.getSnapshot();
+  assert.equal(ps.command?.status, 'sending');
+  assert.equal(pending.owner.mayInviteFromDirectory('peer', ps.actor, ps.viewGeneration), false);
+  gate.resolve(result);
+  await sendWork;
+  // Safety hold refuses.
+  const held = setup();
+  await held.owner.open('peer');
+  held.owner.setPeerSafety('peer', true);
+  await new Promise(r => setImmediate(r));
+  const hs = held.owner.getSnapshot();
+  assert.equal(held.owner.mayInviteFromDirectory('peer', hs.actor, hs.viewGeneration), false);
+  // Unavailable / blocked contact policy.
+  const blocked = setup();
+  blocked.setHandler(async path => path.startsWith('/me/contact-state?')
+    ? { ...none, canRequestContact: false }
+    : path.startsWith('/players/') ? player : none);
+  await blocked.owner.open('peer');
+  assert.equal(blocked.owner.getSnapshot().status, 'unavailable');
+  const bs = blocked.owner.getSnapshot();
+  assert.equal(blocked.owner.mayInviteFromDirectory('peer', bs.actor, bs.viewGeneration), false);
+  // Retire requires fresh authority — old viewGeneration must not admit.
+  const retire = setup();
+  await retire.owner.open('peer');
+  const before = retire.owner.getSnapshot();
+  assert.equal(retire.owner.mayInviteFromDirectory('peer', before.actor, before.viewGeneration), true);
+  retire.owner.retireDirectoryInviteAuthority();
+  assert.equal(retire.owner.mayInviteFromDirectory('peer', before.actor, before.viewGeneration), false);
+  assert.equal(retire.owner.getSnapshot().player, null);
+});

@@ -130,7 +130,8 @@ test('open→load→explicit invite with fresh version; cancel keeps draft surfa
   assert.equal(s.sent.length, 1);
   assert.equal(s.sent[0]!.gameId, 'game-open');
   assert.equal(s.sent[0]!.peerId, peer);
-  assert.equal(s.sent[0]!.conversationId, conversationId);
+  assert.equal(s.sent[0]!.origin.kind, 'direct');
+  assert.equal(s.sent[0]!.origin.kind === 'direct' ? s.sent[0]!.origin.conversationId : '', conversationId);
   assert.equal(s.sent[0]!.body.expectedGameVersion, 3);
   assert.equal(s.sent[0]!.body.inviteePublicPlayerId, peer);
   assert.equal(s.owner.getSnapshot().receipt?.id, 'inv-1');
@@ -204,7 +205,7 @@ test('#522 lease release cancels pending fresh GET; older release cannot close n
   assert.notEqual(genOld, genNew);
   releaseOld();
   assert.equal(s.owner.getSnapshot().surface?.surfaceGen, genNew);
-  assert.equal(s.owner.getSnapshot().surface?.peerId, 'peer-public-2');
+  assert.equal(s.owner.getSnapshot().surface?.origin.peerId, 'peer-public-2');
   releaseNew();
   assert.equal(s.owner.getSnapshot().surface, null);
   assert.equal(s.sent.length, 0);
@@ -347,6 +348,9 @@ test('#522 APK45 source wiring: DM chooser, create opt-in (create retained; revo
   assert.match(authoring, /releaseSurface/);
   assert.match(authoring, /fresh\.id !== gameId/);
   assert.match(authoring, /permit:\s*\(\)\s*=>\s*boolean/);
+  assert.match(authoring, /openNewContact/);
+  assert.match(authoring, /kind: 'new-contact'/);
+  assert.match(authoring, /mayInitialOrigin/);
 
   const chooser = read('../src/components/invitation-chooser.tsx');
   assert.match(chooser, /Пригласить на игру/);
@@ -355,8 +359,9 @@ test('#522 APK45 source wiring: DM chooser, create opt-in (create retained; revo
   assert.match(chooser, /Нет предстоящих игр, открытых для приглашений/);
   assert.match(chooser, /nativeAuth\.invitationAuthoring/);
   assert.match(chooser, /\+ Создать новую игру/);
-  assert.match(chooser, /const release = owner\.open\(/);
+  assert.match(chooser, /const release = owner\.openOrigin\(/);
   assert.match(chooser, /return \(\) => \{\s*opened\.current = false;\s*release\(\);\s*\};/);
+  assert.match(chooser, /origin: InvitationOrigin/);
 
   const messages = read('../src/components/messages.tsx');
   assert.match(messages, /InvitationChooser/);
@@ -368,13 +373,28 @@ test('#522 APK45 source wiring: DM chooser, create opt-in (create retained; revo
   assert.match(messages, /inviteAuthoring\.checking \? 'Проверяем игру…'/);
   assert.match(messages, /inviteAuthoring\.command\?\.status === 'sending' \? 'Отправляем…'/);
   assert.match(messages, /direct && !safetyHeld \? <InvitationChooser/);
+  assert.match(messages, /kind: 'direct'/);
   assert.doesNotMatch(messages, /direct && chooser && !safetyHeld/);
+
+  const editor = read('../src/components/contact-editor.tsx');
+  assert.match(editor, /Пригласить на игру/);
+  assert.match(editor, /InvitationChooser/);
+  assert.match(editor, /kind: 'new-contact'/);
+  assert.match(editor, /mayInviteFromDirectory/);
+  assert.match(editor, /retireDirectoryInviteAuthority/);
+
+  const contact = read('../src/contact-coordinator.ts');
+  assert.match(contact, /mayInviteFromDirectory/);
+  assert.match(contact, /retireDirectoryInviteAuthority/);
+  assert.match(contact, /radarEntry \|\| this\.radarContext/);
 
   const auth = read('../src/auth-coordinator.ts');
   assert.match(auth, /InvitationAuthoringCoordinator/);
   assert.match(auth, /this\.invitationAuthoring\.setActor/);
   assert.match(auth, /this\.invitationAuthoring\.forget/);
   assert.match(auth, /createInvitation/);
+  assert.match(auth, /mayInitialOrigin/);
+  assert.match(auth, /mayInviteFromDirectory/);
   assert.match(auth, /if \(!permit\(\)\) throw new ParticipationError\('stale'\);\s*return deps\.api\.createInvitation/);
 
   const api = read('../src/native-api.ts');
@@ -392,4 +412,144 @@ test('#522 APK45 source wiring: DM chooser, create opt-in (create retained; revo
   assert.doesNotMatch(revokeBlock, /requireCookieMutation\(request\)/);
 
   assert.equal(JSON.parse(read('../app.json')).expo.android.versionCode, 58);
+});
+
+test('#522 directory first-contact: open/load do not send; explicit invite fresh version; cancel keeps surface clear', async () => {
+  const viewGeneration = 7;
+  const sent: InvitationCreatePacket[] = [];
+  let directoryOk = true;
+  const owner = new InvitationAuthoringCoordinator({
+    managed: async () => ({ items: [managed({ id: 'game-open' })], nextCursor: null }),
+    game: async id => managed({ id, version: 11 }),
+    send: async (packet, _authority, permit) => {
+      if (!permit()) throw new ParticipationError('stale');
+      sent.push(packet);
+      return inviteReceipt(packet.gameId, packet.peerId);
+    },
+    isPeerHeld: () => false,
+    mayInitialOrigin: origin => {
+      if (origin.kind !== 'new-contact') return true;
+      return directoryOk && origin.peerId === peer && origin.viewGeneration === viewGeneration;
+    },
+  }, () => 'invite-key-nc-xxxxxxxx', () => Date.parse('2026-11-24T10:00:00.000Z'));
+  owner.setActor(actor);
+  assert.equal(sent.length, 0);
+  owner.openNewContact(peer, viewGeneration);
+  await owner.load();
+  assert.equal(owner.getSnapshot().listStatus, 'ready');
+  assert.equal(sent.length, 0);
+  await owner.invite('game-open');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!.origin.kind, 'new-contact');
+  assert.equal(sent[0]!.body.expectedGameVersion, 11);
+  assert.equal(sent[0]!.body.inviteePublicPlayerId, peer);
+  assert.equal(owner.getSnapshot().receipt?.id, 'inv-1');
+  const taken = owner.takeReceiptForOrigin({ kind: 'new-contact', peerId: peer, viewGeneration });
+  assert.equal(taken?.id, 'inv-1');
+  owner.openNewContact(peer, viewGeneration);
+  await owner.load();
+  await owner.invite('game-open');
+  assert.equal(owner.takeReceiptForOrigin({ kind: 'new-contact', peerId: peer, viewGeneration: 99 }), null);
+  assert.equal(owner.takeReceiptForSurface(conversationId, peer), null);
+  owner.close();
+  assert.equal(owner.getSnapshot().surface, null);
+  assert.equal(sent.length, 2);
+});
+
+test('#522 directory first-contact: deferred fresh GET + permit retirement / same-target reopen → zero POST', async () => {
+  const viewGeneration = 3;
+  let directoryOk = true;
+  const gate = deferred<ReturnType<typeof managed>>();
+  const sent: InvitationCreatePacket[] = [];
+  const owner = new InvitationAuthoringCoordinator({
+    managed: async () => ({ items: [managed({ id: 'game-open' })], nextCursor: null }),
+    game: async id => gate.promise.then(() => managed({ id, version: 5 })),
+    send: async (packet, _a, permit) => {
+      if (!permit()) throw new ParticipationError('stale');
+      sent.push(packet);
+      return inviteReceipt(packet.gameId, packet.peerId);
+    },
+    isPeerHeld: () => false,
+    mayInitialOrigin: origin => origin.kind === 'new-contact' && directoryOk
+      && origin.viewGeneration === viewGeneration && origin.peerId === peer,
+  }, () => 'invite-key-defer-xxxx', () => Date.parse('2026-11-24T10:00:00.000Z'));
+  owner.setActor(actor);
+  const releaseA = owner.openNewContact(peer, viewGeneration);
+  await owner.load();
+  const invite = owner.invite('game-open');
+  directoryOk = false;
+  releaseA();
+  gate.resolve(managed({ id: 'game-open', version: 5 }));
+  await invite;
+  assert.equal(sent.length, 0);
+  assert.equal(owner.getSnapshot().command, undefined);
+
+  // Same-target reopen: older release cannot close newer surface; retired permit → zero POST.
+  directoryOk = true;
+  const tokenGate = deferred<void>();
+  const owner2 = new InvitationAuthoringCoordinator({
+    managed: async () => ({ items: [managed({ id: 'game-open' })], nextCursor: null }),
+    game: async id => managed({ id, version: 5 }),
+    send: async (packet, _a, permit) => {
+      await tokenGate.promise;
+      if (!permit()) throw new ParticipationError('stale');
+      sent.push(packet);
+      return inviteReceipt(packet.gameId, packet.peerId);
+    },
+    isPeerHeld: () => false,
+    mayInitialOrigin: origin => origin.kind === 'new-contact' && directoryOk
+      && origin.viewGeneration === viewGeneration && origin.peerId === peer,
+  }, () => 'invite-key-aba-xxxxx', () => Date.parse('2026-11-24T10:00:00.000Z'));
+  owner2.setActor(actor);
+  const releaseOld = owner2.openNewContact(peer, viewGeneration);
+  await owner2.load();
+  const mid = owner2.invite('game-open');
+  await new Promise(r => setImmediate(r));
+  const releaseNew = owner2.openNewContact(peer, viewGeneration);
+  const genNew = owner2.getSnapshot().surface!.surfaceGen;
+  releaseOld();
+  assert.equal(owner2.getSnapshot().surface?.surfaceGen, genNew);
+  directoryOk = false;
+  tokenGate.resolve();
+  await mid;
+  assert.equal(sent.length, 0);
+  releaseNew();
+});
+
+test('#522 directory first-contact UNKNOWN: exact retry; closed chooser keeps packet; stale receipt no nav', async () => {
+  const viewGeneration = 4;
+  let phase: 'network' | 'ok' = 'network';
+  const sent: InvitationCreatePacket[] = [];
+  const owner = new InvitationAuthoringCoordinator({
+    managed: async () => ({ items: [managed({ id: 'game-open' })], nextCursor: null }),
+    game: async id => managed({ id, version: 2 }),
+    send: async (packet, _a, permit) => {
+      if (!permit()) throw new ParticipationError('stale');
+      sent.push(packet);
+      if (phase === 'network') throw new ParticipationError('network');
+      return inviteReceipt(packet.gameId, packet.peerId);
+    },
+    isPeerHeld: () => false,
+    mayInitialOrigin: origin => origin.kind === 'new-contact'
+      && origin.viewGeneration === viewGeneration && origin.peerId === peer,
+  }, () => 'invite-key-unk-xxxxx', () => Date.parse('2026-11-24T10:00:00.000Z'));
+  owner.setActor(actor);
+  owner.openNewContact(peer, viewGeneration);
+  await owner.load();
+  await owner.invite('game-open');
+  assert.equal(owner.getSnapshot().command?.status, 'unknown');
+  const key = owner.getSnapshot().command!.packet.key;
+  const body = owner.getSnapshot().command!.packet.body;
+  owner.close();
+  assert.equal(owner.getSnapshot().surface, null);
+  assert.equal(owner.getSnapshot().command?.status, 'unknown');
+  phase = 'ok';
+  await owner.retry();
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1]!.key, key);
+  assert.deepEqual(sent[1]!.body, body);
+  // Receipt without matching live surface must not navigate (surface closed before ACK).
+  assert.equal(owner.takeReceiptForOrigin({ kind: 'new-contact', peerId: peer, viewGeneration }), null);
+  owner.openNewContact(peer, viewGeneration + 1);
+  assert.equal(owner.getSnapshot().receipt, null);
 });

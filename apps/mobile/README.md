@@ -1,3 +1,7 @@
+## #522 directory first-contact invitation before first message (source only)
+
+SOURCE ONLY (#522 Owner assignment `OWNER522_FIRST_CONTACT_INVITATION_CORRECTIVE_SOURCE2_AFTER_CONFIRMED_TERMINAL_RETENTION_FAILURE` revision `77b91c87…`; counter **58** unchanged). Accepted-web `NewContact` «Пригласить на игру» on native `/messages/new/[publicPlayerId]`: reuse single `InvitationAuthoringCoordinator` + `InvitationChooser` with distinct `new-contact` origin (no fake conversationId); `ContactCoordinator.mayInviteFromDirectory` gates ordinary-directory ready only (Radar ready/staged/pending first-message/safety refuse); post-token + post-fresh-GET origin permit; blur/background/retire ABA; UNKNOWN exact retry retained on first-contact screen. Existing DM `direct` origin preserved. Behavior contract R-11b **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE**. Device/OTA/iOS/UAT=NOT_TESTED; #522 remains PARTIAL; not READY/ACTIVE; not independent QA.
+
 ## #522 APK58 release metadata — source pending
 
 Native Android versionCode **57→58**, same package and owned DEV certificate planned. Numeric configuration/test pins only; functional share source remains Cursor candidate `0bdf2038`. QA/CI/DEV/binary/device NOT_ACCEPTED for APK58 until actual receipts. APK57 remains published PARTIAL; no OTA, iOS or full-parity claim.

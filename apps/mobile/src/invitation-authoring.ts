@@ -87,12 +87,18 @@ export type InvitationCreateBody = Readonly<{
   expectedGameVersion: number;
 }>;
 
+/** Local ownership only — never invents conversationId for directory first-contact. */
+export type InvitationOrigin = Readonly<
+  | { kind: 'direct'; conversationId: string; peerId: string }
+  | { kind: 'new-contact'; peerId: string; viewGeneration: number }
+>;
+
 export type InvitationCreatePacket = Readonly<{
   actor: Readonly<Actor>;
   key: string;
   gameId: string;
   peerId: string;
-  conversationId: string;
+  origin: InvitationOrigin;
   surfaceGen: number;
   body: InvitationCreateBody;
 }>;
@@ -104,9 +110,15 @@ export function invitationCreateWire(body: InvitationCreateBody): Record<string,
   };
 }
 
+export function sameInvitationOrigin(a: InvitationOrigin, b: InvitationOrigin): boolean {
+  if (a.kind !== b.kind || a.peerId !== b.peerId) return false;
+  if (a.kind === 'direct' && b.kind === 'direct') return a.conversationId === b.conversationId;
+  if (a.kind === 'new-contact' && b.kind === 'new-contact') return a.viewGeneration === b.viewGeneration;
+  return false;
+}
+
 export type InvitationSurface = Readonly<{
-  conversationId: string;
-  peerId: string;
+  origin: InvitationOrigin;
   surfaceGen: number;
 }>;
 
@@ -137,6 +149,12 @@ export type InvitationAuthoringPort = {
   ) => Promise<GameInvitation>;
   /** Live safety fence from MessagesCoordinator — blocked peers cannot open/send. */
   isPeerHeld: (peerId: string) => boolean;
+  /**
+   * Origin authority for initial send (and open/load gates). Rechecked after fresh
+   * game GET and after token await. Direct may omit (surface+held suffice);
+   * new-contact must bind ContactCoordinator directory permit.
+   */
+  mayInitialOrigin?: (origin: InvitationOrigin) => boolean;
 };
 
 const unknownNotice =
@@ -155,7 +173,8 @@ const initial = (actor: Actor | null = null): InvitationAuthoringSnapshot => ({
 });
 
 /**
- * Own DM → choose managed open game → explicit create invitation.
+ * Own DM or directory first-contact → choose managed open game → explicit create.
+ * One root owner; origin discriminates local permit/navigation only. API body unchanged.
  * Retained under nativeAuth across unmount for UNKNOWN exact retry; never auto-sends.
  */
 export class InvitationAuthoringCoordinator {
@@ -227,21 +246,30 @@ export class InvitationAuthoringCoordinator {
     this.show({});
   };
 
+  private originPermitted(origin: InvitationOrigin): boolean {
+    if (!origin.peerId || this.port.isPeerHeld(origin.peerId)) return false;
+    if (origin.kind === 'direct' && !origin.conversationId) return false;
+    if (this.port.mayInitialOrigin && !this.port.mayInitialOrigin(origin)) return false;
+    return true;
+  }
+
   /**
-   * Bind chooser to the authoritative DM peer/header. Safety-held peers refuse.
-   * Returns a release that closes only this surfaceGen (older cleanup cannot
-   * tear down a newer peer/surface). Does not clear UNKNOWN — exact retry remains.
+   * Bind chooser to an authoritative origin (DM direct or directory new-contact).
+   * Safety-held / retired origin refuse. Returns a release that closes only this
+   * surfaceGen (older cleanup cannot tear down a newer peer/surface). Does not
+   * clear UNKNOWN — exact retry remains.
    */
-  open = (conversationId: string, peerId: string): (() => void) => {
+  openOrigin = (origin: InvitationOrigin): (() => void) => {
     const noop = () => {};
     const actor = this.state.actor;
-    if (!actor || !conversationId || !peerId) return noop;
-    if (this.port.isPeerHeld(peerId)) {
+    if (!actor || !origin.peerId) return noop;
+    if (!this.originPermitted(origin)) {
       this.show({ notice: 'Приглашение сейчас недоступно для этого собеседника.' });
       return noop;
     }
+    const frozenOrigin = Object.freeze({ ...origin }) as InvitationOrigin;
     const surfaceGen = ++this.surfaceSerial;
-    const surface: InvitationSurface = Object.freeze({ conversationId, peerId, surfaceGen });
+    const surface: InvitationSurface = Object.freeze({ origin: frozenOrigin, surfaceGen });
     this.show({
       surface,
       listStatus: 'idle',
@@ -254,6 +282,14 @@ export class InvitationAuthoringCoordinator {
     });
     return () => this.releaseSurface(surfaceGen);
   };
+
+  /** DM host — valid conversationId required; never used for first-contact. */
+  open = (conversationId: string, peerId: string): (() => void) =>
+    this.openOrigin(Object.freeze({ kind: 'direct', conversationId, peerId }));
+
+  /** Directory first-contact — binds captured viewGeneration; no conversationId. */
+  openNewContact = (peerId: string, viewGeneration: number): (() => void) =>
+    this.openOrigin(Object.freeze({ kind: 'new-contact', peerId, viewGeneration }));
 
   /**
    * Close only the named surface generation. Safe for blur/unmount/rebind cleanup
@@ -283,7 +319,7 @@ export class InvitationAuthoringCoordinator {
     const actor = this.state.actor;
     const surface = this.state.surface;
     if (!actor || !surface || this.state.command || this.state.checking) return;
-    if (this.port.isPeerHeld(surface.peerId)) {
+    if (!this.originPermitted(surface.origin)) {
       this.show({ notice: 'Приглашение сейчас недоступно для этого собеседника.' });
       return;
     }
@@ -299,7 +335,7 @@ export class InvitationAuthoringCoordinator {
       const page = await this.port.managed(cursor);
       if (!this.current(actor) || serial !== this.serial) return;
       if (!this.state.surface || this.state.surface.surfaceGen !== surfaceGen) return;
-      if (this.port.isPeerHeld(surface.peerId)) {
+      if (!this.originPermitted(surface.origin)) {
         this.show({ listStatus: 'error', notice: 'Приглашение сейчас недоступно для этого собеседника.' });
         return;
       }
@@ -328,7 +364,7 @@ export class InvitationAuthoringCoordinator {
     const actor = this.state.actor;
     const surface = this.state.surface;
     if (!actor || !surface || this.state.command || this.state.checking || this.state.listStatus !== 'ready') return;
-    if (this.port.isPeerHeld(surface.peerId)) {
+    if (!this.originPermitted(surface.origin)) {
       this.show({ notice: 'Приглашение сейчас недоступно для этого собеседника.' });
       return;
     }
@@ -340,12 +376,15 @@ export class InvitationAuthoringCoordinator {
     }
     const serial = ++this.serial;
     const surfaceGen = surface.surfaceGen;
+    const origin = surface.origin;
+    const peerId = origin.peerId;
     this.show({ checking: true, notice: null });
     try {
       const fresh = await this.port.game(gameId);
       if (!this.current(actor) || serial !== this.serial) return;
       if (!this.state.surface || this.state.surface.surfaceGen !== surfaceGen) return;
-      if (this.port.isPeerHeld(surface.peerId)) {
+      // Recheck origin permit after async fresh GET — click-time permission is not enough.
+      if (!this.originPermitted(origin) || !sameInvitationOrigin(this.state.surface.origin, origin)) {
         this.show({ checking: false, notice: 'Приглашение сейчас недоступно для этого собеседника.' });
         return;
       }
@@ -365,11 +404,11 @@ export class InvitationAuthoringCoordinator {
         actor: Object.freeze({ ...actor }),
         key: this.random(),
         gameId,
-        peerId: surface.peerId,
-        conversationId: surface.conversationId,
+        peerId,
+        origin,
         surfaceGen,
         body: Object.freeze({
-          inviteePublicPlayerId: surface.peerId,
+          inviteePublicPlayerId: peerId,
           expectedGameVersion: fresh.version,
         }),
       });
@@ -400,26 +439,30 @@ export class InvitationAuthoringCoordinator {
     await this.dispatch(command.packet, actor, 'reconcile');
   };
 
-  /** Open detail only when the live surface still matches the receipt destination. */
-  takeReceiptForSurface = (conversationId: string, peerId: string): GameInvitation | null => {
+  /** Open detail only when the live surface still matches the receipt destination/origin. */
+  takeReceiptForOrigin = (origin: InvitationOrigin): GameInvitation | null => {
     const { receipt, surface } = this.state;
     if (!receipt || !surface) return null;
-    if (surface.conversationId !== conversationId || surface.peerId !== peerId) return null;
-    if (receipt.inviteePublicPlayerId !== peerId) return null;
+    if (!sameInvitationOrigin(surface.origin, origin)) return null;
+    if (receipt.inviteePublicPlayerId !== origin.peerId) return null;
     this.show({ receipt: null });
     return receipt;
   };
+
+  /** DM convenience — same fence as takeReceiptForOrigin(direct). */
+  takeReceiptForSurface = (conversationId: string, peerId: string): GameInvitation | null =>
+    this.takeReceiptForOrigin(Object.freeze({ kind: 'direct', conversationId, peerId }));
 
   private surfaceAliveFor(packet: InvitationCreatePacket): boolean {
     const surface = this.state.surface;
     return !!surface
       && surface.surfaceGen === packet.surfaceGen
-      && surface.conversationId === packet.conversationId
-      && surface.peerId === packet.peerId;
+      && sameInvitationOrigin(surface.origin, packet.origin)
+      && surface.origin.peerId === packet.peerId;
   }
 
   /**
-   * @param intent `initial` requires live surface/peer/safety at the post-token fence;
+   * @param intent `initial` requires live surface/peer/safety/origin at the post-token fence;
    *   `reconcile` keeps exact UNKNOWN authority (surface may be closed) and never auto-sends.
    */
   private async dispatch(
@@ -436,7 +479,10 @@ export class InvitationAuthoringCoordinator {
     const permit = () => {
       if (!valid()) return false;
       if (this.port.isPeerHeld(packet.peerId)) return false;
-      if (intent === 'initial') return this.surfaceAliveFor(packet);
+      if (intent === 'initial') {
+        if (!this.surfaceAliveFor(packet)) return false;
+        return this.originPermitted(packet.origin);
+      }
       return true;
     };
     try {
