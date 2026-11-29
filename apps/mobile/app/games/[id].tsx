@@ -5,12 +5,12 @@ import { View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useResource } from '../../src/hooks.ts';
 import { publicApi } from '../../src/public-api.ts';
-import { PublicGameMedia } from '../../src/components/game-card.tsx';
+import { GameShare, PublicGameMedia } from '../../src/components/game-card.tsx';
 import {
   GameDetailRoleLane,
   GameDetailRoleReputation,
 } from '../../src/components/game-role-reputation.tsx';
-import { deadline, formatLabel, gameTime, levelLabel, settlementLabel, statusLabel } from '../../src/presentation.ts';
+import { canShareGame, deadline, formatLabel, gameTime, levelLabel, settlementLabel, statusLabel } from '../../src/presentation.ts';
 import { canApply, dominantParticipation, participationLabels } from '../../src/participation.ts';
 import { GameChatEntryPanel } from '../../src/components/game-chat-entry.tsx';
 import { NativeGameComments } from '../../src/components/game-comments.tsx';
@@ -45,9 +45,12 @@ export default function PublicGameDetails() {
     <BackLink title="← Все игры" onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/games'); }} />
     {loading && <Loading title="Загружаем условия игры…" />}
     {error && <ErrorState error={authenticated ? gameRead?.error : state.error} retry={retryDetail} />}
-    {game && <GameDetailRoleReputation game={game} canWrite={false}>
+    {game && game.id === id && <GameDetailRoleReputation game={game} canWrite={false}>
       <Label accessibilityRole="header" style={styles.title}>{game.title}</Label>
       <Label>{statusLabel(game)}</Label>
+      {canShareGame(game)
+        ? <GameShare key={game.id} gameId={game.id} title="Поделиться" />
+        : null}
       <PublicGameMedia key={game.id} game={game} />
       <View style={styles.card}>
         <Label accessibilityRole="header" style={styles.subtitle}>Когда и где</Label>

@@ -415,6 +415,19 @@ Status labels: **VERIFIED_SOURCE** (inspected code/docs), **GAP** (confirmed mis
 | Evidence | Mobile unit `role-reputation.test.ts`; source APK counter 43 |
 | Status | **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE** — #522 PARTIAL game-detail read parity; not VERIFIED_SOURCE / not device PASS / UAT=NOT_TESTED |
 
+## G-01 · Public game detail system share (#522 PARTIAL)
+
+| Field | Content |
+| --- | --- |
+| Authority | Accepted web `GameDetailPage` + `GameShare` label «Поделиться»; native catalog `GameShare` in `game-card.tsx` (RN `Share.share`, press lock, dismiss/error notice, selectable `publicGameUrl`) |
+| Entry | Native `/games/[id]` ready body only — beside basic identity (title/status), before media/terms |
+| Trigger | Explicit press; shown only when loaded `game.id ===` route id and `canShareGame` (published + public) |
+| Expected | Same canonical fixed-DEV-origin `/games/:id` message as catalog; optional visible Russian title on detail; catalog stays icon-only; remount key = actual game id (no local notice transfer across games); no auth/query/private/contact params in URL; no autoshare/fetch/mutation |
+| Accessibility | Named control (`Поделиться` when titled); polite dismiss/error live region; selectable fallback URL on failure; existing outline tokens (no white-on-green) |
+| Non-scope | Catalog redesign; backend/deps; device/share-sheet/a11y proof; PROD; Mode B READY claim |
+| Evidence | Existing `presentation.test.ts` `canShareGame` cases; source wiring in `[id].tsx` + exported `GameShare` |
+| Status | **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE** — #522 PARTIAL detail share; not VERIFIED_SOURCE / not device PASS / UAT=NOT_TESTED |
+
 ## P-07 · Own saved game-contact preference read/save/remove (#522 PARTIAL)
 
 | Field | Content |
