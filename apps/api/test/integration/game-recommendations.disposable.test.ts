@@ -20,7 +20,7 @@ import { VenuesModule } from "../../src/venues/venues.module";
 import { buildTestCoreModule } from "./test-core.module";
 
 const run=process.env.RUN_DB_INTEGRATION==="1"?describe:describe.skip;
-const origin="http://127.0.0.1:3001";
+const origin="https://localhost:3001";
 const nativeClientId="fr3a-recommendations-native-fixture";
 /** Dedicated local DB, or the exact existing ephemeral Actions recipe. No fallback. */
 function disposableUrl() {
@@ -66,8 +66,9 @@ run("FR-3A protected recommendations — disposable synthetic PostGIS",()=>{
     // N-1 recommendations schema: migrations before 0041 only. Venue gallery 0045 is independent
     // additive (current venues API); applied after 0041 rollback proof so N-1 stays free of 0041.
     for(const file of (await readdir(migrations)).filter(f=>f.endsWith(".sql")&&f<"0041").sort()) await migrate(file);
-    env=loadEnv({NODE_ENV:"test",APP_ENV:"local",DATABASE_URL:databaseUrl,PUBLIC_API_ORIGIN:"http://127.0.0.1:3000",
-      PUBLIC_WEB_ORIGIN:origin,COOKIE_SECURE:"false",AUTH_PEPPER:"fr3a-synthetic-fixture-pepper-only",
+    env=loadEnv({NODE_ENV:"test",APP_ENV:"local",HOST:"127.0.0.1",DATABASE_URL:databaseUrl,
+      PUBLIC_API_ORIGIN:"https://localhost:3000",PUBLIC_WEB_ORIGIN:origin,
+      COOKIE_SECURE:"true",AUTH_PEPPER:"fr3a-synthetic-fixture-pepper-only",
       CONTENT_MODERATION_PROVIDER:"fake",CONTENT_MODERATION_FINGERPRINT_SECRET:"fr3a-synthetic-fingerprint-fixture-only",
       SOCIAL_DIRECTORY_ENABLED:"1",FRIENDS_INTERNAL_ENABLED:"1",FRIENDS_REQUEST_TTL_SECONDS:"120",
       FRIENDS_RATE_WINDOW_SECONDS:"600",FRIENDS_SEND_LIMIT:"100",FRIENDS_RECEIVE_LIMIT:"100",
