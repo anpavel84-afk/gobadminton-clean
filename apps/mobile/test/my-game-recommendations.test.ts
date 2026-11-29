@@ -13,9 +13,9 @@ import {
   recommendationDecisionWire, withdrawGameRecommendationPath,
   type GameRecommendation, type GameRecommendationDecisionPacket,
 } from '../src/game-recommendations.ts';
-test('APK60 My Games recommendations mount hide/withdraw without bumping versionCode', () => {
+test('APK61 My Games recommendations mount hide/withdraw with current release versionCode', () => {
   const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
-  assert.equal(JSON.parse(read('../app.json')).expo.android.versionCode, 60);
+  assert.equal(JSON.parse(read('../app.json')).expo.android.versionCode, 61);
   const page = read('../app/my-games.tsx');
   assert.match(page, /MyGameRecommendations/);
   assert.match(page, /MyGameRecommendationAttached/);
