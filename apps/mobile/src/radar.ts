@@ -1,8 +1,8 @@
-import type { UnifiedActivation, UnifiedFilters, UnifiedSnapshot, UnifiedMapSnapshot, UnifiedRow, UnifiedPreview, UnifiedGeo, UnifiedDistance, UnifiedStatus, UnifiedQuery, UnifiedMapQuery, UnifiedStart, UnifiedTakeover, UnifiedUpdate, UnifiedRenew, UnifiedHeartbeat } from '../../../packages/contracts/src/unified.generated.ts';
+import type { UnifiedActivation, UnifiedFilters, UnifiedSnapshot, UnifiedMapSnapshot, UnifiedRow, UnifiedPreview, UnifiedUpcomingGame, UnifiedGeo, UnifiedDistance, UnifiedStatus, UnifiedQuery, UnifiedMapQuery, UnifiedStart, UnifiedTakeover, UnifiedUpdate, UnifiedRenew, UnifiedHeartbeat } from '../../../packages/contracts/src/unified.generated.ts';
 import type { Actor } from './participation.ts';
 import type { PublicPlayer } from './players.ts';
 import { parsePlayer } from './players.ts';
-export type { UnifiedRow, UnifiedPreview, UnifiedActivation, UnifiedFilters };
+export type { UnifiedRow, UnifiedPreview, UnifiedUpcomingGame, UnifiedActivation, UnifiedFilters };
 export const RADAR_WIRE = 'players-unified-radar-v1' as const;
 export const RADAR_POLICY = 'radar-geographic-sharing-v2' as const;
 export const DISCLOSURE_ID = 'radar-geographic-sharing-v2.ru.v1' as const;
@@ -21,6 +21,14 @@ const instant = (v: unknown): string => Number.isFinite(Date.parse(text(v))) ? v
 const bool = (v: unknown): boolean => typeof v === 'boolean' ? v : invalid();
 const positive = (v: unknown): number => Number.isSafeInteger(v) && Number(v) > 0 ? Number(v) : invalid();
 const nullable = (v: unknown) => v === null ? null : text(v);
+/** Exact wire keys only — rejects private extras the same way accepted web preview admission does. */
+const exactKeys = (r: Record<string, unknown>, keys: readonly string[]) =>
+  Object.keys(r).length === keys.length && keys.every(k => Object.prototype.hasOwnProperty.call(r, k));
+const coverUrl = (v: unknown): { uploadedUrl: string | null } => {
+  const c = radarRecord(v);
+  if (!exactKeys(c, ['uploadedUrl']) || !(c.uploadedUrl === null || typeof c.uploadedUrl === 'string' && c.uploadedUrl.length > 0 && c.uploadedUrl.length <= 4096)) return invalid();
+  return { uploadedUrl: c.uploadedUrl as string | null };
+};
 export const resultProof = (v: unknown): string => text(v).startsWith('u1.') ? v as string : invalid();
 export type RadarConfig = { exposureMode: 'live' | 'synthetic_demo'; enabled: boolean; publishing: boolean;
   disclosure: { id: typeof DISCLOSURE_ID; sha256: typeof DISCLOSURE_HASH; text: string };
@@ -99,12 +107,60 @@ export function parseRadarSnapshot(v: unknown, cityId: string, now: number, map 
     map: { availability: m.availability, mapId: nullable(m.mapId), version: nullable(m.version) }, items,
     [map ? 'mapPage' : 'page']: { returnedCount: items.length, rankStart: pg.rankStart === null ? null : positive(pg.rankStart), rankEnd: pg.rankEnd === null ? null : positive(pg.rankEnd), hasMore: pg.hasMore, [map ? 'nextMapCursor' : 'nextCursor']: cursor } } as UnifiedSnapshot | UnifiedMapSnapshot;
 }
+function upcomingGame(v: unknown, now: number, seen: Set<string>, previous: { start: number; id: string } | null): UnifiedUpcomingGame {
+  const g = radarRecord(v);
+  if (!exactKeys(g, ['id', 'title', 'activityKind', 'startsAt', 'endsAt', 'timezone', 'cover', 'venue'])) return invalid();
+  const id = text(g.id), title = text(g.title), timezone = text(g.timezone), startsAt = instant(g.startsAt), endsAt = instant(g.endsAt);
+  if (seen.has(id) || !['regular', 'trainer_led'].includes(String(g.activityKind)) || Date.parse(startsAt) <= now || Date.parse(endsAt) <= Date.parse(startsAt)) return invalid();
+  try { new Intl.DateTimeFormat('ru-RU', { timeZone: timezone }); } catch { return invalid(); }
+  const start = Date.parse(startsAt);
+  if (previous && (start < previous.start || start === previous.start && id <= previous.id)) return invalid();
+  const venue = radarRecord(g.venue);
+  if (!exactKeys(venue, ['name', 'cover'])) return invalid();
+  return { id, title, activityKind: g.activityKind as UnifiedUpcomingGame['activityKind'], startsAt, endsAt, timezone,
+    cover: coverUrl(g.cover), venue: { name: text(venue.name), cover: coverUrl(venue.cover) } };
+}
+function upcomingGames(v: unknown, now: number): UnifiedUpcomingGame[] {
+  if (!Array.isArray(v) || v.length > 3) return invalid();
+  const seen = new Set<string>();
+  let previous: { start: number; id: string } | null = null;
+  const games: UnifiedUpcomingGame[] = [];
+  for (const item of v) {
+    const game = upcomingGame(item, now, seen, previous);
+    seen.add(game.id);
+    previous = { start: Date.parse(game.startsAt), id: game.id };
+    games.push(game);
+  }
+  return games;
+}
+/** Parse the authorized Radar player preview; keep server upcomingGames (≤3) with web-equivalent fences. */
 export function parseRadarPreview(v: unknown, target: string, now: number): UnifiedPreview {
   const r = radarRecord(v), p = radarRecord(r.player);
-  if (p.publicPlayerId !== target || r.proximityBand !== null || !Array.isArray(r.upcomingGames)) return invalid();
+  if (!exactKeys(r, ['player', 'proximityBand', 'radar', 'upcomingGames']) || p.publicPlayerId !== target || r.proximityBand !== null) return invalid();
   const player = parsePlayer({ ...p, cityId: null, areaKey: null, bio: null, lookingForGame: false });
   return { player: { publicPlayerId: player.publicPlayerId, displayName: player.displayName, trainer: player.trainer, level: player.level, avatar: player.avatar, canRequestContact: bool(p.canRequestContact) },
-    proximityBand: null, radar: radar(r.radar, now), upcomingGames: [] };
+    proximityBand: null, radar: radar(r.radar, now), upcomingGames: upcomingGames(r.upcomingGames, now) };
+}
+/** Render-time fence: identity, radar TTL and every admitted game still in the future. */
+export function liveRadarPreview(preview: UnifiedPreview, target: string, now: number): boolean {
+  if (preview.player.publicPlayerId !== target || preview.proximityBand !== null || preview.upcomingGames.length > 3) return false;
+  if (!Number.isFinite(Date.parse(preview.radar.validUntil)) || Date.parse(preview.radar.validUntil) <= now) return false;
+  for (const game of preview.upcomingGames) {
+    if (!Number.isFinite(Date.parse(game.startsAt)) || Date.parse(game.startsAt) <= now) return false;
+  }
+  return true;
+}
+/** Manual navigation only while the live preview still owns this game id. */
+export function openRadarPreviewGame(preview: UnifiedPreview | null, target: string, gameId: string, live: { valid: () => boolean }, now = Date.now()): string | null {
+  if (!preview || !live.valid() || !liveRadarPreview(preview, target, now)) return null;
+  const game = preview.upcomingGames.find(item => item.id === gameId);
+  return game && Date.parse(game.startsAt) > now ? game.id : null;
+}
+export function radarUpcomingWhen(game: UnifiedUpcomingGame): string {
+  const start = new Date(game.startsAt), end = new Date(game.endsAt);
+  const day = new Intl.DateTimeFormat('ru-RU', { timeZone: game.timezone, day: 'numeric', month: 'short' }).format(start);
+  const time = new Intl.DateTimeFormat('ru-RU', { timeZone: game.timezone, hour: '2-digit', minute: '2-digit' });
+  return `${day} · ${time.format(start)}–${time.format(end)}`;
 }
 export type RadarCommand = Readonly<{ actor: Readonly<Actor>; key: string } & (
   { kind: 'start'; body: Readonly<UnifiedStart> } | { kind: 'takeover'; body: Readonly<UnifiedTakeover> } |
