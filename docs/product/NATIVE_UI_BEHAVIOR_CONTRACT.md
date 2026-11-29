@@ -361,7 +361,7 @@ Status labels: **VERIFIED_SOURCE** (inspected code/docs), **GAP** (confirmed mis
 | Expected | Advice ≠ invitation/seat/participation; capability-off/prerequisite/guest/empty/error/sparse empty+cursor honest; UNKNOWN preserves exact original decision packet — read-only list refresh (including missing hidden received) never settles UNKNOWN; unlock → outstanding warning ack before new command; actor/session/view/foreground + exact packet fences; account switch/logout invalidate; no backend/deps/business-rule duplicates |
 | Accessibility | Accepted-web Russian copy; existing native My Games layout/tokens/OutlineButton; large-text/safe-area retained |
 | Non-scope | Changing participation/invitation logic; game-detail send coordinator redesign; PROD; device/OTA/iOS completion; Mode B READY claim |
-| Evidence | Source APK counter 60 unchanged; `my-game-recommendations*` coordinator/UI + hide/withdraw OpenAPI NativeBearer + disposable native hide/withdraw role/version/cookie fences; focused `my-game-recommendations.test.ts` |
+| Evidence | Source APK counter 61; `my-game-recommendations*` coordinator/UI + hide/withdraw OpenAPI NativeBearer + disposable native hide/withdraw role/version/cookie fences; focused `my-game-recommendations.test.ts` |
 | Status | **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE** — #522 PARTIAL native My Games recommendations; not VERIFIED_SOURCE / not device PASS / UAT=NOT_TESTED |
 
 ## R-03 · MyGames invitations filter + in-card decisions (#522)
