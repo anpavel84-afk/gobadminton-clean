@@ -91,7 +91,8 @@ function GamePersonAvatar({ name, avatar, trainer }: { name: string; avatar?: Pu
     {uri ? <Image source={{ uri }} style={{ width: 38, height: 38 }} onError={() => setFailed(values => [...values, uri])} /> : <Label style={{ fontSize: 12, lineHeight: 17 }}>{playerInitials(name)}</Label>}
   </View>;
 }
-function GameShare({ gameId }: { gameId: string }) {
+/** Catalog keeps icon-only; game detail may pass visible Russian `title` (web GameShare label parity). */
+export function GameShare({ gameId, title }: { gameId: string; title?: string }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const locked = useRef(false);
@@ -106,8 +107,12 @@ function GameShare({ gameId }: { gameId: string }) {
     finally { locked.current = false; }
   }
   if (!sharePath) return null;
-  return <View style={{ gap: 4, flexShrink: 1 }}>
-    <Pressable accessibilityRole="button" accessibilityLabel="Поделиться игрой" onPress={() => void share()} style={card.details}><ShareIcon /></Pressable>
+  return <View style={{ gap: 4, flexShrink: 1, maxWidth: '100%' }}>
+    <Pressable accessibilityRole="button" accessibilityLabel={title ?? 'Поделиться игрой'} onPress={() => void share()}
+      style={({ pressed }) => [card.details, title ? card.shareLabeled : null, pressed && { backgroundColor: colors.paper }]}>
+      <ShareIcon />
+      {title ? <Label style={card.shareTitle}>{title}</Label> : null}
+    </Pressable>
     {notice && <Label accessibilityLiveRegion="polite" style={card.secondary}>{notice}</Label>}
     {failed && <Label selectable style={card.secondary}>{publicGameUrl(gameId)}</Label>}
   </View>;
@@ -129,4 +134,6 @@ const card = StyleSheet.create({
   actions: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginLeft: 'auto', flexShrink: 1, maxWidth: '100%' },
   actionsRow: { flexDirection: 'row', justifyContent: 'flex-end', width: '100%', marginTop: 4 },
   details: { ...interaction, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderWidth: 1, borderColor: colors.lineDark, borderRadius: 12, justifyContent: 'center' },
+  shareLabeled: { alignSelf: 'flex-start', flexWrap: 'wrap', maxWidth: '100%' },
+  shareTitle: { color: colors.ink, fontSize: 16, lineHeight: 23, fontWeight: '600', flexShrink: 1 },
 });
