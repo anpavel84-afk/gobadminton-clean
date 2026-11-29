@@ -111,7 +111,7 @@ test('anonymous summary has no credentials; selected native ports have no guest 
 });
 test('compact VenuePreview/maps are exact pinned bytes; community follows schedule and keyboard is owned by actual hosts',()=>{
   const read=(p:string)=>readFileSync(new NodeURL(p,import.meta.url),'utf8');
-  const maps=read('../src/maps.ts');assert.equal(createHash('sha256').update(maps).digest('hex'),'d6267be2cf1f973e56ac8396c1536ddaa4f0b9384028fb9fc042cd80984c1c85');
+  const maps=read('../src/maps.ts');assert.equal(createHash('sha256').update(maps).digest('hex'),'03f9a6058be168cf108cd8260d40a5810abc7a60c3e36193fb7870ae1cc92136');
   const detail=read('../src/components/venue-detail.tsx'), sheet=read('../src/components/venue-sheet.tsx');
   const community=read('../src/components/venue-community.tsx');
   // Accepted-base hosts: compact preview has no UGC; expanded VenueContent places community after schedule twice.

@@ -182,6 +182,60 @@ test('#522 specific trainer link: trusted 32hex preserved across list/map/back; 
   assert.match(mapSource,/Карта показывает все тренировки и игры выбранного города/);
   assert.doesNotMatch(mapSource,/trainerRoleHandle/);
   assert.match(mapSource,/\.\.\.context,cityId:cityId \|\| context\.cityId,day,activity/);
+  assert.match(mapSource,/context\.origin === 'list' \? \{\} : \{listOffset:0\}/);
+  assert.match(mapSource,/router\.replace\(gamesRoute\(next,'list'\)\)/);
+  assert.match(listSource,/setParams\(\{trainer:undefined,day,activity:activityKind,level\}\)/);
+});
+test('#522 QAFIX1: direct map trainer back uses typed gamesRoute; clearTrainer keeps changed local filters', async () => {
+  const {stripTypeScriptTypes}=await import('node:module');
+  const {runInNewContext}=await import('node:vm');
+  const listSource=readFileSync(new URL('../app/games/index.tsx',import.meta.url),'utf8');
+  const mapSource=readFileSync(new URL('../app/games/map.tsx',import.meta.url),'utf8');
+  const handle='a'.repeat(32);
+  // Direct trusted /games/map?trainer=… (external origin): К списку must not bare-replace /games.
+  const external=gamesContext({cityId:pack.cityId,day:'2026-11-20',activity:'regular',level:'1.5',trainer:handle,listOffset:'999',origin:'external'})!;
+  assert.equal(external.listOffset,999);
+  const replaces:unknown[]=[], dismissals:unknown[]=[];
+  const callback=mapSource.slice(mapSource.indexOf('  const returnToList ='),mapSource.indexOf('  const back ='))+'\nreturn returnToList;';
+  const returnToList=runInNewContext(stripTypeScriptTypes(`(function(){${callback}})()`),{
+    useCallback:(fn:unknown)=>fn,context:external,cityId:pack.cityId,day:'2026-11-21',activity:'trainer_led',gamesRoute,
+    router:{canGoBack:()=>true,dismissTo:(route:unknown)=>dismissals.push(route),replace:(route:unknown)=>replaces.push(route)},
+  }) as ()=>void;
+  returnToList();
+  assert.equal(dismissals.length,0);
+  assert.equal(replaces.length,1);
+  assert.deepEqual(JSON.parse(JSON.stringify(replaces[0])),gamesRoute({...external,day:'2026-11-21',activity:'trainer_led',listOffset:0},'list'));
+  assert.equal((replaces[0] as {params:Record<string,string>}).params.trainer,handle);
+  assert.equal((replaces[0] as {params:Record<string,string>}).params.level,'1.5');
+  assert.equal((replaces[0] as {params:Record<string,string>}).params.listOffset,'0');
+  assert.equal((replaces[0] as {params:Record<string,string>}).params.origin,'external');
+  // List-origin dismissTo path still preserves trainer + bookmark offset identity.
+  const fromList=gamesContext({cityId:pack.cityId,day:'2026-11-20',activity:'all',level:'',trainer:handle,listOffset:'400',origin:'list'})!;
+  const listReturns:unknown[]=[];
+  const listBack=runInNewContext(stripTypeScriptTypes(`(function(){${callback}})()`),{
+    useCallback:(fn:unknown)=>fn,context:fromList,cityId:pack.cityId,day:'2026-11-20',activity:'all',gamesRoute,
+    router:{canGoBack:()=>true,dismissTo:(route:unknown)=>listReturns.push(route),replace:(route:unknown)=>listReturns.push(['replace',route])},
+  }) as ()=>void;
+  listBack();
+  assert.deepEqual(JSON.parse(JSON.stringify(listReturns[0])),gamesRoute(fromList,'list'));
+  // Changed local filters then clear: owning callback must emit current day/activity/level and drop trainer only.
+  const emitted:Record<string,unknown>[]=[];
+  let trainerState=handle;
+  const clear=listSource.match(/const clearTrainer = (.+);/)![1]!;
+  const clearTrainer=runInNewContext(`(${stripTypeScriptTypes(clear)})`,{
+    setTrainer:(value:string)=>{trainerState=value;},
+    router:{setParams:(value:Record<string,unknown>)=>emitted.push(value)},
+    day:'2026-11-22',activityKind:'trainer_led',level:'2.0',
+  }) as ()=>void;
+  clearTrainer();
+  assert.equal(trainerState,'');
+  assert.equal(emitted.length,1);
+  assert.equal(emitted[0]!.day,'2026-11-22');
+  assert.equal(emitted[0]!.activity,'trainer_led');
+  assert.equal(emitted[0]!.level,'2.0');
+  assert.equal(emitted[0]!.trainer,undefined);
+  assert.equal('trainer' in emitted[0]!,true);
+  assert.equal(Object.hasOwn(emitted[0]!,'cityId'),false);
 });
 test('drag never activates selection; create requires expanded verified venue and remains a typed inert intent', () => {
   const activation=markerActivation();activation.start(0,0);activation.move(10,0);assert.equal(activation.allow(),false);

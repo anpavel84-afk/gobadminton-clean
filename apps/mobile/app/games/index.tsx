@@ -74,7 +74,9 @@ export default function GuestGames() {
     void resource.load(key, signal => publicApi.games(cityId, cursor, signal, listFilters), appendUpcomingPage);
   };
   const selectCity = () => {router.setParams({cityId:undefined});router.push('/city');};
-  const clearTrainer = () => {setTrainer('');router.setParams({trainer:undefined});};
+  // Clear trainer only: write current local filters into params so routeKey sync cannot
+  // re-apply stale URL day/activity/level over the user's in-memory selection.
+  const clearTrainer = () => {setTrainer('');router.setParams({trainer:undefined,day,activity:activityKind,level});};
   const openMap = () => {if (cityId) {const context = {cityId,day,activity:activityKind,level,...(trainer ? {trainer} : {}),listOffset:listOffset.current,origin:'list' as const};mapBookmark.current={context,resourceKey:key};router.push(gamesRoute(context,'map'));}};
   const dayLabel = day ? discoveryDateLabel(day) : 'Все ближайшие';
   const skill = levelGuideSkillFor(level);

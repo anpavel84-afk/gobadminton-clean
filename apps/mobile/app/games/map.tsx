@@ -57,9 +57,11 @@ export default function GamesMap() {
   },[routeKey]);
   const returnToList = useCallback(() => {
     if (!context) {router.replace('/games');return;}
-    // A push keeps the mounted origin list and its resource/cursor/scroll owner intact.
-    if (context.origin === 'list' && router.canGoBack()) router.dismissTo(gamesRoute({...context,cityId:cityId || context.cityId,day,activity},'list'));
-    else router.replace('/games');
+    // List origin: dismissTo keeps the mounted list. Direct/external map: typed gamesRoute
+    // keeps trusted trainer + current city/day/activity/level; never trust external listOffset.
+    const next = {...context,cityId:cityId || context.cityId,day,activity,...(context.origin === 'list' ? {} : {listOffset:0})};
+    if (context.origin === 'list' && router.canGoBack()) router.dismissTo(gamesRoute(next,'list'));
+    else router.replace(gamesRoute(next,'list'));
   },[router,context,cityId,day,activity]);
   const back = useCallback(() => {
     const next = mapBack(overlay);
