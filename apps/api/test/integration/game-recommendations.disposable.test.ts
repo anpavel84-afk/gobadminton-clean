@@ -100,11 +100,15 @@ run("FR-3A protected recommendations — disposable synthetic PostGIS",()=>{
     await migrate("0061_content_moderation_text.sql");
     await migrate("0062_content_moderation_comments.sql");
     await migrate("0065_moderation_venue_public_fields.sql");
-    expect((await pool.query("SELECT count(*)::int AS n FROM schema_migrations")).rows[0].n).toBe(45);
+    // Native bearer principal admissions need 0072 tables (families/access tokens).
+    // Applied after N-1/rollback proof — no production migration change.
+    await migrate("0072_native_auth_sessions.sql");
+    expect((await pool.query("SELECT count(*)::int AS n FROM schema_migrations")).rows[0].n).toBe(46);
     expect((await pool.query("SELECT 1 FROM schema_migrations WHERE id='0045_venue_gallery'")).rowCount).toBe(1);
     expect((await pool.query("SELECT 1 FROM schema_migrations WHERE id='0061_content_moderation_text'")).rowCount).toBe(1);
     expect((await pool.query("SELECT 1 FROM schema_migrations WHERE id='0062_content_moderation_comments'")).rowCount).toBe(1);
     expect((await pool.query("SELECT 1 FROM schema_migrations WHERE id='0065_moderation_venue_public_fields'")).rowCount).toBe(1);
+    expect((await pool.query("SELECT 1 FROM schema_migrations WHERE id='0072_native_auth_sessions'")).rowCount).toBe(1);
     // After 0041 + Friends admission, FR-3B capability follows friends eligibility.
     expect((await get(old,"/v1/me/social-capabilities")).json()).toEqual({
       friends:true,gameRecommendations:true,gameAttention:false,socialPush:false});

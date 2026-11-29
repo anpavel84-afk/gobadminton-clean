@@ -62,10 +62,14 @@ function setup(opts: {
   caps?: typeof capsOn;
   friends?: FriendshipView[];
   sent?: typeof sentItem[];
+  /** Optional multi-page sent fixture: each call consumes the next page. */
+  sentPages?: Array<{ items: typeof sentItem[]; nextCursor: string | null }>;
+  listSent?: (cursor: string | null) => Promise<unknown>;
 } = {}) {
   const calls: GameRecommendationPacket[] = [];
   const reads: string[] = [];
   let keySeq = 0;
+  let sentPageIdx = 0;
   const o = new GameRecommendationsCoordinator({
     random: () => `immutable-key-${String(++keySeq).padStart(4, '0')}`,
     capabilities: async () => { reads.push('caps'); return opts.caps ?? capsOn; },
@@ -75,6 +79,12 @@ function setup(opts: {
     },
     listSent: async (cursor) => {
       reads.push(`sent:${cursor ?? ''}`);
+      if (opts.listSent) return opts.listSent(cursor);
+      if (opts.sentPages) {
+        const page = opts.sentPages[sentPageIdx] ?? { items: [], nextCursor: null };
+        sentPageIdx = Math.min(sentPageIdx + 1, opts.sentPages.length);
+        return { ...page, asOf: '2026-11-29T00:00:00.000Z' };
+      }
       return {
         items: opts.sent ?? [sentItem],
         nextCursor: null,
@@ -192,7 +202,7 @@ test('explicit friend select + send; no autowrite on focus/login/remount/refresh
   assert.equal(calls.length, 1);
   assert.equal(calls[0]!.friendshipId, friendshipId);
   assert.equal(calls[0]!.gameId, gameId);
-  assert.equal(o.getSnapshot().successNotice, 'Совет отправлен другу. Место не резервируется.');
+  assert.equal(o.getSnapshot().successNotice, 'Совет записан. Место не резервируется.');
   assert.equal(o.getSnapshot().command, null);
 });
 
@@ -296,11 +306,98 @@ test('actor/game/foreground change fences stale unlock and late send', async () 
   assert.equal(calls.length, 1);
   assert.equal(o.getSnapshot().command?.status, 'unknown');
 
+  // Navigate to another eligible game — original UNKNOWN stays recoverable with exact bind.
   const otherGame = '10000000-0000-4000-8000-000000000099';
   o.focus(otherGame, upcoming);
-  o.unlockUnknown(captureUnknown(o));
-  // Packet still names prior game — unlock requires matching focused game.
   assert.equal(o.getSnapshot().command?.status, 'unknown');
+  assert.equal(o.getSnapshot().command?.packet.gameId, gameId);
+  o.unlockUnknown(captureUnknown(o));
+  assert.equal(o.getSnapshot().command, null);
+  assert.equal(o.getSnapshot().outstandingWarning, RECOMMENDATION_RETIREMENT_WARNING);
+  // New send on B still blocked until warning ack; never mutates a newer command.
+  o.openPicker();
+  assert.equal(o.getSnapshot().pickerOpen, false);
+});
+
+test('sparse empty sent page + nextCursor advances without settling UNKNOWN', async () => {
+  const page2Item = {
+    ...sentItem,
+    id: '30000000-0000-4000-8000-000000000099',
+    game: { ...sentItem.game, id: '10000000-0000-4000-8000-000000000099', title: 'Другая' },
+  };
+  const { o, reads } = setup({
+    send: async () => { throw new GameRecommendationError('network'); },
+    sentPages: [
+      { items: [], nextCursor: 'cursor-page-2' },
+      { items: [page2Item], nextCursor: null },
+    ],
+  });
+  o.focus(gameId, upcoming);
+  o.openPicker();
+  await o.loadFriends();
+  o.selectFriend(friendshipId);
+  await o.send();
+  const packet = o.getSnapshot().command!.packet;
+  const bind = captureUnknown(o);
+  o.refreshUnknownSent(bind);
+  await o.loadSent();
+  assert.equal(o.getSnapshot().sentStatus, 'ready');
+  assert.equal(o.getSnapshot().sentPreview.length, 0);
+  assert.equal(o.getSnapshot().sentHasMore, true);
+  assert.equal(o.getSnapshot().command?.packet, packet);
+  assert.ok(reads.includes('sent:'));
+
+  o.nextSentPage(captureUnknown(o));
+  await o.loadSent();
+  assert.equal(o.getSnapshot().sentStatus, 'ready');
+  assert.equal(o.getSnapshot().sentPreview.length, 1);
+  assert.equal(o.getSnapshot().sentPreview[0]!.id, page2Item.id);
+  assert.equal(o.getSnapshot().sentHasMore, false);
+  assert.equal(o.getSnapshot().command?.status, 'unknown');
+  assert.equal(o.getSnapshot().command?.packet, packet);
+  assert.ok(reads.includes('sent:cursor-page-2'));
+});
+
+test('failed sent page and ineligible original game leave UNKNOWN recoverable', async () => {
+  const { o } = setup({
+    send: async () => { throw new GameRecommendationError('network'); },
+    listSent: async () => { throw new GameRecommendationError('network', 0); },
+  });
+  o.focus(gameId, upcoming);
+  o.openPicker();
+  await o.loadFriends();
+  o.selectFriend(friendshipId);
+  await o.send();
+  const packet = o.getSnapshot().command!.packet;
+  const bind = captureUnknown(o);
+  o.refreshUnknownSent(bind);
+  await o.loadSent();
+  assert.equal(o.getSnapshot().sentStatus, 'error');
+  assert.equal(o.getSnapshot().command?.status, 'unknown');
+  assert.equal(o.getSnapshot().command?.packet, packet);
+
+  // Original game becomes non-recommendable — recovery bind still works.
+  o.focus(gameId, { status: 'cancelled', visibility: 'public', startsAt: upcoming.startsAt });
+  assert.equal(o.getSnapshot().eligible, false);
+  assert.equal(o.getSnapshot().command?.status, 'unknown');
+  o.unlockUnknown(captureUnknown(o));
+  assert.equal(o.getSnapshot().command, null);
+  assert.equal(o.getSnapshot().outstandingWarning, RECOMMENDATION_RETIREMENT_WARNING);
+});
+
+test('200 existing and 201 new share neutral recorded copy', async () => {
+  for (const body of [receipt, { ...receipt, id: '30000000-0000-4000-8000-000000000004' }]) {
+    const { o } = setup({ send: async () => body });
+    o.focus(gameId, upcoming);
+    o.openPicker();
+    await o.loadFriends();
+    o.selectFriend(friendshipId);
+    await o.send();
+    assert.equal(o.getSnapshot().successNotice, 'Совет записан. Место не резервируется.');
+    assert.equal(o.getSnapshot().command, null);
+    assert.match(o.getSnapshot().successNotice ?? '', /записан/i);
+    assert.doesNotMatch(o.getSnapshot().successNotice ?? '', /отправлен другу/i);
+  }
 });
 
 test('logout forget wipes UNKNOWN; never same-key resend after retirement', async () => {

@@ -45,9 +45,22 @@ export function NativeGameRecommendation({
   const eligible = isRecommendableGame({ status, visibility, startsAt });
   const trigger = useRef<Trigger>(null);
   const focused = state.gameId === gameId;
+  const unknownHeld = state.command?.status === 'unknown';
+  const unknownOwnsThisGame = unknownHeld && state.command!.packet.gameId === gameId;
+  const unknownForeignGame = unknownHeld && state.command!.packet.gameId !== gameId;
+  // Keep original-game recovery mounted after A becomes ineligible; keep foreign
+  // UNKNOWN visible on B with honest original-game context (no silent no-ops).
+  const showRecovery = unknownOwnsThisGame || (focused && unknownForeignGame);
+  const showRecommend = eligible && focused;
 
   useFocusEffect(useCallback(() => {
-    if (!eligible || !gameId) return;
+    if (!gameId) return;
+    // Bind even when the original game is no longer recommendable so UNKNOWN
+    // recovery stays on the source game surface. Do not depend on command
+    // identity here — unlock→warning must keep the same focus lease.
+    const snap = owner.getSnapshot();
+    const holdHere = snap.command?.status === 'unknown' && snap.command.packet.gameId === gameId;
+    if (!eligible && !holdHere) return;
     const release = owner.focus(gameId, { status, visibility, startsAt });
     owner.setForeground(AppState.currentState === 'active');
     const sub = AppState.addEventListener('change', next => {
@@ -72,14 +85,13 @@ export function NativeGameRecommendation({
   ]);
 
   useEffect(() => {
-    if (focused && state.sentStatus === 'loading') void owner.loadSent();
+    if ((focused || unknownOwnsThisGame) && state.sentStatus === 'loading') void owner.loadSent();
   }, [
-    owner, focused, state.sentStatus, state.episode,
+    owner, focused, unknownOwnsThisGame, state.sentStatus, state.sentCursor, state.episode,
     state.actor?.actorId, state.actor?.sessionId, state.actor?.generation,
   ]);
 
-  if (!eligible) return null;
-  if (!focused) return null;
+  if (!showRecommend && !showRecovery && !(focused && state.outstandingWarning)) return null;
 
   const locked = !!state.command || !!state.outstandingWarning;
   const sending = state.command?.status === 'sending';
@@ -116,16 +128,18 @@ export function NativeGameRecommendation({
   };
 
   return <View style={{ gap: 8 }} accessibilityLabel="Посоветовать другу">
-    <OutlineButton
-      title="Посоветовать другу"
-      align="center"
-      disabled={sending}
-      onPress={openPicker}
-    />
-    {state.successNotice ? (
+    {showRecommend ? (
+      <OutlineButton
+        title="Посоветовать другу"
+        align="center"
+        disabled={sending || locked}
+        onPress={openPicker}
+      />
+    ) : null}
+    {state.successNotice && showRecommend ? (
       <Label accessibilityLiveRegion="polite" accessibilityRole="status">{state.successNotice}</Label>
     ) : null}
-    {state.outstandingWarning ? (
+    {state.outstandingWarning && (showRecommend || focused || unknownOwnsThisGame) ? (
       <View style={{ gap: 8 }}>
         <Label accessibilityLiveRegion="polite" accessibilityRole="status">{state.outstandingWarning}</Label>
         <TextButton title="Понятно" onPress={() => {
@@ -134,11 +148,23 @@ export function NativeGameRecommendation({
         }} />
       </View>
     ) : null}
-    {state.command?.status === 'unknown' ? (
+    {showRecovery ? (
       <View style={{ gap: 8 }} accessibilityLabel="Неподтверждённая отправка совета">
         <Label accessibilityLiveRegion="polite" accessibilityRole="status">
           {state.notice ?? RECOMMENDATION_UNKNOWN_NOTICE}
         </Label>
+        {unknownForeignGame ? (
+          <Label>
+            Неподтверждённая отправка относится к исходной игре, а не к этой.
+            Снимите локальную блокировку, прежде чем советовать другую игру.
+          </Label>
+        ) : null}
+        {!eligible && unknownOwnsThisGame ? (
+          <Label>
+            Эта игра больше недоступна для нового совета. Исход прежней отправки
+            по-прежнему неизвестен — снимите локальную блокировку явно.
+          </Label>
+        ) : null}
         <Label>Совет не резервирует место и не заменяет заявку или приглашение.</Label>
         <SoftTextButton title="Обновить свой список советов" onPress={() => {
           const bind = unknownBind();
@@ -166,7 +192,7 @@ export function NativeGameRecommendation({
           </Label>
         ) : null}
         {state.sentStatus === 'ready' ? (
-          <View accessibilityLiveRegion="polite">
+          <View style={{ gap: 8 }} accessibilityLiveRegion="polite">
             <Label>
               {state.sentPreview.length
                 ? `В списке видно советов: ${state.sentPreview.length}${state.sentHasMore ? ' (есть ещё)' : ''}. Отсутствие конкретной записи не опровергает отправку.`
@@ -177,6 +203,12 @@ export function NativeGameRecommendation({
                 {row.game.title} · {formatRecommendationWhen(row.game)} · для {row.peer.displayName}
               </Label>
             ))}
+            {state.sentHasMore ? (
+              <SoftTextButton title="Ещё советы" onPress={() => {
+                const bind = unknownBind();
+                if (bind) owner.nextSentPage(bind);
+              }} />
+            ) : null}
           </View>
         ) : null}
         <SoftTextButton title="Снять локальную блокировку" onPress={() => {

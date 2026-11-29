@@ -33,6 +33,10 @@ export type GameRecommendationSnapshot = {
   command: Command | null;
   sentStatus: SentStatus;
   sentPreview: GameRecommendation[];
+  /** Cursor used for the in-flight / last requested sent page (null = first page). */
+  sentCursor: string | null;
+  /** Actor/view/asOf-bound next page from the last successful sent read. */
+  sentNextCursor: string | null;
   sentHasMore: boolean;
   notice: string | null;
   successNotice: string | null;
@@ -73,7 +77,8 @@ const empty = (
 ): GameRecommendationSnapshot => ({
   actor, foreground, episode, authority, gameId: null, eligible: false, pickerOpen: false,
   pickerStatus: 'idle', capabilities: null, friends: [], friendsCursor: null, friendsNextCursor: null,
-  selectedFriendshipId: null, command: null, sentStatus: 'idle', sentPreview: [], sentHasMore: false,
+  selectedFriendshipId: null, command: null, sentStatus: 'idle', sentPreview: [],
+  sentCursor: null, sentNextCursor: null, sentHasMore: false,
   notice: null, successNotice: null, outstandingWarning: null,
 });
 
@@ -185,7 +190,9 @@ export class GameRecommendationsCoordinator {
     if (c.packet !== bound.packet) return;
     if (!sameActor(bound.actor, c.packet.actor)) return;
     if (!this.bindLive(bound)) return;
-    if (this.state.gameId !== c.packet.gameId) return;
+    // Original-packet recovery stays reachable after the source game becomes
+    // ineligible or the user navigates to another game — bind still fences
+    // actor/episode/foreground/authority and exact packet identity.
     this.quarantine = null;
     this.authority++;
     this.sequence++;
@@ -200,6 +207,8 @@ export class GameRecommendationsCoordinator {
       pickerStatus: 'idle',
       sentStatus: 'idle',
       sentPreview: [],
+      sentCursor: null,
+      sentNextCursor: null,
       sentHasMore: false,
       outstandingWarning: RECOMMENDATION_RETIREMENT_WARNING,
       notice: RECOMMENDATION_RETIREMENT_WARNING,
@@ -237,6 +246,8 @@ export class GameRecommendationsCoordinator {
       pickerStatus: this.state.pickerOpen ? 'loading' : 'idle',
       sentStatus: this.state.command?.status === 'unknown' ? 'idle' : this.state.sentStatus,
       sentPreview: [],
+      sentCursor: null,
+      sentNextCursor: null,
       sentHasMore: false,
       notice: this.surfaceNotice(),
       ...(this.state.command ? { command: { packet: this.state.command.packet, status: 'unknown' as const } } : {}),
@@ -256,6 +267,10 @@ export class GameRecommendationsCoordinator {
     const viewGen = ++this.viewSerial;
     this.sequence++;
     const eligible = isRecommendableGame(game);
+    // Retain in-progress UNKNOWN sent pages when remounting the original game;
+    // foreign-game focus keeps the packet but resets the read-only sent page.
+    const sameUnknownGame = this.state.command?.status === 'unknown'
+      && this.state.command.packet.gameId === gameId;
     this.show({
       gameId,
       eligible,
@@ -267,15 +282,11 @@ export class GameRecommendationsCoordinator {
       friendsNextCursor: null,
       selectedFriendshipId: null,
       capabilities: null,
-      sentStatus: this.state.command?.status === 'unknown' && this.state.command.packet.gameId === gameId
-        ? this.state.sentStatus
-        : 'idle',
-      sentPreview: this.state.command?.status === 'unknown' && this.state.command.packet.gameId === gameId
-        ? this.state.sentPreview
-        : [],
-      sentHasMore: this.state.command?.status === 'unknown' && this.state.command.packet.gameId === gameId
-        ? this.state.sentHasMore
-        : false,
+      sentStatus: sameUnknownGame ? this.state.sentStatus : 'idle',
+      sentPreview: sameUnknownGame ? this.state.sentPreview : [],
+      sentCursor: sameUnknownGame ? this.state.sentCursor : null,
+      sentNextCursor: sameUnknownGame ? this.state.sentNextCursor : null,
+      sentHasMore: sameUnknownGame ? this.state.sentHasMore : false,
       successNotice: null,
       notice: this.surfaceNotice(),
       ...(this.state.command && this.state.command.packet.gameId !== gameId
@@ -370,6 +381,7 @@ export class GameRecommendationsCoordinator {
   /**
    * Explicit READ-ONLY refresh of own sent recommendations while UNKNOWN is held.
    * GET only — never POSTs, never settles UNKNOWN, never invents commit/noncommit.
+   * Reachable from any focused game while the exact original packet bind is live.
    */
   refreshUnknownSent = (bound: RecommendationUnknownBind) => {
     const c = this.state.command;
@@ -377,12 +389,34 @@ export class GameRecommendationsCoordinator {
     if (c.packet !== bound.packet) return;
     if (!sameActor(bound.actor, c.packet.actor)) return;
     if (!this.bindLive(bound)) return;
-    if (this.state.gameId !== c.packet.gameId) return;
     this.sequence++;
     this.show({
       sentStatus: 'loading',
       sentPreview: [],
+      sentCursor: null,
+      sentNextCursor: null,
       sentHasMore: false,
+      episode: this.state.episode + 1,
+      command: { packet: c.packet, status: 'unknown' },
+      notice: RECOMMENDATION_UNKNOWN_NOTICE,
+    });
+  };
+
+  /**
+   * Explicit next-page read of own sent facts while UNKNOWN is held.
+   * Preserves actor/view/asOf-bound cursor; never POSTs or settles UNKNOWN.
+   */
+  nextSentPage = (bound: RecommendationUnknownBind) => {
+    const c = this.state.command;
+    if (!c || c.status !== 'unknown') return;
+    if (c.packet !== bound.packet) return;
+    if (!sameActor(bound.actor, c.packet.actor)) return;
+    if (!this.bindLive(bound)) return;
+    if (this.state.sentStatus !== 'ready' || !this.state.sentNextCursor) return;
+    this.sequence++;
+    this.show({
+      sentCursor: this.state.sentNextCursor,
+      sentStatus: 'loading',
       episode: this.state.episode + 1,
       command: { packet: c.packet, status: 'unknown' },
       notice: RECOMMENDATION_UNKNOWN_NOTICE,
@@ -442,36 +476,59 @@ export class GameRecommendationsCoordinator {
 
   loadSent = async () => {
     const actor = this.state.actor, episode = this.state.episode, sequence = ++this.sequence;
+    const cursor = this.state.sentCursor;
     if (!this.state.foreground || this.state.sentStatus !== 'loading') return;
-    if (!actor) { this.show({ sentStatus: 'guest', sentPreview: [], sentHasMore: false }); return; }
-    // Reads never settle UNKNOWN.
+    if (!actor) {
+      this.show({
+        sentStatus: 'guest', sentPreview: [], sentCursor: null, sentNextCursor: null, sentHasMore: false,
+      });
+      return;
+    }
+    // Reads never settle UNKNOWN — match, miss, empty, sparse, or failed pages alike.
     const retained = this.state.command?.status === 'unknown'
       ? RECOMMENDATION_UNKNOWN_NOTICE
       : (this.state.outstandingWarning ?? null);
+    const heldUnknown = this.state.command?.status === 'unknown' ? this.state.command.packet : null;
     try {
-      listGameRecommendationsPath('sent');
-      const page = parseGameRecommendationList(await this.port.listSent(null, actor));
+      listGameRecommendationsPath('sent', cursor);
+      const page = parseGameRecommendationList(await this.port.listSent(cursor, actor));
       if (sequence !== this.sequence || !sameActor(actor, this.state.actor) || episode !== this.state.episode) return;
+      if (this.state.sentCursor !== cursor) return;
+      if (heldUnknown && this.state.command?.packet !== heldUnknown) return;
+      const sentPreview = cursor ? [...this.state.sentPreview, ...page.items] : page.items;
+      const next = page.nextCursor;
       this.show({
-        sentPreview: page.items,
-        sentHasMore: Boolean(page.nextCursor),
-        sentStatus: page.items.length || page.nextCursor ? 'ready' : 'empty',
+        sentPreview,
+        sentNextCursor: next,
+        sentHasMore: Boolean(next),
+        sentStatus: sentPreview.length || next ? 'ready' : 'empty',
         notice: retained ?? this.state.notice,
+        ...(heldUnknown ? { command: { packet: heldUnknown, status: 'unknown' as const } } : {}),
       });
     } catch (error) {
       if (sequence !== this.sequence || !sameActor(actor, this.state.actor)) return;
+      if (heldUnknown && this.state.command?.packet !== heldUnknown) return;
       if (error instanceof GameRecommendationError && error.kind === 'authority'
         || error instanceof NativeAuthError && error.kind === 'authority') {
-        this.show({ sentStatus: 'guest', sentPreview: [], sentHasMore: false });
+        this.show({
+          sentStatus: 'guest', sentPreview: [], sentCursor: null, sentNextCursor: null, sentHasMore: false,
+          ...(heldUnknown
+            ? { command: { packet: heldUnknown, status: 'unknown' as const }, notice: RECOMMENDATION_UNKNOWN_NOTICE }
+            : {}),
+        });
         return;
       }
       const unavailable = error instanceof GameRecommendationError && error.kind === 'refused'
         && [403, 404, 503].includes(error.status);
+      // Failed/stale page leaves prior preview and immutable UNKNOWN untouched.
       this.show({
         sentStatus: unavailable ? 'unavailable' : 'error',
-        sentPreview: [],
+        sentNextCursor: null,
         sentHasMore: false,
         notice: retained ?? this.state.notice,
+        ...(heldUnknown
+          ? { command: { packet: heldUnknown, status: 'unknown' as const } }
+          : { sentPreview: [] }),
       });
     }
   };
@@ -529,6 +586,7 @@ export class GameRecommendationsCoordinator {
         holdIfStillOwner();
         return;
       }
+      // Neutral copy for both 201 new and 200 already-active — do not claim new delivery.
       this.show({
         command: null,
         pickerOpen: false,
@@ -539,8 +597,10 @@ export class GameRecommendationsCoordinator {
         selectedFriendshipId: null,
         sentStatus: 'idle',
         sentPreview: [],
+        sentCursor: null,
+        sentNextCursor: null,
         sentHasMore: false,
-        successNotice: 'Совет отправлен другу. Место не резервируется.',
+        successNotice: 'Совет записан. Место не резервируется.',
         notice: null,
       });
       return receipt;
