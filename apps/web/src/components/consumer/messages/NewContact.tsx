@@ -9,13 +9,13 @@ import { AuthEntry, ProfileState } from "../players/ProfileComposition";
 import { ConversationHeader, MutationNotice } from "./MessageComposition";
 import { InvitationChooser } from "./InvitationChooser";
 import { useSocialMutation } from "./useSocialMutation";
-export function NewContact({ playerId, invite, me, openConversation, openInvitation }: { playerId: string; invite: boolean; me: Me; openConversation: (id: string) => void; openInvitation: (id: string) => void }) {
+export function NewContact({ playerId, invite, me, openConversation, openInvitation, changed }: { playerId: string; invite: boolean; me: Me; openConversation: (id: string) => void; openInvitation: (id: string) => void; changed: () => void }) {
   const [player, setPlayer] = useState<PublicPlayer | null>(null);
   const [state, setState] = useState("loading");
   const [reload, setReload] = useState(0);
   const [text, setText] = useState("");
   const [chooser, setChooser] = useState(invite);
-  const mutation = useSocialMutation<ContactResult>(`${me.id}:contact:${playerId}`, me.csrfToken, data => openConversation(data.conversation.id), () => setReload(n => n + 1));
+  const mutation = useSocialMutation<ContactResult>(`${me.id}:contact:${playerId}`, me.csrfToken, data => { changed(); openConversation(data.conversation.id); }, () => setReload(n => n + 1));
   useEffect(() => {
     let live = true; const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 10000); setState("loading");
     void (async () => {
