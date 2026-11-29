@@ -606,6 +606,140 @@ class ProjectQueueTests(unittest.TestCase):
             held = lean_live.fetch_project_admissions()
         self.assertEqual(held['admissions'], [])
 
+    def test_fetch_admissions_short_comment_list_single_page(self):
+        """Normal short histories still admit on a single page (mock return_value)."""
+        projection = {
+            'items': [{'issue': 400, 'status': 'ready', 'state': 'OPEN', 'priority': 50}],
+            'holds': [],
+        }
+        comment, _ = owner_task_comment(issue=400)
+        calls = []
+
+        def fake_gh(path, **_kwargs):
+            calls.append(path)
+            self.assertIn('/issues/400/comments?', path)
+            self.assertIn('per_page=100', path)
+            self.assertIn('page=1', path)
+            return [comment]
+
+        with mock.patch.object(lean_live, 'read_canonical_project', return_value=projection), \
+                mock.patch.object(lean_live, 'gh_api', side_effect=fake_gh):
+            result = lean_live.fetch_project_admissions()
+        self.assertEqual(result['status'], 'ok')
+        self.assertEqual(len(result['admissions']), 1)
+        self.assertEqual(result['admissions'][0]['comment_id'], comment['id'])
+        self.assertEqual(len(calls), 1)
+
+    def test_fetch_admissions_later_page_admission(self):
+        """Valid Owner admission past page 1 must still be seen (#522-scale history)."""
+        projection = {
+            'items': [{'issue': 522, 'status': 'ready', 'state': 'OPEN', 'priority': 100}],
+            'holds': [],
+        }
+        late, _ = owner_task_comment(issue=522)
+        late['id'] = 5220001
+        page1 = [
+            {'id': i, 'user': {'id': 1}, 'body': f'noise {i}'}
+            for i in range(lean_live.COMMENTS_PER_PAGE)
+        ]
+        page2 = [late]
+
+        def fake_gh(path, **_kwargs):
+            self.assertIn('/issues/522/comments?', path)
+            if 'page=2' in path:
+                return page2
+            self.assertIn('page=1', path)
+            return page1
+
+        with mock.patch.object(lean_live, 'read_canonical_project', return_value=projection), \
+                mock.patch.object(lean_live, 'gh_api', side_effect=fake_gh):
+            result = lean_live.fetch_project_admissions()
+        self.assertEqual(result['status'], 'ok')
+        self.assertEqual(len(result['admissions']), 1)
+        self.assertEqual(result['admissions'][0]['comment_id'], late['id'])
+        self.assertEqual(result['admissions'][0]['issue'], 522)
+
+    def test_fetch_admissions_later_page_owner_hold(self):
+        """Owner HOLD on a later page must fail closed over an earlier admission."""
+        projection = {
+            'items': [{'issue': 522, 'status': 'ready', 'state': 'OPEN', 'priority': 100}],
+            'holds': [],
+        }
+        early, _ = owner_task_comment(issue=522)
+        early['id'] = 5220100
+        hold_cmt = {
+            'id': 5220200,
+            'user': {'id': lean_live.OWNER_ID},
+            'body': 'GOBADMINTON_LEAN_HOLD owner stop after page 1',
+        }
+        page1 = [
+            {'id': i, 'user': {'id': 1}, 'body': f'noise {i}'}
+            for i in range(lean_live.COMMENTS_PER_PAGE - 1)
+        ] + [early]
+        page2 = [hold_cmt]
+
+        def fake_gh(path, **_kwargs):
+            if 'page=2' in path:
+                return page2
+            return page1
+
+        with mock.patch.object(lean_live, 'read_canonical_project', return_value=projection), \
+                mock.patch.object(lean_live, 'gh_api', side_effect=fake_gh):
+            result = lean_live.fetch_project_admissions()
+        self.assertEqual(result['admissions'], [])
+        hold_reasons = [str(h.get('reason')) for h in result['holds'] if h.get('issue') == 522]
+        self.assertTrue(any('owner_hold_marker' in r for r in hold_reasons))
+
+    def test_fetch_admissions_later_page_error_fail_closed(self):
+        """Failed later page must not admit from partial page-1 history."""
+        projection = {
+            'items': [{'issue': 522, 'status': 'ready', 'state': 'OPEN', 'priority': 100}],
+            'holds': [],
+        }
+        early, _ = owner_task_comment(issue=522)
+        early['id'] = 5220300
+        page1 = [
+            {'id': i, 'user': {'id': 1}, 'body': f'noise {i}'}
+            for i in range(lean_live.COMMENTS_PER_PAGE - 1)
+        ] + [early]
+
+        def fake_gh(path, **_kwargs):
+            if 'page=2' in path:
+                raise lean_live.LiveError('gh_api_failed', 'page2 boom')
+            return page1
+
+        with mock.patch.object(lean_live, 'read_canonical_project', return_value=projection), \
+                mock.patch.object(lean_live, 'gh_api', side_effect=fake_gh):
+            result = lean_live.fetch_project_admissions()
+        self.assertEqual(result['admissions'], [])
+        hold_reasons = [str(h.get('reason')) for h in result['holds'] if h.get('issue') == 522]
+        self.assertTrue(any(r.startswith('comments_unreadable:') for r in hold_reasons))
+
+    def test_fetch_admissions_later_page_malformed_fail_closed(self):
+        """Malformed later page must fail closed (zero admission for the issue)."""
+        projection = {
+            'items': [{'issue': 522, 'status': 'ready', 'state': 'OPEN', 'priority': 100}],
+            'holds': [],
+        }
+        early, _ = owner_task_comment(issue=522)
+        early['id'] = 5220400
+        page1 = [
+            {'id': i, 'user': {'id': 1}, 'body': f'noise {i}'}
+            for i in range(lean_live.COMMENTS_PER_PAGE - 1)
+        ] + [early]
+
+        def fake_gh(path, **_kwargs):
+            if 'page=2' in path:
+                return {'not': 'a-list'}
+            return page1
+
+        with mock.patch.object(lean_live, 'read_canonical_project', return_value=projection), \
+                mock.patch.object(lean_live, 'gh_api', side_effect=fake_gh):
+            result = lean_live.fetch_project_admissions()
+        self.assertEqual(result['admissions'], [])
+        hold_reasons = [str(h.get('reason')) for h in result['holds'] if h.get('issue') == 522]
+        self.assertIn('comments_invalid', hold_reasons)
+
 
 class ParserQuotaTests(unittest.TestCase):
     def test_stale_sha_verdict_rejected(self):
