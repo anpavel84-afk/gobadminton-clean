@@ -1,3 +1,7 @@
+## #522 APK60 release metadata — source pending
+
+Native Android versionCode **59→60**, same package and owned DEV certificate. Numeric configuration/test pins only; functional recommendation source is Cursor candidate `a5412670` addressing four independent QA findings on `bfc7f165` (FAIL preserved). QA/CI/DEV/binary/device NOT_ACCEPTED for APK60 until actual receipts. APK59 published PARTIAL from `48cda787`; no OTA, iOS or full-parity claim.
+
 ## #522 APK59 native public game recommendation to existing friend (source only) · R-24
 
 SOURCE ONLY (#522 Owner assignment `OWNER522_NATIVE_GAME_RECOMMENDATION_QA_ADDRESS2`; revision `90f80183…`; **versionCode 59 unchanged**). Accepted-web «Посоветовать другу» on native `/games/[id]`: principal admit on POST send + GET list only; capability + published/public/upcoming eligibility; explicit friend select/send; friendships-style UNKNOWN unlock (sent-list refresh + bounded next-page cannot settle); original-packet recovery reachable after ineligible A / navigate B; neutral «Совет записан…» for 200 existing and 201 new; disposable fixture applies existing 0072; hide/withdraw stay cookie-only; no My Games redesign. Behavior contract R-24 **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE**. Device multi-actor UAT DATA_NOT_TESTED until bounded fixture; UAT=NOT_TESTED; #522 remains PARTIAL; not READY/ACTIVE; not independent QA.
