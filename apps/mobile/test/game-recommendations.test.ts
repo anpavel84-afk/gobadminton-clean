@@ -11,7 +11,8 @@ import {
   GameRecommendationError, RECOMMENDATION_RETIREMENT_WARNING, RECOMMENDATION_UNKNOWN_NOTICE,
   isRecommendableGame, listGameRecommendationsPath, parseGameRecommendationList,
   parseGameRecommendationReceipt, recommendableFriends, recommendationsUiEnabled,
-  recommendationWire, sendGameRecommendationPath, type GameRecommendationPacket,
+  recommendationSentFactsForDisplay, recommendationWire, sendGameRecommendationPath,
+  shouldBindRecommendationSurface, type GameRecommendationPacket,
 } from '../src/game-recommendations.ts';
 import type { FriendshipView } from '../src/friendships.ts';
 
@@ -356,6 +357,106 @@ test('sparse empty sent page + nextCursor advances without settling UNKNOWN', as
   assert.equal(o.getSnapshot().command?.status, 'unknown');
   assert.equal(o.getSnapshot().command?.packet, packet);
   assert.ok(reads.includes('sent:cursor-page-2'));
+});
+
+test('nonempty first sent page then later page keeps all loaded facts inspectable', async () => {
+  const page1 = [0, 1, 2].map(i => ({
+    ...sentItem,
+    id: `30000000-0000-4000-8000-00000000000${i + 1}`,
+    peer: { ...sentItem.peer, displayName: `Друг-${i + 1}` },
+  }));
+  const page2Item = {
+    ...sentItem,
+    id: '30000000-0000-4000-8000-000000000099',
+    peer: { ...sentItem.peer, displayName: 'Искомый' },
+    game: { ...sentItem.game, id: '10000000-0000-4000-8000-000000000099', title: 'Искомая' },
+  };
+  const { o, reads } = setup({
+    send: async () => { throw new GameRecommendationError('network'); },
+    sentPages: [
+      { items: page1, nextCursor: 'cursor-page-2' },
+      { items: [page2Item], nextCursor: null },
+    ],
+  });
+  o.focus(gameId, upcoming);
+  o.openPicker();
+  await o.loadFriends();
+  o.selectFriend(friendshipId);
+  await o.send();
+  const packet = o.getSnapshot().command!.packet;
+  o.refreshUnknownSent(captureUnknown(o));
+  await o.loadSent();
+  assert.equal(o.getSnapshot().sentStatus, 'ready');
+  assert.equal(o.getSnapshot().sentPreview.length, 3);
+  assert.equal(o.getSnapshot().sentHasMore, true);
+  assert.equal(o.getSnapshot().command?.status, 'unknown');
+
+  o.nextSentPage(captureUnknown(o));
+  await o.loadSent();
+  assert.equal(o.getSnapshot().sentStatus, 'ready');
+  assert.equal(o.getSnapshot().sentPreview.length, 4);
+  assert.equal(o.getSnapshot().sentPreview[3]!.id, page2Item.id);
+  assert.equal(o.getSnapshot().sentHasMore, false);
+  assert.equal(o.getSnapshot().command?.packet, packet);
+  // Display policy exposes the later-page row — not a permanent first-3 window.
+  const visible = recommendationSentFactsForDisplay(o.getSnapshot().sentPreview);
+  assert.equal(visible.length, 4);
+  assert.equal(visible[3]!.id, page2Item.id);
+  assert.ok(reads.includes('sent:'));
+  assert.ok(reads.includes('sent:cursor-page-2'));
+  const ui = readFileSync(new URL('../src/components/game-recommendation.tsx', import.meta.url), 'utf8');
+  assert.match(ui, /recommendationSentFactsForDisplay\(state\.sentPreview\)/);
+  assert.doesNotMatch(ui, /sentPreview\.slice\(\s*0\s*,\s*3\s*\)/);
+});
+
+test('ineligible during send keeps recovery focus; unlock warning remountable on original A', async () => {
+  const gate = deferred();
+  const { o } = setup({ send: async () => gate.promise });
+  const release = o.focus(gameId, upcoming);
+  o.openPicker();
+  await o.loadFriends();
+  o.selectFriend(friendshipId);
+  const work = o.send();
+  await Promise.resolve();
+  assert.equal(o.getSnapshot().command?.status, 'sending');
+
+  const cancelled = { status: 'cancelled', visibility: 'public', startsAt: upcoming.startsAt };
+  assert.equal(isRecommendableGame(cancelled), false);
+  // Mid-flight ineligibility must still bind original A (sending, not only unknown).
+  assert.equal(shouldBindRecommendationSurface(gameId, false, o.getSnapshot()), true);
+  release();
+  assert.equal(o.getSnapshot().gameId, null);
+  const release2 = o.focus(gameId, cancelled);
+  assert.equal(o.getSnapshot().eligible, false);
+  assert.equal(o.getSnapshot().gameId, gameId);
+  assert.equal(o.getSnapshot().command?.status, 'sending');
+
+  gate.resolve(receipt);
+  await work;
+  assert.equal(o.getSnapshot().command?.status, 'unknown');
+  assert.equal(o.getSnapshot().gameId, gameId);
+  assert.equal(shouldBindRecommendationSurface(gameId, false, o.getSnapshot()), true);
+
+  o.unlockUnknown(captureUnknown(o));
+  assert.equal(o.getSnapshot().command, null);
+  assert.equal(o.getSnapshot().outstandingWarning, RECOMMENDATION_RETIREMENT_WARNING);
+  // Unlock must not require a command-identity effect revoking the lease.
+  assert.equal(o.getSnapshot().gameId, gameId);
+  assert.equal(shouldBindRecommendationSurface(gameId, false, o.getSnapshot()), true);
+
+  // Leave / remount now-ineligible A while actor-owned warning still exists.
+  release2();
+  assert.equal(o.getSnapshot().gameId, null);
+  assert.equal(shouldBindRecommendationSurface(gameId, false, o.getSnapshot()), true);
+  o.focus(gameId, cancelled);
+  assert.equal(o.getSnapshot().gameId, gameId);
+  assert.equal(o.getSnapshot().eligible, false);
+  assert.equal(o.getSnapshot().outstandingWarning, RECOMMENDATION_RETIREMENT_WARNING);
+  o.openPicker();
+  assert.equal(o.getSnapshot().pickerOpen, false);
+  o.acknowledgeOutstandingWarning(captureWarning(o));
+  assert.equal(o.getSnapshot().outstandingWarning, null);
+  assert.equal(shouldBindRecommendationSurface(gameId, false, o.getSnapshot()), false);
 });
 
 test('failed sent page and ineligible original game leave UNKNOWN recoverable', async () => {

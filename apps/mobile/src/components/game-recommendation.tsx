@@ -6,6 +6,7 @@ import { nativeAuth } from '../auth-runtime.ts';
 import { gamePath } from '../native-auth-protocol.ts';
 import {
   RECOMMENDATION_UNKNOWN_NOTICE, formatRecommendationWhen, isRecommendableGame,
+  recommendationSentFactsForDisplay, shouldBindRecommendationSurface,
 } from '../game-recommendations.ts';
 import type { RecommendationUnknownBind, RecommendationWarningBind } from '../game-recommendations-coordinator.ts';
 import { colors } from '../theme.ts';
@@ -55,12 +56,11 @@ export function NativeGameRecommendation({
 
   useFocusEffect(useCallback(() => {
     if (!gameId) return;
-    // Bind even when the original game is no longer recommendable so UNKNOWN
-    // recovery stays on the source game surface. Do not depend on command
-    // identity here — unlock→warning must keep the same focus lease.
+    // Bind for eligible games, original in-flight packet (sending|unknown), or
+    // actor-owned outstanding warning on now-ineligible A. Do not depend on
+    // command object identity — unlock→warning must keep the same focus lease.
     const snap = owner.getSnapshot();
-    const holdHere = snap.command?.status === 'unknown' && snap.command.packet.gameId === gameId;
-    if (!eligible && !holdHere) return;
+    if (!shouldBindRecommendationSurface(gameId, eligible, snap)) return;
     const release = owner.focus(gameId, { status, visibility, startsAt });
     owner.setForeground(AppState.currentState === 'active');
     const sub = AppState.addEventListener('change', next => {
@@ -198,7 +198,7 @@ export function NativeGameRecommendation({
                 ? `В списке видно советов: ${state.sentPreview.length}${state.sentHasMore ? ' (есть ещё)' : ''}. Отсутствие конкретной записи не опровергает отправку.`
                 : 'На этой странице нет видимых записей, но список ещё не исчерпан. Это не опровергает отправку.'}
             </Label>
-            {state.sentPreview.slice(0, 3).map(row => (
+            {recommendationSentFactsForDisplay(state.sentPreview).map(row => (
               <Label key={row.id}>
                 {row.game.title} · {formatRecommendationWhen(row.game)} · для {row.peer.displayName}
               </Label>

@@ -142,6 +142,40 @@ export function isRecommendableGame(
   return Number.isFinite(starts) && starts > now;
 }
 
+/**
+ * Focus lease for the recommendation surface. Bind when the game is eligible, when
+ * this game owns an in-flight packet (sending or UNKNOWN), or when an actor-owned
+ * post-unlock warning still needs acknowledgement. Does not relax send eligibility
+ * and must not depend on command object identity (unlock→warning keeps the lease).
+ */
+export function shouldBindRecommendationSurface(
+  gameId: string,
+  eligible: boolean,
+  snap: {
+    command: { status: 'sending' | 'unknown'; packet: { gameId: string } } | null;
+    outstandingWarning: string | null;
+  },
+): boolean {
+  if (eligible) return true;
+  const command = snap.command;
+  if (
+    command
+    && command.packet.gameId === gameId
+    && (command.status === 'sending' || command.status === 'unknown')
+  ) {
+    return true;
+  }
+  return Boolean(snap.outstandingWarning);
+}
+
+/**
+ * UNKNOWN recovery lists every sent fact loaded by explicit refresh / next-page.
+ * Never silently truncate later-page rows behind a fixed first-page window.
+ */
+export function recommendationSentFactsForDisplay<T>(loaded: readonly T[]): readonly T[] {
+  return loaded;
+}
+
 /** Accepted friends with a server friendship id and visible peer only. */
 export function recommendableFriends(items: FriendshipView[]): RecommendableFriend[] {
   const out: RecommendableFriend[] = [];
