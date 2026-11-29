@@ -4,6 +4,7 @@ import { AppState, Image, Platform, ScrollView, useWindowDimensions, View } from
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../auth.tsx';
+import { nativeAuth } from '../auth-runtime.ts';
 import { usePreferences } from '../state.tsx';
 import { BackLink, Header, IosSheetSafeArea, Label, Loading, PrimaryButton, ScreenFrame, TextButton, styles } from './ui.tsx';
 import { colors } from '../theme.ts';
@@ -19,9 +20,10 @@ import {
   OutlineButton,
   StepIndicator,
 } from './create-game-controls.tsx';
-import { GamePhotoSelection } from './game-photo-selection.tsx';
+import { NewVenuePanel } from './new-venue.tsx';
 import { GAME_PHOTO_SELECTION_COPY } from '../game-cover.ts';
 import type { AvatarDerivative } from '../profile-avatar.ts';
+import { GamePhotoSelection } from './game-photo-selection.tsx';
 
 export { GameField } from './create-game-controls.tsx';
 
@@ -49,18 +51,25 @@ export function CreateGame({ venueId }: { venueId?: string }) {
   // Bind to actor identity/session/generation only — not transient auth.status. Cold launch has no actor
   // yet (no bind); hydration/identity change rebinds while focused; same-session token refresh keeps
   // the lease and accepted photo. Cleanup still runs on real departure / identity change.
+  const newVenue = nativeAuth.newVenue;
+  const newVenueState = useSyncExternalStore(newVenue.subscribe, newVenue.getSnapshot, newVenue.getSnapshot);
   useFocusEffect(useCallback(() => {
     if (!actor) return;
     view.current++;
     setSelecting(false);
     const release = owner.bindCreationView();
+    const releaseNewVenue = newVenue.bindView();
     owner.setCreationForeground(AppState.currentState === 'active');
+    newVenue.setForeground(AppState.currentState === 'active');
     const sub = AppState.addEventListener('change', next => {
-      owner.setCreationForeground(next === 'active');
+      const active = next === 'active';
+      owner.setCreationForeground(active);
+      newVenue.setForeground(active);
     });
     return () => {
       sub.remove();
       release();
+      releaseNewVenue();
       view.current++;
       // Real route departure — sync React flags with coordinator photo retirement (not preview↔edit).
       setHasConfirmedPhoto(false);
@@ -73,6 +82,8 @@ export function CreateGame({ venueId }: { venueId?: string }) {
   const selected = selectedIntent === selectionKey, attempted = attemptedIntent === selectionKey;
   const venueTask = useCallback((signal: AbortSignal) => venueId ? publicApi.venue(venueId, signal) : Promise.resolve(null), [venueId]);
   const { state: venueState, retry: retryVenue } = useResource(`create-venue:${venueId ?? ''}`, venueTask);
+  const citiesTask = useCallback((signal: AbortSignal) => publicApi.cities(signal), []);
+  const { state: citiesState } = useResource('create-game-cities', citiesTask);
   const returnTo = venueId ? venueCreatePath(venueId) ?? '/games/create' : '/games/create';
   const contextCity = venueId ? venueState.data?.cityId ?? state.cityId : preferences.cityId;
   const sheet = Boolean(venueId);
@@ -111,8 +122,20 @@ export function CreateGame({ venueId }: { venueId?: string }) {
   const sheetVenue = venueState.data ?? state.venues.find(v => v.id === (venueId || f.venueId));
   const coverUrl = venueState.data && venueState.data.mainImage && (!f.venueId || f.venueId === venueState.data.id)
     ? `${API_ORIGIN}${venueState.data.mainImage}` : null;
-  const timezone = state.venues.find(v => v.id === f.venueId)?.timezone ?? sheetVenue?.timezone ?? null;
+  const timezone = state.venues.find(v => v.id === f.venueId)?.timezone ?? sheetVenue?.timezone ?? state.venues[0]?.timezone ?? null;
+  const cityTimezone = timezone
+    ?? (state.cityId && citiesState.data
+      ? citiesState.data.find(c => c.id === state.cityId)?.defaultTimezone ?? null
+      : null);
   const awaitingVenue = Boolean(venueId && !selected && !attempted && !state.created && !state.creationReference);
+  useEffect(() => {
+    // City/context change retires an open new-venue compose without wiping create draft.
+    newVenue.bumpContext();
+  }, [newVenue, state.cityId, actor?.actorId, actor?.sessionId, actor?.generation]);
+  const openNewVenue = () => {
+    if (!state.cityId || !cityTimezone || blocked || state.preview || state.created || state.creationReference) return;
+    newVenue.open({ cityId: state.cityId, timezone: cityTimezone });
+  };
   const contactAlert = state.notice && !f.contact.trim()
     ? 'Укажите публичный контакт для этой игры.'
     : null;
@@ -233,6 +256,9 @@ export function CreateGame({ venueId }: { venueId?: string }) {
             onChange={onPhotoChange}
             onReady={onPhotoReady}
           />}
+          onAddVenue={cityTimezone && state.cityId ? openNewVenue : undefined}
+          newVenueOpen={newVenueState.mode !== 'idle' || !!newVenueState.command}
+          newVenueSlot={<NewVenuePanel disabled={blocked} />}
         />
         {state.notice && !state.preview && <Label accessibilityRole="alert" onLayout={e => {
           // Empty-contact path scrolls to the field-level alert; do not steal that with the bottom notice.

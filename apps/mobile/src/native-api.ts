@@ -60,6 +60,10 @@ import { courtBookingWire, parseGameCourtBooking, type CourtBookingPacket } from
 import { admitGameCoverUpload, parseGameCoverReceipt, type GameCoverPacket } from './game-cover.ts';
 import { parsePrivateGameVenueContacts } from './private-game-venue-contacts.ts';
 import { invitationCreateWire, type InvitationCreatePacket } from './invitation-authoring.ts';
+import {
+  NewVenueError, newVenueWire, parseCreatedVenue, parseDuplicateCandidates,
+  type NewVenuePacket,
+} from './new-venue.ts';
 import type { GameContactPacket } from './game-contact-preference.ts';
 import {
   parseTrainerProfile, trainerDeactivateWire, trainerUpsertWire,
@@ -118,7 +122,7 @@ export function createNativeApi(fetcher: typeof fetch = fetch) {
       if (!response.ok) throw new NativeAuthError('invalid');
       return response.status === 204 ? undefined : await response.json();
     } catch (error) {
-      if (error instanceof SafetyError || error instanceof NativeAuthError || error instanceof ParticipationError || error instanceof PlayersError || error instanceof MessagesError || error instanceof ProfileError) throw error;
+      if (error instanceof SafetyError || error instanceof NativeAuthError || error instanceof ParticipationError || error instanceof PlayersError || error instanceof MessagesError || error instanceof ProfileError || error instanceof NewVenueError) throw error;
       if (safety) throw new SafetyError(error instanceof SyntaxError ? 'invalid' : 'network');
       if (profile) throw new ProfileError(error instanceof SyntaxError ? 'invalid' : 'network');
       if (messages) throw new MessagesError(error instanceof SyntaxError ? 'invalid' : 'network');
@@ -871,6 +875,55 @@ export function createNativeApi(fetcher: typeof fetch = fetch) {
         packet.key,
         true,
       )),
+    /**
+     * Closed POST /venues create — NativeBearer via requirePrincipalMutation; cookie Origin/CSRF retained.
+     * 200 reuse / 201 created; 409 VENUE_POSSIBLE_DUPLICATE surfaces candidates (no confirm-distinct).
+     */
+    createVenue: async (access: string, packet: NewVenuePacket) => {
+      const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 15_000);
+      try {
+        const response = await fetcher(`${NATIVE_ORIGIN}/v1/venues`, {
+          method: 'POST',
+          credentials: 'omit',
+          redirect: 'error',
+          signal: controller.signal,
+          headers: {
+            Accept: 'application/json',
+            Authorization: `Bearer ${access}`,
+            'Content-Type': 'application/json',
+            'Idempotency-Key': packet.key,
+          },
+          body: JSON.stringify(newVenueWire(packet.body)),
+        });
+        if (response.status === 401) throw new NativeAuthError('authority');
+        if (response.status === 403) throw new NewVenueError('authority', 403);
+        if (response.status === 409) {
+          let body: unknown = null;
+          try { body = await response.json(); } catch { throw new NewVenueError('invalid', 409, 'VENUE_POSSIBLE_DUPLICATE'); }
+          const candidates = parseDuplicateCandidates(body, packet.body.cityId);
+          throw new NewVenueError('duplicate', 409, 'VENUE_POSSIBLE_DUPLICATE', candidates);
+        }
+        if (!response.ok) {
+          let code = 'UNKNOWN';
+          try {
+            const problem = await response.json();
+            if (typeof problem?.code === 'string' && /^[A-Z_]{1,80}$/.test(problem.code)) code = problem.code;
+          } catch { /* No raw text retained. */ }
+          throw new NewVenueError(
+            code !== 'COMMAND_IN_PROGRESS' && [400, 422, 429, 503].includes(response.status) ? 'business' : 'network',
+            response.status,
+            code,
+          );
+        }
+        if (response.status !== 200 && response.status !== 201) throw new NewVenueError('invalid', response.status);
+        return parseCreatedVenue(await response.json(), packet.body.cityId, response.status);
+      } catch (error) {
+        if (error instanceof NewVenueError || error instanceof NativeAuthError) throw error;
+        throw new NewVenueError(error instanceof SyntaxError ? 'invalid' : 'network');
+      } finally {
+        clearTimeout(timeout);
+      }
+    },
     messageHistory: async (access: string, r: MessageResource, before?: string, after?: string) => {
       if (r.kind === 'invitation') throw new MessagesError('invalid');
       return parseMessagePage(await privateMessage(`${resourcePath(r)}/messages?limit=50${before ? `&beforeSeq=${encodeURIComponent(before)}` : ''}${after ? `&afterSeq=${encodeURIComponent(after)}` : ''}`, access), parseMessage);

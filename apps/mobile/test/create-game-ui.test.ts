@@ -63,6 +63,13 @@ test('create-game UI source: section cards, sticky footer, no intermediate venue
   const game = read('../app/games/[id].tsx');
   const venueRoute = read('../app/games/create/venue/[venueId].tsx');
 
+  assert.match(controls, /Добавить площадку/);
+  assert.match(controls, /onAddVenue/);
+  assert.match(create, /NewVenuePanel/);
+  assert.match(create, /newVenue\.open/);
+  assert.match(create, /nativeAuth\.newVenue/);
+  assert.doesNotMatch(create, /confirm-distinct|confirmDistinct/);
+
   for (const title of ['Основное', 'Место и время', 'Для кого', 'Условия участия']) {
     assert.match(controls, new RegExp(`title="${title}"`));
   }

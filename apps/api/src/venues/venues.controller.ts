@@ -110,7 +110,8 @@ export class VenuesController {
   @Post("venues")
   @Header("Cache-Control", "no-store")
   async create(@Req() request: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
-    const consumer = await this.auth.requireCookieMutation(request);
+    // NativeBearer opt-in via requirePrincipalMutation (same as community-rating); cookie Origin/CSRF retained.
+    const consumer = await this.auth.requirePrincipalMutation(request);
     const key = this.idempotency.requireKey(request.headers["idempotency-key"]);
     const result = await this.venues.create(
       consumer.userId,

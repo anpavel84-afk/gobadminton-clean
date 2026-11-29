@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildTestCoreModule } from "./test-core.module";
 import { uniqueSuffix } from "./unique";
 import { AuthModule } from "../../src/auth/auth.module";
+import { NativeSessionService } from "../../src/auth/native-session.service";
 import { AUTH_PROVIDER_OVERRIDES } from "../../src/auth/providers/registry";
 import type {
   AuthProviderAdapter,
@@ -24,6 +25,8 @@ import { ParticipationsModule } from "../../src/participations/participations.mo
 import { TrainersModule } from "../../src/trainers/trainers.module";
 import { MOSCOW_CITY_ID } from "../../src/venues/venues.service";
 import { VenuesModule } from "../../src/venues/venues.module";
+
+const NATIVE_CLIENT_ID = "venue-catalog-native-fixture";
 
 const databaseUrl =
   process.env.DATABASE_URL ??
@@ -88,6 +91,7 @@ describeIntegration("Venue A1a catalog / exact-dedupe", () => {
   const apiRoot = path.resolve(__dirname, "../..");
   let app: NestFastifyApplication;
   let pool: ReturnType<typeof createDatabase>["pool"];
+  let native: NativeSessionService;
   const ownerIdentity: VerifiedIdentity = {
     provider: "vk",
     issuerNamespace: "vkid:app:a1a",
@@ -124,6 +128,13 @@ describeIntegration("Venue A1a catalog / exact-dedupe", () => {
     process.env.CONTENT_MODERATION_PROVIDER = "fake";
     process.env.CONTENT_MODERATION_FINGERPRINT_SECRET =
       "venue-catalog-dedupe-synthetic-fingerprint!!";
+    process.env.NATIVE_AUTH_ENABLED = "1";
+    process.env.NATIVE_AUTH_CLIENTS_JSON = JSON.stringify([
+      {
+        clientId: NATIVE_CLIENT_ID,
+        redirectUris: ["https://app.example.test/auth/callback"],
+      },
+    ]);
 
     execFileSync("pnpm", ["exec", "tsx", "src/database/migrate.ts"], {
       cwd: apiRoot,
@@ -159,6 +170,7 @@ describeIntegration("Venue A1a catalog / exact-dedupe", () => {
     app.setGlobalPrefix("v1");
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
+    native = moduleRef.get(NativeSessionService);
   }, 120_000);
 
   afterAll(async () => {
@@ -711,6 +723,123 @@ describeIntegration("Venue A1a catalog / exact-dedupe", () => {
       [name],
     );
     expect(keys.rows[0]!.c).toBe(1);
+  });
+
+  it("#522 native POST /venues bearer create/reuse/409 + cookie CSRF + invalid bearer refusal", async () => {
+    const a = await login("vk");
+    const iso = isolated("native-create");
+    const name = `Native ${iso.token}`;
+    const issued = await native.transaction((client) =>
+      native.issue(client, a.userId, NATIVE_CLIENT_ID),
+    );
+    const bearerHeaders = {
+      authorization: `Bearer ${issued.accessToken}`,
+      "idempotency-key": iso.key("native-a"),
+      "content-type": "application/json",
+    };
+    const created = await app.inject({
+      method: "POST",
+      url: "/v1/venues",
+      headers: bearerHeaders,
+      payload: iso.body(name),
+    });
+    expect(created.statusCode).toBe(201);
+    expect((created.json() as VenueBody).lifecycleState).toBe("unverified");
+
+    const replay = await app.inject({
+      method: "POST",
+      url: "/v1/venues",
+      headers: bearerHeaders,
+      payload: iso.body(name),
+    });
+    expect(replay.statusCode).toBe(201);
+    expect((replay.json() as VenueBody).id).toBe((created.json() as VenueBody).id);
+
+    const cookieStill = await app.inject({
+      method: "POST",
+      url: "/v1/venues",
+      headers: mutationHeaders(a, iso.key("cookie-still")),
+      payload: iso.body(`Cookie ${iso.token}`),
+    });
+    expect(cookieStill.statusCode).toBe(201);
+
+    const hall1 = await app.inject({
+      method: "POST",
+      url: "/v1/venues",
+      headers: {
+        authorization: `Bearer ${issued.accessToken}`,
+        "idempotency-key": iso.key("native-hall1"),
+        "content-type": "application/json",
+      },
+      payload: iso.body(`Native зал 1 ${iso.token}`),
+    });
+    expect(hall1.statusCode).toBe(201);
+    const fuzzy = await app.inject({
+      method: "POST",
+      url: "/v1/venues",
+      headers: {
+        authorization: `Bearer ${issued.accessToken}`,
+        "idempotency-key": iso.key("native-fuzzy"),
+        "content-type": "application/json",
+      },
+      payload: iso.body(`Native зал 2 ${iso.token}`),
+    });
+    expect(fuzzy.statusCode).toBe(409);
+    expect((fuzzy.json() as { code: string }).code).toBe("VENUE_POSSIBLE_DUPLICATE");
+    expect(
+      (fuzzy.json() as { candidates: VenueBody[] }).candidates.some(
+        (c) => c.id === (hall1.json() as VenueBody).id,
+      ),
+    ).toBe(true);
+
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/v1/venues",
+          headers: {
+            authorization: "Bearer not-a-token",
+            "idempotency-key": iso.key("bad-bearer"),
+            "content-type": "application/json",
+          },
+          payload: iso.body(`Bad ${iso.token}`),
+        })
+      ).statusCode,
+    ).toBe(401);
+
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/v1/venues",
+          headers: {
+            authorization: `Bearer ${issued.accessToken}`,
+            cookie: a.cookie,
+            origin: "http://127.0.0.1:3001",
+            "x-csrf-token": a.csrfToken,
+            "idempotency-key": iso.key("mixed"),
+            "content-type": "application/json",
+          },
+          payload: iso.body(`Mixed ${iso.token}`),
+        })
+      ).statusCode,
+    ).toBe(403);
+
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/v1/venues",
+          headers: {
+            cookie: a.cookie,
+            origin: "http://127.0.0.1:3001",
+            "idempotency-key": iso.key("cookie-no-csrf"),
+            "content-type": "application/json",
+          },
+          payload: iso.body(`NoCsrf ${iso.token}`),
+        })
+      ).statusCode,
+    ).toBe(403);
   });
 
   it("QA reverify: confirm-distinct reuses a hall cataloged after token issuance", async () => {

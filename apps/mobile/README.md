@@ -1,3 +1,7 @@
+## #522 native new venue inside create-game (source only) · NATIVE63
+
+SOURCE ONLY (#522 Owner assignment `OWNER522_NATIVE_NEW_VENUE63`; revision `6462ec1e…`; **versionCode unchanged** — release agent owns counter after source). Accepted-web CreateGame «Новая площадка» on native create-game: explicit «Добавить площадку»; name/address/lat/lng + city/timezone from live create context; `POST /v1/venues` via `requirePrincipalMutation` (cookie Origin/CSRF retained; mixed/invalid bearer fail-closed). 200 reuse / 201 unverified select into draft only (preserve other fields/photo; no auto game create/publish); 409 candidates for explicit existing selection or field edit — confirm-distinct and venue photos remain unfinished #522 remainder. Actor/session/view/foreground/context fences; UNKNOWN exact-key HOLD, no auto replay. OpenAPI NativeBearer on createVenue only. Focused `new-venue.test.ts` + `create-game-ui` / `game-management` regressions + API catalog-dedupe bearer. Behavior contract R-26 **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE**. Device/OTA/iOS/UAT=NOT_TESTED; #522 remains PARTIAL; not READY/ACTIVE; not independent QA.
+
 ## #522 APK62 release metadata — source pending
 
 Native Android versionCode **62**, same package/owned DEV certificate. Specific trainer catalog-link parity source is pending independent QA/CI/DEV/binary. Previous APK61 phone published PARTIAL from `2f4e3005`, PR706, CI46298995190 7/7, DEV r46299881105-a1; physical device, iOS and signed OTA remain unfinished.

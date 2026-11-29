@@ -1260,12 +1260,27 @@
           "Venues"
         ],
         "summary": "Compatibility find-or-propose (never self-verifies; same policy as POST /venue-proposals)",
+        "description": "NativeBearer opt-in while enabled; mixed credentials rejected. Cookie mutations still require an allowed Origin and X-CSRF-Token; bearer mutations use the existing session actor, Idempotency-Key and replay authorization without cookie fallback. Invalid or revoked bearer is 401 and disabled native transport is 404. Domain dedupe/moderation/idempotency unchanged. confirm-distinct remains a separate unfinished operation.",
+        "security": [
+          {
+            "cookieSession": []
+          },
+          {
+            "NativeBearer": []
+          }
+        ],
         "parameters": [
           {
             "$ref": "#/components/parameters/IdempotencyKey"
           },
           {
-            "$ref": "#/components/parameters/CsrfToken"
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Required for cookie transport via requirePrincipalMutation cookie path; not required for native bearer."
           }
         ],
         "requestBody": {
