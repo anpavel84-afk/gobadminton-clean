@@ -1,3 +1,7 @@
+## #522 APK58 release metadata — source pending
+
+Native Android versionCode **57→58**, same package and owned DEV certificate planned. Numeric configuration/test pins only; functional share source remains Cursor candidate `0bdf2038`. QA/CI/DEV/binary/device NOT_ACCEPTED for APK58 until actual receipts. APK57 remains published PARTIAL; no OTA, iOS or full-parity claim.
+
 ## #522 native public game detail system share (source only)
 
 SOURCE ONLY (#522 Owner assignment revision `6bd658cf…`; no versionCode/release pin change). Accepted-web `GameDetailPage` «Поделиться» on native `/games/[id]`: reuse exported catalog `GameShare` (RN `Share.share` + duplicate-press lock + dismiss/error notice + selectable `publicGameUrl` fallback) with optional visible Russian title; show only for freshly loaded matching route id when `canShareGame` (published+public); key by actual game id; catalog remains icon-only. Canonical fixed-DEV-origin `/games/:id` only — no auth/query/private leakage. Behavior contract G-01 **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE**. Device share cancel/error/a11y NOT_TESTED; UAT=NOT_TESTED; #522 remains PARTIAL; not READY/ACTIVE; not independent QA.
