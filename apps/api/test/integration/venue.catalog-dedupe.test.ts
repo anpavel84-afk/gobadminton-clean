@@ -726,7 +726,23 @@ describeIntegration("Venue A1a catalog / exact-dedupe", () => {
   });
 
   it("#522 native POST /venues bearer create/reuse/409 + cookie CSRF + invalid bearer refusal", async () => {
-    const a = await login("vk");
+    // Distinct synthetic VK subject so this case's moderation counters do not
+    // exhaust the shared default ownerIdentity used by following fixture tests.
+    const baselineSubject = ownerIdentity.subject;
+    let a: Session;
+    try {
+      ownerIdentity.subject = uniqueSuffix("owner-a1a-native522");
+      a = await login("vk");
+    } finally {
+      ownerIdentity.subject = baselineSubject;
+    }
+    const baselineOwner = await pool.query<{ user_id: string }>(
+      `SELECT user_id FROM external_identities
+       WHERE issuer_namespace = $1 AND subject = $2`,
+      [ownerIdentity.issuerNamespace, baselineSubject],
+    );
+    expect(a.userId).not.toBe(baselineOwner.rows[0]?.user_id);
+
     const iso = isolated("native-create");
     const name = `Native ${iso.token}`;
     const issued = await native.transaction((client) =>
