@@ -56,18 +56,21 @@ function setup(opts: {
   return { o, sent, admitted, release };
 }
 
-test('#522 NATIVE63 source wires: principal createVenue, UI, contract, no confirm-distinct write', () => {
+test('#522 NATIVE63/64 source wires: principal createVenue + photo candidate, UI, no confirm-distinct write', () => {
   assert.match(read('../src/auth-coordinator.ts'), /readonly newVenue: NewVenueCoordinator/);
+  assert.match(read('../src/auth-coordinator.ts'), /readonly venuePhotoCandidate: VenuePhotoCandidateCoordinator/);
   assert.match(read('../src/auth-coordinator.ts'), /this\.newVenue\.setActor/);
   assert.match(read('../src/auth-coordinator.ts'), /this\.newVenue\.forget/);
   assert.match(read('../src/auth-coordinator.ts'), /createVenue/);
   assert.match(read('../src/native-api.ts'), /createVenue:/);
+  assert.match(read('../src/native-api.ts'), /uploadVenuePhotoCandidate/);
   assert.match(read('../src/native-api.ts'), /parseDuplicateCandidates/);
   assert.match(read('../src/game-management.ts'), /admitVenueResult/);
   assert.match(read('../src/components/create-game.tsx'), /NewVenuePanel/);
   assert.match(read('../src/components/create-game.tsx'), /newVenue\.bindView/);
   assert.match(read('../src/components/create-game-controls.tsx'), /Добавить площадку/);
   assert.match(read('../src/components/new-venue.tsx'), /NEW_VENUE_COPY/);
+  assert.match(read('../src/components/new-venue.tsx'), /VenuePhotoCandidateField/);
   assert.doesNotMatch(read('../src/new-venue.ts'), /venue-proposals\/confirm-distinct|confirmDistinctToken|confirmDistinct\(/);
   assert.doesNotMatch(read('../src/components/new-venue.tsx'), /venue-proposals\/confirm-distinct|confirmDistinct/);
   assert.doesNotMatch(read('../src/native-api.ts'), /venue-proposals\/confirm-distinct|confirmDistinct/);
@@ -75,7 +78,7 @@ test('#522 NATIVE63 source wires: principal createVenue, UI, contract, no confir
     /@Post\("venues"\)[\s\S]*requirePrincipalMutation/);
   assert.match(read('../../../packages/contracts/openapi.json'), /"operationId": "createVenue"[\s\S]*"NativeBearer"/);
   assert.match(read('../../../docs/product/NATIVE_UI_BEHAVIOR_CONTRACT.md'), /R-26|NATIVE63|new venue/i);
-  assert.match(read('../README.md'), /NATIVE63|new venue|Новая площадка/i);
+  assert.match(read('../README.md'), /NATIVE63|NATIVE64|new venue|Новая площадка|photo candidate/i);
 });
 
 test('new-venue parsers: coords, wire, 200/201 created, 409 candidates', () => {

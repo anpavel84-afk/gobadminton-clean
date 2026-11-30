@@ -72,7 +72,12 @@ test('create-game UI source: section cards, sticky footer, no intermediate venue
   assert.doesNotMatch(create, /confirm-distinct|confirmDistinct/);
   const newVenueUi = read('../src/components/new-venue.tsx');
   assert.match(newVenueUi, /OutlineButton title=\{NEW_VENUE_COPY\.selectCandidate\} disabled=\{locked\}/);
+  assert.match(newVenueUi, /VenuePhotoCandidateField/);
   assert.doesNotMatch(newVenueUi, /TextButton/);
+  const venuePhotoUi = read('../src/components/venue-photo-candidate.tsx');
+  assert.match(venuePhotoUi, /VENUE_CANDIDATE_COPY\.title/);
+  assert.match(read('../src/venue-photo-candidate.ts'), /Фото площадки · необязательно/);
+  assert.doesNotMatch(venuePhotoUi, /gameCover|GameCover|mutateGameCover/);
 
   for (const title of ['Основное', 'Место и время', 'Для кого', 'Условия участия']) {
     assert.match(controls, new RegExp(`title="${title}"`));

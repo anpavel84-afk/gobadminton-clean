@@ -13,6 +13,7 @@ import { hashSecret, sealSecret } from "../../src/auth/crypto";
 import { VenuesModule } from "../../src/venues/venues.module";
 import { VENUE_CANDIDATE_RIGHTS } from "../../src/venues/venue-photo-candidates";
 import { SESSION_COOKIE } from "../../src/auth/constants";
+import { NativeSessionService } from "../../src/auth/native-session.service";
 import { SessionService } from "../../src/auth/session.service";
 import { COMMENT_PHOTO_RIGHTS } from "../../src/comments/comment-photos";
 import { CommentsModule } from "../../src/comments/comments.module";
@@ -49,14 +50,15 @@ function disposableUrl(): string {
   return raw;
 }
 const run = process.env.RUN_DB_INTEGRATION === "1" ? describe : describe.skip;
-const origin = "http://127.0.0.1:3001";
+const origin = "https://localhost:3001";
 const adminOrigin = "http://localhost:18995";
 const adminPepper = "comment-photos-synthetic-admin-pepper-only";
+const nativeClientId = "venue-photo-candidates-fixture";
 type Actor = { id: string; cookie: string; csrf: string; sessionId: string };
 const migrationDir = path.resolve(__dirname,"../../migrations");
 
 run("#507 I3a creator candidate / genuine review / existing GC", () => {
-  let pool: Pool, app: NestFastifyApplication, sessions: SessionService, media: AvatarService;
+  let pool: Pool, app: NestFastifyApplication, disabledApp: NestFastifyApplication, sessions: SessionService, native: NativeSessionService, media: AvatarService;
   let provider: FakeModerationProvider, root: string, png: Buffer, owner: Actor, other: Actor, venue: string;
   let fixtureIndex = 0;
   type Admin = { id: string; userId: string; token: string; csrf: string };
@@ -73,23 +75,31 @@ run("#507 I3a creator candidate / genuine review / existing GC", () => {
     }
     root = await mkdtemp(path.join(process.cwd(),".venue-photo-candidates-disposable-"));
     const env = loadEnv({NODE_ENV:"test",APP_ENV:"local",HOST:"127.0.0.1",DATABASE_URL:databaseUrl,
-      PUBLIC_API_ORIGIN:"http://127.0.0.1:3000",PUBLIC_WEB_ORIGIN:origin,COOKIE_SECURE:"false",
+      PUBLIC_API_ORIGIN:"https://localhost:3000",PUBLIC_WEB_ORIGIN:origin,COOKIE_SECURE:"true",
+      NATIVE_AUTH_ENABLED:"1",
+      NATIVE_AUTH_CLIENTS_JSON:JSON.stringify([{clientId:nativeClientId,redirectUris:["https://app.example.test/auth/callback"]}]),
       AUTH_PEPPER:"comment-photos-synthetic-pepper-only",CONTENT_MODERATION_PROVIDER:"fake",
       CONTENT_MODERATION_FINGERPRINT_SECRET:"comment-photos-synthetic-fingerprint-only",AVATAR_MEDIA_ROOT:root,
       ADMIN_INTERNAL_ENABLED:"1",ADMIN_ORIGIN:adminOrigin,ADMIN_AUTH_PEPPER:adminPepper,
       USER_RESTRICTIONS_INTERNAL_ENABLED:"1"});
     provider = new FakeModerationProvider(env);
-    const ref = await Test.createTestingModule({imports:[buildTestCoreModule(env,pool),CommentsModule,VenuesModule,AdminModule]})
-      .overrideProvider(MODERATION_PROVIDER).useValue(provider).compile();
-    app = ref.createNestApplication<NestFastifyApplication>(new FastifyAdapter({logger:false}));
-    await app.register(cookie);
-    registerAvatarHttp(app.getHttpAdapter().getInstance());
-    app.setGlobalPrefix("v1");app.useGlobalFilters(new ProblemExceptionFilter());
-    await app.init();await app.getHttpAdapter().getInstance().ready();
-    sessions=ref.get(SessionService);media=ref.get(AvatarService);
+    async function build(enabled: boolean) {
+      const ref = await Test.createTestingModule({imports:[buildTestCoreModule({...env,NATIVE_AUTH_ENABLED:enabled},pool),CommentsModule,VenuesModule,AdminModule]})
+        .overrideProvider(MODERATION_PROVIDER).useValue(provider).compile();
+      const instance = ref.createNestApplication<NestFastifyApplication>(new FastifyAdapter({logger:false}));
+      await instance.register(cookie);
+      registerAvatarHttp(instance.getHttpAdapter().getInstance());
+      instance.setGlobalPrefix("v1");instance.useGlobalFilters(new ProblemExceptionFilter());
+      await instance.init();await instance.getHttpAdapter().getInstance().ready();
+      return { instance, ref };
+    }
+    const enabled = await build(true);
+    app = enabled.instance;
+    sessions=enabled.ref.get(SessionService);native=enabled.ref.get(NativeSessionService);media=enabled.ref.get(AvatarService);
+    disabledApp = (await build(false)).instance;
     png = await sharp({create:{width:900,height:600,channels:3,background:"red"}}).png().toBuffer();
   },120000);
-  afterAll(async () => { await app?.close();await pool?.end();if(root) await rm(root,{recursive:true,force:true}); });
+  afterAll(async () => { await disabledApp?.close();await app?.close();await pool?.end();if(root) await rm(root,{recursive:true,force:true}); });
   async function actor(): Promise<Actor> {
     const id=randomUUID();await pool.query("INSERT INTO users(id,display_name) VALUES($1,'Synthetic photo owner')",[id]);
     const session=await sessions.createConsumerSession(id);
@@ -292,5 +302,77 @@ run("#507 I3a creator candidate / genuine review / existing GC", () => {
     const full=await decide(ninth.id);expect(full.statusCode).toBe(409);expect(full.json().code).toBe("VENUE_GALLERY_FULL");
     expect(provider.calls).toBe(images);expect(provider.textCalls).toBe(texts);
     expect((await withdraw(ninth.id)).statusCode).toBe(200);
+  });
+
+  it("NativeBearer opt-in on four candidate routes; cookie Origin/CSRF retained; mixed/invalid fail-closed",async()=>{
+    // Distinct synthetic actor — avoid shared moderation quota with default owner fixtures.
+    const who=await actor();
+    const lng=37.1+((fixtureIndex%50)*0.01);
+    const lat=55.1+((fixtureIndex%50)*0.01);
+    const row=await pool.query<{id:string}>(`INSERT INTO venues(city_id,name,address,timezone,location,created_by_user_id,lifecycle_state,normalized_name,normalized_address)
+      SELECT id,$1,'Synthetic native address','Europe/Moscow',ST_SetSRID(ST_MakePoint($3,$4),4326)::geography,$2,'unverified',venue_normalize_v1($1),venue_normalize_v1('Synthetic native address')
+      FROM cities LIMIT 1 RETURNING id`,[`Native candidate venue ${randomUUID()}`,who.id,lng,lat]);
+    const venueId=row.rows[0]!.id;
+    const issued=await native.transaction(c=>native.issue(c,who.id,nativeClientId));
+    const bearer=(idem=key())=>({authorization:`Bearer ${issued.accessToken}`,"idempotency-key":idem,
+      "content-type":"image/png","x-photo-rights":VENUE_CANDIDATE_RIGHTS,...evidence()});
+    const putKey=key();
+    const uploaded=await app.inject({method:"POST",url:`/v1/venues/${venueId}/photo-candidates`,headers:bearer(putKey),payload:png});
+    expect(uploaded.statusCode,uploaded.body).toBe(201);
+    const receipt=uploaded.json<{id:string;status:string;version:number;previewPath:string|null;venueId:string}>();
+    expect(receipt).toMatchObject({status:"awaiting_review",version:1,venueId});
+    expect(receipt.previewPath).toBe(`/v1/me/venue-photo-candidates/${receipt.id}/content`);
+    expect((await app.inject({method:"POST",url:`/v1/venues/${venueId}/photo-candidates`,headers:bearer(putKey),payload:png})).json()).toEqual(receipt);
+
+    const status=await app.inject({method:"GET",url:`/v1/me/venue-photo-candidates/${receipt.id}`,
+      headers:{authorization:`Bearer ${issued.accessToken}`}});
+    expect(status.statusCode,status.body).toBe(200);
+    expect(status.json()).toMatchObject({id:receipt.id,status:"awaiting_review",version:1});
+
+    const content=await app.inject({method:"GET",url:`/v1/me/venue-photo-candidates/${receipt.id}/content`,
+      headers:{authorization:`Bearer ${issued.accessToken}`}});
+    expect(content.statusCode,content.body).toBe(200);
+    expect(content.headers["cache-control"]).toBe("no-store");
+    expect(await sharp(content.rawPayload).metadata()).toMatchObject({width:1200,height:400,format:"png"});
+
+    const delKey=key();
+    const withdrawn=await app.inject({method:"DELETE",url:`/v1/me/venue-photo-candidates/${receipt.id}`,
+      headers:{authorization:`Bearer ${issued.accessToken}`,"idempotency-key":delKey,"x-photo-version":"1","content-type":"application/json"},
+      payload:{expectedVersion:1}});
+    expect(withdrawn.statusCode,withdrawn.body).toBe(200);
+    expect(withdrawn.json()).toMatchObject({id:receipt.id,status:"withdrawn",version:2,previewPath:null});
+    expect((await app.inject({method:"DELETE",url:`/v1/me/venue-photo-candidates/${receipt.id}`,
+      headers:{authorization:`Bearer ${issued.accessToken}`,"idempotency-key":delKey,"x-photo-version":"1","content-type":"application/json"},
+      payload:{expectedVersion:1}})).json()).toEqual(withdrawn.json());
+
+    // Cookie path retained: Origin/CSRF still required; missing CSRF → 403.
+    expect((await app.inject({method:"POST",url:`/v1/venues/${venueId}/photo-candidates`,
+      headers:{cookie:who.cookie,origin,"idempotency-key":key(),"content-type":"image/png","x-photo-rights":VENUE_CANDIDATE_RIGHTS,...evidence()},
+      payload:png})).statusCode).toBe(403);
+    expect((await app.inject({method:"POST",url:`/v1/venues/${venueId}/photo-candidates`,
+      headers:{...headers(who),...evidence(),"content-type":"image/png","x-photo-rights":VENUE_CANDIDATE_RIGHTS},
+      payload:png})).statusCode).toBe(201);
+
+    // Invalid bearer → 401; mixed bearer+cookie → 403; never cookie fallback.
+    expect((await app.inject({method:"POST",url:`/v1/venues/${venueId}/photo-candidates`,
+      headers:{authorization:"Bearer invalid","idempotency-key":key(),"content-type":"image/png","x-photo-rights":VENUE_CANDIDATE_RIGHTS,...evidence()},
+      payload:png})).statusCode).toBe(401);
+    expect((await app.inject({method:"GET",url:`/v1/me/venue-photo-candidates/${receipt.id}`,
+      headers:{authorization:"Bearer invalid"}})).statusCode).toBe(401);
+    expect((await app.inject({method:"POST",url:`/v1/venues/${venueId}/photo-candidates`,
+      headers:{...bearer(),cookie:who.cookie},payload:png})).statusCode).toBe(403);
+
+    // Foreign creator / exact reuse grants no candidate authority (server fence).
+    const stranger=await actor();
+    const strangerToken=(await native.transaction(c=>native.issue(c,stranger.id,nativeClientId))).accessToken;
+    expect((await app.inject({method:"POST",url:`/v1/venues/${venueId}/photo-candidates`,
+      headers:{authorization:`Bearer ${strangerToken}`,"idempotency-key":key(),"content-type":"image/png","x-photo-rights":VENUE_CANDIDATE_RIGHTS,...evidence()},
+      payload:png})).statusCode).toBe(404);
+
+    // Native disabled: bearer never succeeds (inject is not TLS).
+    expect((await disabledApp.inject({method:"POST",url:`/v1/venues/${venueId}/photo-candidates`,
+      headers:bearer(),payload:png})).statusCode).toBe(404);
+    expect((await disabledApp.inject({method:"GET",url:`/v1/me/venue-photo-candidates/${receipt.id}`,
+      headers:{authorization:`Bearer ${issued.accessToken}`}})).statusCode).toBe(404);
   });
 });
