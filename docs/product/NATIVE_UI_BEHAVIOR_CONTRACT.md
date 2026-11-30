@@ -569,6 +569,19 @@ Status labels: **VERIFIED_SOURCE** (inspected code/docs), **GAP** (confirmed mis
 | Evidence | Mobile unit `compact-layout.test.ts` / nav source; source APK counter 25 |
 | Status | **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE** — source layout contract; device/emulator proof still required |
 
+## C-01 · Native Help / About / legal documents (#522 PARTIAL) · NATIVE65
+
+| Field | Content |
+| --- | --- |
+| Authority | Accepted web `ContentPages.tsx` / `/help` `/about` `/legal` / `/legal/{terms\|privacy\|rules}`; Owner #522 NATIVE65 / OD-017 |
+| Entry | Guest or authenticated `/profile` «Помощь и документы»; authenticated settings panel same links; Help → About; legal index ↔ three known documents |
+| Trigger | Ordinary native navigation only; no login, no profile dirty clear, no auth return mutation, no API write |
+| Expected | Shared plain typed data `@gobadminton/contracts/public-content` (no React/Next/Node); web consumes same copy with ReadingFooter + ReleaseLink unchanged; native Page/Header/BackLink/Label/TextButton; unknown slug → clean reject; honest «Не опубликовано», absent support/operator; optional ordinary-browser DEV URL via existing `NATIVE_ORIGIN` (not PROD, not primary UI); **source/build sync only** — installed APK does not auto-refresh legal/help text |
+| Accessibility | allowFontScaling Labels; Back + safe-area via Page; named headers/status; no WebView |
+| Non-scope | Legal policy invention; consent checkbox; Store-ready; runtime content API/OTA; PROD; versionCode bump (release agent) |
+| Evidence | Mobile unit `public-content.test.ts`; web `consumer-content-pages.test.tsx` shared-copy case |
+| Status | **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE** — #522 PARTIAL NATIVE65 source; UAT=NOT_TESTED; not READY/ACTIVE |
+
 ## Explicit non-claims
 
 - Candidate APK URL/SHA remain NULL until Root binds a future build — unit/export success is not UI PASS.

@@ -155,11 +155,21 @@ export default function Profile() {
             </View>)}
             {!busy && <TextButton title="Завершить другие сессии" onPress={() => void act(() => auth.revokeSession(null))} />}
           </View>
+          <View style={styles.card}>
+            <Label accessibilityRole="header" style={styles.subtitle}>Помощь и документы</Label>
+            <TextButton title="Помощь" onPress={() => router.push('/help')} />
+            <TextButton title="Документы сервиса" onPress={() => router.push('/legal')} />
+          </View>
           <TextButton title="Выйти" onPress={() => void auth.logout()} />
         </>}
       </>}
       {busy && <Label accessibilityState={{ busy: true }} accessibilityLiveRegion="polite">Подождите…</Label>}
       {intent && <TextButton title="Вернуться к игре" onPress={() => void act(returnToGame)} />}
+      {!settingsOpen && <View style={{ gap: 8 }}>
+        <Label accessibilityRole="header" style={styles.subtitle}>Помощь и документы</Label>
+        <TextButton title="Помощь" onPress={() => router.push('/help')} />
+        <TextButton title="Документы сервиса" onPress={() => router.push('/legal')} />
+      </View>}
       <Label>Вход не подаёт заявку и не создаёт игру.</Label>
     </ProfileScroll>
   </Page>;
