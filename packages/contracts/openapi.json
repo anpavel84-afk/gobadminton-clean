@@ -2910,16 +2910,16 @@
               }
             }
           },
-          "404": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "422": {
-            "$ref": "#/components/responses/Problem"
-          },
           "401": {
             "$ref": "#/components/responses/Problem"
           },
           "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "422": {
             "$ref": "#/components/responses/Problem"
           },
           "503": {
@@ -2967,13 +2967,13 @@
               }
             }
           },
-          "404": {
-            "$ref": "#/components/responses/Problem"
-          },
           "401": {
             "$ref": "#/components/responses/Problem"
           },
           "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
             "$ref": "#/components/responses/Problem"
           },
           "503": {
@@ -26428,14 +26428,14 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
           "404": {
             "description": "Unavailable without exposing private stage/foreign resource details"
           },
           "409": {
             "description": "VENUE_CANONICAL_CHANGED; reset cursor after canonical family change"
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem"
           }
         },
         "description": "24 plus next cursor. Order: immutable first publication timestamp and photo ID descending; retained edits do not reorder. Cursor binds canonical ID and full canonical family/catalog versions; mismatch -> 409 VENUE_CANONICAL_CHANGED, restart paging. Rechecks current media authority on each page. No UI/viewer implemented."
@@ -26449,11 +26449,14 @@
         "security": [
           {
             "cookieSession": []
+          },
+          {
+            "NativeBearer": []
           }
         ],
         "operationId": "uploadOwnVenuePhotoCandidate",
         "summary": "Submit optional official photo after successful real venue creation",
-        "description": "Only the actual canonical row creator with a current active consumer session/capabilities and live venue may upload. Successful dedup onto another creator grants no authority. Independent upload failure preserves successful venue creation. Cover sanitization and exact M1 ALLOW precede awaiting_review. One pending candidate per venue; replacement atomically withdraws the prior pending candidate with history retained. Rights v1 declares publication rights and recognizable-person permission; EXIF/geotags removed. No pre-venue reservation. Idempotency/UNKNOWN uses existing fences.",
+        "description": "Only the actual canonical row creator with a current active consumer session/capabilities and live venue may upload. Successful dedup onto another creator grants no authority. Independent upload failure preserves successful venue creation. Cover sanitization and exact M1 ALLOW precede awaiting_review. One pending candidate per venue; replacement atomically withdraws the prior pending candidate with history retained. Rights v1 declares publication rights and recognizable-person permission; EXIF/geotags removed. No pre-venue reservation. Idempotency/UNKNOWN uses existing fences. NativeBearer opt-in while enabled; mixed credentials rejected. Cookie mutations still require an allowed Origin and X-CSRF-Token; bearer mutations use the existing session actor, Idempotency-Key and replay authorization without cookie fallback. Invalid or revoked bearer is 401 and disabled native transport is 404.",
         "parameters": [
           {
             "name": "venueId",
@@ -26467,19 +26470,21 @@
           {
             "name": "Origin",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string",
               "format": "uri"
-            }
+            },
+            "description": "Required for cookie transport via requirePrincipalMutation cookie path; not required for native bearer."
           },
           {
             "name": "X-CSRF-Token",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+            "description": "Required for cookie transport via requirePrincipalMutation cookie path; not required for native bearer."
           },
           {
             "name": "Idempotency-Key",
@@ -26728,6 +26733,9 @@
         "security": [
           {
             "cookieSession": []
+          },
+          {
+            "NativeBearer": []
           }
         ],
         "operationId": "getOwnVenuePhotoCandidate",
@@ -26796,7 +26804,7 @@
             }
           }
         },
-        "description": "Reauthorizes active actor/session, current creator, live canonical venue and official_candidate purpose before receipt/bytes/conditional response. Accepted media stays under genuine gallery governance; owner withdrawal cannot alter it. No provider call for withdrawal."
+        "description": "Reauthorizes active actor/session, current creator, live canonical venue and official_candidate purpose before receipt/bytes/conditional response. Accepted media stays under genuine gallery governance; owner withdrawal cannot alter it. No provider call for withdrawal. NativeBearer opt-in while enabled; mixed credentials rejected. Cookie mutations still require an allowed Origin and X-CSRF-Token; bearer mutations use the existing session actor, Idempotency-Key and replay authorization without cookie fallback. Invalid or revoked bearer is 401 and disabled native transport is 404."
       },
       "delete": {
         "tags": [
@@ -26805,6 +26813,9 @@
         "security": [
           {
             "cookieSession": []
+          },
+          {
+            "NativeBearer": []
           }
         ],
         "operationId": "withdrawOwnPendingVenuePhotoCandidate",
@@ -26822,7 +26833,7 @@
           {
             "name": "Origin",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string",
               "format": "uri"
@@ -26831,10 +26842,11 @@
           {
             "name": "X-CSRF-Token",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+            "description": "Required for cookie transport via requirePrincipalMutation cookie path; not required for native bearer."
           },
           {
             "name": "Idempotency-Key",
@@ -26931,7 +26943,7 @@
             }
           }
         },
-        "description": "Reauthorizes active actor/session, current creator, live canonical venue and official_candidate purpose before receipt/bytes/conditional response. Accepted media stays under genuine gallery governance; owner withdrawal cannot alter it. No provider call for withdrawal.",
+        "description": "Reauthorizes active actor/session, current creator, live canonical venue and official_candidate purpose before receipt/bytes/conditional response. Accepted media stays under genuine gallery governance; owner withdrawal cannot alter it. No provider call for withdrawal. NativeBearer opt-in while enabled; mixed credentials rejected. Cookie mutations still require an allowed Origin and X-CSRF-Token; bearer mutations use the existing session actor, Idempotency-Key and replay authorization without cookie fallback. Invalid or revoked bearer is 401 and disabled native transport is 404.",
         "requestBody": {
           "required": true,
           "content": {
@@ -26952,11 +26964,14 @@
         "security": [
           {
             "cookieSession": []
+          },
+          {
+            "NativeBearer": []
           }
         ],
         "operationId": "getOwnVenuePhotoCandidateContent",
         "summary": "Read private owned candidate",
-        "description": "Reauthorizes active actor/session, current creator, live canonical venue and official_candidate purpose before receipt/bytes/conditional response. Accepted media stays under genuine gallery governance; owner withdrawal cannot alter it. No provider call for withdrawal.",
+        "description": "Reauthorizes active actor/session, current creator, live canonical venue and official_candidate purpose before receipt/bytes/conditional response. Accepted media stays under genuine gallery governance; owner withdrawal cannot alter it. No provider call for withdrawal. NativeBearer opt-in while enabled; mixed credentials rejected. Cookie mutations still require an allowed Origin and X-CSRF-Token; bearer mutations use the existing session actor, Idempotency-Key and replay authorization without cookie fallback. Invalid or revoked bearer is 401 and disabled native transport is 404.",
         "parameters": [
           {
             "name": "candidateId",

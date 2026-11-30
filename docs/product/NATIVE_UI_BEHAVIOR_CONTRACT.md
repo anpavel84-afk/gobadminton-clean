@@ -538,11 +538,24 @@ Status labels: **VERIFIED_SOURCE** (inspected code/docs), **GAP** (confirmed mis
 | Authority | Accepted web `CreateGamePage` new-venue fields/copy; existing `POST /v1/venues` find-or-propose; Owner #522 NATIVE63 / OD-017 |
 | Entry | Authenticated create-game form (`/games/create` and venue sheet) — explicit «Добавить площадку» |
 | Trigger | One explicit submit with immutable body+Idempotency-Key; actor/session/view/foreground/context lease captured before await and rechecked after token |
-| Expected | Native bearer via `requirePrincipalMutation` (cookie Origin/CSRF retained; mixed/invalid bearer fail-closed). 200 reuse / 201 unverified admit into draft only (preserve other fields/photo; no auto create/publish). 409 `VENUE_POSSIBLE_DUPLICATE` shows candidates for explicit existing selection or return to field edit — never treat conflict as created; confirm-distinct unfinished. Selection copy follows outcome/lifecycle (reused verified ≠ «новая непроверенная»). UNKNOWN holds exact packet+city (navigate-away → refocus explicit same-body POST; changed city/session refuses without discard/auto replay/no name guess). Explicit same-packet recovery mints a new dispatch attempt: a retired prior completion must not hold/clear/overwrite newer sending/unknown/results (no auto resend). Photos of new venue remain unfinished |
+| Expected | Native bearer via `requirePrincipalMutation` (cookie Origin/CSRF retained; mixed/invalid bearer fail-closed). 200 reuse / 201 unverified admit into draft only (preserve other fields/photo; no auto create/publish). 409 `VENUE_POSSIBLE_DUPLICATE` shows candidates for explicit existing selection or return to field edit — never treat conflict as created; confirm-distinct unfinished. Selection copy follows outcome/lifecycle (reused verified ≠ «новая непроверенная»). UNKNOWN holds exact packet+city (navigate-away → refocus explicit same-body POST; changed city/session refuses without discard/auto replay/no name guess). Explicit same-packet recovery mints a new dispatch attempt: a retired prior completion must not hold/clear/overwrite newer sending/unknown/results (no auto resend). Optional official venue photo proposal is R-27 (separate effect after canonical id) |
 | Accessibility | Accepted-web Russian labels; existing GameField / PrimaryButton / OutlineButton tokens (candidate select uses OutlineButton disabled); Back/safe-area retained |
-| Non-scope | confirm-distinct write; venue photos/#507; PROD; Mode B READY claim; device/OTA/iOS completion; versionCode bump (release agent) |
+| Non-scope | confirm-distinct write; PROD; Mode B READY claim; device/OTA/iOS completion; versionCode bump (release agent) |
 | Evidence | Mobile unit `new-venue.test.ts` + `create-game-ui.test.ts` + `game-management.test.ts`; API `venue.catalog-dedupe` bearer case; OpenAPI NativeBearer on createVenue only |
 | Status | **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE** — #522 PARTIAL NATIVE63 source; UAT=NOT_TESTED; not READY/ACTIVE |
+
+## R-27 · Native optional official venue photo proposal (#522 PARTIAL) · NATIVE64
+
+| Field | Content |
+| --- | --- |
+| Authority | Accepted web `useVenuePhotoCandidate` / `VenueCandidatePhotoField` + `POST/GET/DELETE` venue-photo-candidates; Owner #522 NATIVE64 / OD-017 |
+| Entry | Authenticated create-game «Новая площадка» panel — optional photo block separate from game-cover |
+| Trigger | Local pick → 3:1 prepare 1200×400 → rights/evidence confirm; upload only after real POST venue success (`afterCreate` / `submitForVenue`); explicit status refresh / pending withdraw |
+| Expected | Four routes principal opt-in (`requirePrincipalMutation` / `requirePrincipal`); cookie Origin/CSRF retained; mixed/invalid bearer fail-closed. Same source/credit/permission evidence + rights v1 as web. Private awaiting_review preview/status/withdraw; 200 foreign reuse → server 404, venue admission retained; photo/game never auto-chained. UNKNOWN holds exact key — no auto replay. 409 catalog select never starts upload |
+| Accessibility | Accepted-web Russian copy; existing GameField / PrimaryButton / OutlineButton tokens; status for preparing/sending/settled |
+| Non-scope | confirm-distinct; Admin/gallery domain changes; new DB/storage; game-cover semantics; PROD; Mode B READY; device/OTA/iOS; versionCode bump (release agent) |
+| Evidence | Mobile unit `venue-photo-candidate.test.ts` + `new-venue.test.ts` + `create-game-ui.test.ts`; API unit + disposable bearer case; OpenAPI NativeBearer on four candidate ops |
+| Status | **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE** — #522 PARTIAL NATIVE64 source; UAT=NOT_TESTED; not READY/ACTIVE |
 
 ## N-01 · Compact bottom navigation large-text captions (#522)
 

@@ -21,6 +21,7 @@ import { cloneDerivativeBytes } from './profile-avatar.ts';
 import { PrivateGameVenueContactsCoordinator } from './private-game-venue-contacts.ts';
 import { InvitationAuthoringCoordinator } from './invitation-authoring.ts';
 import { NewVenueCoordinator, NewVenueError } from './new-venue.ts';
+import { VenuePhotoCandidateCoordinator, VenuePhotoCandidateError } from './venue-photo-candidate.ts';
 import { GameRecommendationsCoordinator } from './game-recommendations-coordinator.ts';
 import { MyGameRecommendationsCoordinator } from './my-game-recommendations-coordinator.ts';
 import type {
@@ -87,6 +88,7 @@ export class AuthCoordinator {
   readonly privateGameVenueContacts: PrivateGameVenueContactsCoordinator;
   readonly invitationAuthoring: InvitationAuthoringCoordinator;
   readonly newVenue: NewVenueCoordinator;
+  readonly venuePhotoCandidate: VenuePhotoCandidateCoordinator;
   readonly gameRecommendations: GameRecommendationsCoordinator;
   readonly myGameRecommendations: MyGameRecommendationsCoordinator;
   readonly contact: ContactCoordinator;
@@ -335,6 +337,28 @@ export class AuthCoordinator {
         return this.contact.mayInviteFromDirectory(origin.peerId, contact.actor, origin.viewGeneration);
       },
     }, deps.random, this.now);
+    // Optional official venue photo proposal — four principal routes; separate from game-cover.
+    this.venuePhotoCandidate = new VenuePhotoCandidateCoordinator({
+      upload: (packet, authority, permit) => this.participationRead(access => {
+        if (!permit()) throw new VenuePhotoCandidateError('network');
+        return deps.api.uploadVenuePhotoCandidate(access, packet);
+      }, authority),
+      status: (id, authority, permit) => this.participationRead(access => {
+        if (!permit()) throw new VenuePhotoCandidateError('network');
+        const venueId = this.venuePhotoCandidate.getSnapshot().canonicalVenueId
+          || this.venuePhotoCandidate.getSnapshot().receipt?.venueId;
+        if (!venueId) throw new VenuePhotoCandidateError('invalid');
+        return deps.api.venuePhotoCandidateStatus(access, id, venueId);
+      }, authority),
+      content: (candidate, authority, permit) => this.participationRead(access => {
+        if (!permit()) throw new VenuePhotoCandidateError('network');
+        return deps.api.venuePhotoCandidateContent(access, candidate.id);
+      }, authority),
+      withdraw: (id, key, authority, permit) => this.participationRead(access => {
+        if (!permit()) throw new VenuePhotoCandidateError('network');
+        return deps.api.withdrawVenuePhotoCandidate(access, id, key);
+      }, authority),
+    }, deps.random);
     // Create-game new venue: POST /venues principal opt-in; admits into draft only (no auto publish).
     this.newVenue = new NewVenueCoordinator({
       send: (packet, authority, permit) => this.participationRead(access => {
@@ -342,6 +366,11 @@ export class AuthCoordinator {
         return deps.api.createVenue(access, packet);
       }, authority),
       admit: (venue, notice, live) => this.gameManagement.admitVenueResult(venue, notice, live),
+      afterCreate: (created, live) => {
+        if (!live()) return;
+        // Server authorizes creator; 200 foreign reuse → PHOTO_CANDIDATE_UNAVAILABLE, venue stays.
+        this.venuePhotoCandidate.submitForVenue(created.id);
+      },
     }, deps.random);
     this.safety = new SafetyCoordinator({
       send: (packet, authority, permit) => {
@@ -616,6 +645,7 @@ export class AuthCoordinator {
       this.privateGameVenueContacts.setActor(actor);
       this.invitationAuthoring.setActor(actor);
       this.newVenue.setActor(actor);
+      this.venuePhotoCandidate.setActor(actor);
       this.gameRecommendations.setActor(actor);
       this.myGameRecommendations.setActor(actor);
       this.contact.setActor(actor);
@@ -1023,6 +1053,7 @@ export class AuthCoordinator {
     if (forgetCreation) this.privateGameVenueContacts.forget();
     if (forgetCreation) this.invitationAuthoring.forget();
     if (forgetCreation) this.newVenue.forget();
+    if (forgetCreation) this.venuePhotoCandidate.forget();
     if (forgetCreation) this.gameRecommendations.forget();
     if (forgetCreation) this.myGameRecommendations.forget();
     if (forgetCreation) this.contact.forget();

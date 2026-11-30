@@ -106,6 +106,11 @@ export type NewVenuePort = {
   ) => Promise<NewVenueCreated>;
   /** Apply returned/selected venue into the live create-game draft without publishing. */
   admit: (venue: Venue, notice: string, live: () => boolean) => boolean;
+  /**
+   * After real POST success (200/201) only — never 409 catalog select.
+   * Optional photo proposal may start; ownership remains server-enforced.
+   */
+  afterCreate?: (created: NewVenueCreated, live: () => boolean) => void;
 };
 
 export class NewVenueError extends Error {
@@ -244,7 +249,8 @@ export function parseDuplicateCandidates(value: unknown, expectedCityId: string)
 /**
  * Native create-game «Новая площадка» — POST /v1/venues only.
  * 200/201 admit into draft; 409 shows candidates for explicit existing selection.
- * Distinct-confirmation write / photos remain unfinished #522 remainder. No auto game publication.
+ * Optional official photo proposal is a separate effect after canonical id (afterCreate).
+ * Distinct-confirmation write remains unfinished. No auto game publication.
  */
 export class NewVenueCoordinator {
   private state = initial();
@@ -635,6 +641,8 @@ export class NewVenueCoordinator {
         holdIfRetired();
         return;
       }
+      // Photo proposal is independent: failure must not undo venue admission or create a game.
+      this.port.afterCreate?.(created, admitLive);
       this.show({
         command: undefined,
         mode: 'idle',

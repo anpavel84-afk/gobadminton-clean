@@ -193,24 +193,28 @@ export class VenuePhotoCandidatesController {
     private readonly idempotency: IdempotencyService) {}
   @Post("venues/:venueId/photo-candidates") @Header("Cache-Control", "no-store")
   async upload(@Req() req: FastifyRequest, @Param("venueId") venueId: string, @Res({ passthrough: true }) reply: FastifyReply) {
-    const actor = await this.auth.requireCookieMutation(req);
+    // Explicit NativeBearer opt-in; cookie Origin/CSRF retained via requirePrincipalMutation.
+    const actor = await this.auth.requirePrincipalMutation(req);
     const result = await this.candidates.upload(actor, venueId, this.idempotency.requireKey(req.headers["idempotency-key"]),
       req.headers["x-photo-rights"], req.body, req.headers["content-type"] ?? "", parseGalleryEvidenceHeaders(req.headers));
     reply.code(result.statusCode); if (result.statusCode >= 400) reply.type("application/problem+json"); return result.body;
   }
   @Get("me/venue-photo-candidates/:candidateId") @Header("Cache-Control", "no-store")
   async status(@Req() req: FastifyRequest, @Param("candidateId") id: string) {
-    return this.candidates.status(await this.auth.requireSession(req), id);
+    // Explicit NativeBearer opt-in for private status; cookie session preserved via requirePrincipal.
+    return this.candidates.status(await this.auth.requirePrincipal(req), id);
   }
   @Get("me/venue-photo-candidates/:candidateId/content")
   async content(@Req() req: FastifyRequest, @Param("candidateId") id: string, @Res() reply: FastifyReply) {
     reply.header("Cache-Control", "no-store").header("X-Content-Type-Options", "nosniff")
       .header("Content-Security-Policy", "default-src 'none'; sandbox");
-    return reply.type("image/png").send(await this.candidates.content(await this.auth.requireSession(req), id));
+    // Explicit NativeBearer opt-in for private preview bytes; cookie session preserved via requirePrincipal.
+    return reply.type("image/png").send(await this.candidates.content(await this.auth.requirePrincipal(req), id));
   }
   @Delete("me/venue-photo-candidates/:candidateId") @Header("Cache-Control", "no-store")
   async withdraw(@Req() req: FastifyRequest, @Param("candidateId") id: string) {
-    return this.candidates.withdraw(await this.auth.requireCookieMutation(req), id,
+    // Explicit NativeBearer opt-in; cookie Origin/CSRF retained via requirePrincipalMutation.
+    return this.candidates.withdraw(await this.auth.requirePrincipalMutation(req), id,
       this.idempotency.requireKey(req.headers["idempotency-key"]), req.headers["x-photo-version"], req.body);
   }
 }

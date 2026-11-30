@@ -64,6 +64,10 @@ import {
   NewVenueError, newVenueWire, parseCreatedVenue, parseDuplicateCandidates,
   type NewVenuePacket,
 } from './new-venue.ts';
+import {
+  VenuePhotoCandidateError, admitCandidateUpload, candidateEvidenceHeaders,
+  parseVenuePhotoCandidate, type VenuePhotoCandidatePacket,
+} from './venue-photo-candidate.ts';
 import type { GameContactPacket } from './game-contact-preference.ts';
 import {
   parseTrainerProfile, trainerDeactivateWire, trainerUpsertWire,
@@ -920,6 +924,177 @@ export function createNativeApi(fetcher: typeof fetch = fetch) {
       } catch (error) {
         if (error instanceof NewVenueError || error instanceof NativeAuthError) throw error;
         throw new NewVenueError(error instanceof SyntaxError ? 'invalid' : 'network');
+      } finally {
+        clearTimeout(timeout);
+      }
+    },
+    /**
+     * Closed POST venue photo-candidate — NativeBearer via requirePrincipalMutation; cookie Origin/CSRF retained.
+     * Binary body + gallery evidence headers; never multipart. Ownership is server-side only.
+     */
+    uploadVenuePhotoCandidate: async (access: string, packet: VenuePhotoCandidatePacket) => {
+      const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 45_000);
+      try {
+        const derivative = admitCandidateUpload(packet.derivative);
+        const bytes = new Uint8Array(derivative.bytes.byteLength);
+        bytes.set(derivative.bytes);
+        const response = await fetcher(
+          `${NATIVE_ORIGIN}/v1/venues/${encodeURIComponent(packet.venueId)}/photo-candidates`,
+          {
+            method: 'POST',
+            credentials: 'omit',
+            redirect: 'error',
+            signal: controller.signal,
+            headers: {
+              Accept: 'application/json',
+              Authorization: `Bearer ${access}`,
+              'Content-Type': derivative.mime,
+              'Idempotency-Key': packet.key,
+              ...candidateEvidenceHeaders(packet.evidence),
+            },
+            body: bytes,
+          },
+        );
+        if (response.status === 401) throw new NativeAuthError('authority');
+        if (response.status === 403) throw new VenuePhotoCandidateError('authority', 403);
+        if (!response.ok) {
+          let code = 'UNKNOWN';
+          try {
+            const problem = await response.json();
+            if (typeof problem?.code === 'string' && /^[A-Z_]{1,80}$/.test(problem.code)) code = problem.code;
+          } catch { /* No raw text retained. */ }
+          throw new VenuePhotoCandidateError(
+            code !== 'COMMAND_IN_PROGRESS' && [400, 404, 413, 415, 422, 429, 503].includes(response.status)
+              ? 'business' : 'network',
+            response.status,
+            code,
+          );
+        }
+        return parseVenuePhotoCandidate(await response.json(), packet.venueId);
+      } catch (error) {
+        if (error instanceof VenuePhotoCandidateError || error instanceof NativeAuthError) throw error;
+        throw new VenuePhotoCandidateError(error instanceof SyntaxError ? 'invalid' : 'network');
+      } finally {
+        clearTimeout(timeout);
+      }
+    },
+    /** Closed GET owned candidate status — NativeBearer via requirePrincipal. */
+    venuePhotoCandidateStatus: async (access: string, id: string, venueId: string) => {
+      const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 15_000);
+      try {
+        const response = await fetcher(
+          `${NATIVE_ORIGIN}/v1/me/venue-photo-candidates/${encodeURIComponent(id)}`,
+          {
+            method: 'GET',
+            credentials: 'omit',
+            redirect: 'error',
+            signal: controller.signal,
+            cache: 'no-store',
+            headers: { Accept: 'application/json', Authorization: `Bearer ${access}` },
+          },
+        );
+        if (response.status === 401) throw new NativeAuthError('authority');
+        if (!response.ok) {
+          let code = 'UNKNOWN';
+          try {
+            const problem = await response.json();
+            if (typeof problem?.code === 'string' && /^[A-Z_]{1,80}$/.test(problem.code)) code = problem.code;
+          } catch { /* No raw text retained. */ }
+          throw new VenuePhotoCandidateError(
+            [400, 403, 404].includes(response.status) ? 'business' : 'network',
+            response.status,
+            code,
+          );
+        }
+        return parseVenuePhotoCandidate(await response.json(), venueId, id);
+      } catch (error) {
+        if (error instanceof VenuePhotoCandidateError || error instanceof NativeAuthError) throw error;
+        throw new VenuePhotoCandidateError(error instanceof SyntaxError ? 'invalid' : 'network');
+      } finally {
+        clearTimeout(timeout);
+      }
+    },
+    /** Closed private PNG preview — never attaches bearer to foreign image hosts. */
+    venuePhotoCandidateContent: async (access: string, id: string) => {
+      const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 20_000);
+      try {
+        const response = await fetcher(
+          `${NATIVE_ORIGIN}/v1/me/venue-photo-candidates/${encodeURIComponent(id)}/content`,
+          {
+            method: 'GET',
+            credentials: 'omit',
+            redirect: 'error',
+            signal: controller.signal,
+            cache: 'no-store',
+            headers: {
+              Accept: 'image/png',
+              Authorization: `Bearer ${access}`,
+            },
+          },
+        );
+        if (response.status === 401) throw new NativeAuthError('authority');
+        if (!response.ok) {
+          throw new VenuePhotoCandidateError(
+            response.status === 404 || response.status === 403 ? 'business' : 'network',
+            response.status,
+          );
+        }
+        const mime = response.headers.get('Content-Type')?.split(';')[0];
+        if (mime !== 'image/png') throw new VenuePhotoCandidateError('invalid');
+        const buffer = new Uint8Array(await response.arrayBuffer());
+        if (!buffer.byteLength || buffer.byteLength > 5 * 1024 * 1024) {
+          throw new VenuePhotoCandidateError('invalid');
+        }
+        return buffer;
+      } catch (error) {
+        if (error instanceof VenuePhotoCandidateError || error instanceof NativeAuthError) throw error;
+        throw new VenuePhotoCandidateError('network');
+      } finally {
+        clearTimeout(timeout);
+      }
+    },
+    /** Closed DELETE pending candidate — NativeBearer via requirePrincipalMutation; exact key + expectedVersion 1. */
+    withdrawVenuePhotoCandidate: async (access: string, id: string, key: string) => {
+      const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 20_000);
+      try {
+        const response = await fetcher(
+          `${NATIVE_ORIGIN}/v1/me/venue-photo-candidates/${encodeURIComponent(id)}`,
+          {
+            method: 'DELETE',
+            credentials: 'omit',
+            redirect: 'error',
+            signal: controller.signal,
+            headers: {
+              Accept: 'application/json',
+              Authorization: `Bearer ${access}`,
+              'Content-Type': 'application/json',
+              'Idempotency-Key': key,
+              'X-Photo-Version': '1',
+            },
+            body: JSON.stringify({ expectedVersion: 1 }),
+          },
+        );
+        if (response.status === 401) throw new NativeAuthError('authority');
+        if (response.status === 403) throw new VenuePhotoCandidateError('authority', 403);
+        if (!response.ok) {
+          let code = 'UNKNOWN';
+          try {
+            const problem = await response.json();
+            if (typeof problem?.code === 'string' && /^[A-Z_]{1,80}$/.test(problem.code)) code = problem.code;
+          } catch { /* No raw text retained. */ }
+          throw new VenuePhotoCandidateError(
+            code !== 'COMMAND_IN_PROGRESS' && [400, 404, 409, 422].includes(response.status)
+              ? 'business' : 'network',
+            response.status,
+            code,
+          );
+        }
+        const body = await response.json() as { venueId?: string };
+        if (typeof body?.venueId !== 'string') throw new VenuePhotoCandidateError('invalid');
+        return parseVenuePhotoCandidate(body, body.venueId, id);
+      } catch (error) {
+        if (error instanceof VenuePhotoCandidateError || error instanceof NativeAuthError) throw error;
+        throw new VenuePhotoCandidateError(error instanceof SyntaxError ? 'invalid' : 'network');
       } finally {
         clearTimeout(timeout);
       }

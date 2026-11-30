@@ -1,10 +1,18 @@
+## Root release metadata · native64 (SOURCE/QA pending)
+
+Android versionCode **64** is reserved for this source candidate; no APK64/DEV64/device acceptance yet. CursorAuto photo-proposal source `afcd4840` awaits independent QA, fresh owning DB, Product CI and DEV. Current accepted DEV is `f57a9023942af7850cb4a43052a3597521f1ec0d`, release `r46330839663-a1`; phone APK63 is published PARTIAL, emulator63 has explicit ENOSPC HOLD. Full native parity, device UAT, iOS and signed OTA remain unfinished. Older stage notes below are historical source checkpoints. Confirm-distinct is a server-only unadmitted UI extension, not an existing accepted-web screen; official venue photo proposal IS existing accepted-web parity.
+
 ## Root release metadata · native63 (pending gates)
 
 Android versionCode **63**, same package/owned DEV certificate; this counter is not a binary acceptance. Source new-venue candidate `ed9705c3` awaits independent QA, fresh disposable DB, CI/DEV and build. Last APK62 phone/emulator published PARTIAL from `7b4a4e19`, PR707, CI46303382518 7/7, DEV `r46321759931-a1`; device UAT, full native parity, iOS and signed OTA remain unfinished. The SOURCE ONLY entries below record their author-stage status, not the current delivery ledger.
 
+## #522 native optional official venue photo proposal (source only) · NATIVE64
+
+SOURCE ONLY (#522 Owner assignment `OWNER522_NATIVE_VENUE_PHOTO64`; revision `baa8df4a…`; **versionCode unchanged** — release agent owns counter after source). Accepted-web optional venue photo candidate on native create-game «Новая площадка»: system pick + 3:1 1200×400 prepare (existing cover primitives); source/credit/permission evidence + rights v1; private awaiting_review status/preview/withdraw. Four routes principal opt-in (`requirePrincipal` / `requirePrincipalMutation`; cookie Origin/CSRF retained; mixed/invalid bearer fail-closed). Upload only after real POST venue canonical id (`afterCreate` → `submitForVenue`); 200 foreign reuse is server 404 — venue admission kept; photo never auto-creates venue/game; 409 catalog select does not upload. UNKNOWN exact-key HOLD, no auto replay. OpenAPI NativeBearer on the four candidate ops only. Focused `venue-photo-candidate.test.ts` + `new-venue` / `create-game-ui` + API unit/disposable bearer. Behavior contract R-27 **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE**. Device/OTA/iOS/UAT=NOT_TESTED; #522 remains PARTIAL; not READY/ACTIVE; not independent QA. confirm-distinct remains unfinished remainder.
+
 ## #522 native new venue inside create-game (source only) · NATIVE63
 
-SOURCE ONLY (#522 Owner assignment `OWNER522_NATIVE_NEW_VENUE63`; revision `6462ec1e…`; **versionCode unchanged** — release agent owns counter after source). Accepted-web CreateGame «Новая площадка» on native create-game: explicit «Добавить площадку»; name/address/lat/lng + city/timezone from live create context; `POST /v1/venues` via `requirePrincipalMutation` (cookie Origin/CSRF retained; mixed/invalid bearer fail-closed). 200 reuse / 201 unverified select into draft only (preserve other fields/photo; no auto game create/publish); 409 candidates for explicit existing selection or field edit — confirm-distinct and venue photos remain unfinished #522 remainder. Actor/session/view/foreground/context fences; UNKNOWN exact-key HOLD, no auto replay. OpenAPI NativeBearer on createVenue only. Focused `new-venue.test.ts` + `create-game-ui` / `game-management` regressions + API catalog-dedupe bearer. Behavior contract R-26 **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE**. Device/OTA/iOS/UAT=NOT_TESTED; #522 remains PARTIAL; not READY/ACTIVE; not independent QA.
+SOURCE ONLY (#522 Owner assignment `OWNER522_NATIVE_NEW_VENUE63`; revision `6462ec1e…`; **versionCode unchanged** — release agent owns counter after source). Accepted-web CreateGame «Новая площадка» on native create-game: explicit «Добавить площадку»; name/address/lat/lng + city/timezone from live create context; `POST /v1/venues` via `requirePrincipalMutation` (cookie Origin/CSRF retained; mixed/invalid bearer fail-closed). 200 reuse / 201 unverified select into draft only (preserve other fields/photo; no auto game create/publish); 409 candidates for explicit existing selection or field edit — confirm-distinct unfinished; optional official photo is NATIVE64/R-27. Actor/session/view/foreground/context fences; UNKNOWN exact-key HOLD, no auto replay. OpenAPI NativeBearer on createVenue only. Focused `new-venue.test.ts` + `create-game-ui` / `game-management` regressions + API catalog-dedupe bearer. Behavior contract R-26 **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE**. Device/OTA/iOS/UAT=NOT_TESTED; #522 remains PARTIAL; not READY/ACTIVE; not independent QA.
 
 ## #522 APK62 release metadata — source pending
 
@@ -1431,7 +1439,7 @@ Swagger validator, Expo Android/iOS exports, independent QA, Product/security CI
 DEV acceptance/smoke, device/auth lifecycle and visual QA. No dependencies are present
 in this export; no install, download, Corepack resolution or provider call was made.
 Full native parity remains **MANDATORY_NOT_COMPLETE**, with mandatory future work:
-new venue creation and optional candidate photo; game cover/media/private court
+confirm-distinct venue write; game cover/media/private court
 booking; invitation create/revoke and contact initiation; full postgame/maps/Radar;
 UGC/social preferences/moderation; signed OTA; iOS, physical device and App Links
 acceptance. No stubs/inert controls or full-native/DONE claim.
