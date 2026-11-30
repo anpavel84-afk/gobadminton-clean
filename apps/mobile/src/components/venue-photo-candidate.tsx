@@ -69,11 +69,13 @@ export function VenuePhotoCandidateField({
     pickGen.current += 1;
   }, [authorityKey]);
 
-  // Prepare once per admitted asset/crop — do not depend on stage (prepared must settle).
+  // Prepare once per admitted asset/crop — foregroundGen restarts after OS background return.
+  // Do not depend on stage (prepared must settle without a render loop).
   useEffect(() => {
     if (!asset || locked) return;
     const permit = owner.captureLocalPermit();
-    if (!permit) return;
+    // Wait for genuine foreground; pending identity survives AppState, live admits the result.
+    if (!permit || !owner.localPermitLive(permit)) return;
     const gen = ++prepareGen.current;
     const crop = { x: state.crop.x, y: state.crop.y };
     owner.markPreparing(permit);
@@ -95,7 +97,7 @@ export function VenuePhotoCandidateField({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [asset, state.crop.x, state.crop.y, owner, locked]);
+  }, [asset, state.crop.x, state.crop.y, owner, locked, state.foregroundGen]);
 
   if (!state.actor) return null;
   if (compact && !owner.shouldShow()) return null;
@@ -139,7 +141,8 @@ export function VenuePhotoCandidateField({
           () => pickGen.current !== gen || !owner.localPermitPending(permit),
           runtime,
         ).then(picked => {
-          if (pickGen.current !== gen || !owner.localPermitLive(permit)) {
+          // Pending identity admits the pick across OS background; prepare waits for foregroundGen.
+          if (pickGen.current !== gen || !owner.localPermitPending(permit)) {
             if (picked !== 'cancelled') releaseVenueCandidatePickerAsset(picked, runtime);
             return;
           }
@@ -148,7 +151,7 @@ export function VenuePhotoCandidateField({
           setAsset(picked);
           owner.setCrop({ x: 0.5, y: 0.5 });
         }, () => {
-          if (pickGen.current !== gen || !owner.localPermitLive(permit)) return;
+          if (pickGen.current !== gen || !owner.localPermitPending(permit)) return;
         });
       }} />
       <Label style={{ textAlign: 'left', color: colors.secondary, fontSize: 14, lineHeight: 20 }}>

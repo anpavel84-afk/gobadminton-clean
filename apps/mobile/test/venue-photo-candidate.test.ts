@@ -4,11 +4,20 @@ import { readFileSync } from 'node:fs';
 import { URL } from 'node:url';
 import {
   VenuePhotoCandidateCoordinator, VenuePhotoCandidateError, VENUE_CANDIDATE_COPY,
-  VENUE_CANDIDATE_RIGHTS, admitCandidateUpload, candidateEvidenceHeaders, emptyCandidateEvidence,
+  VENUE_CANDIDATE_RIGHTS, VENUE_CANDIDATE_UPLOAD_MAX_BYTES, admitCandidateUpload,
+  candidateEvidenceHeaders, emptyCandidateEvidence,
   isCandidateEvidence, isVenuePhotoCandidate, parseVenuePhotoCandidate,
   type CandidateEvidence, type VenuePhotoCandidate, type VenuePhotoCandidatePacket,
 } from '../src/venue-photo-candidate.ts';
+import {
+  prepareVenueCandidateDerivative,
+  releaseVenueCandidatePickerAsset,
+} from '../src/venue-photo-candidate-runtime.ts';
 import type { AvatarDerivative } from '../src/profile-avatar.ts';
+import {
+  releaseOwnedPickerAsset,
+  type AvatarRuntimeDeps,
+} from '../src/profile-avatar-runtime.ts';
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const actor = { actorId: 'actor', sessionId: 'session', generation: 1 };
@@ -281,4 +290,209 @@ test('#522 repair1: local permit survives AppState; host/actor retire; deferred 
   releaseCurrent();
   const afterRelease = o.captureLocalPermit();
   assert.equal(afterRelease, null);
+});
+
+test('#522 N64-1: awaiting_review content GET + private preview; refresh re-fetches; stale actor ignored', async () => {
+  const privateBytes = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
+  let contentCalls = 0;
+  let contentPermits: boolean[] = [];
+  const contentGate = deferred<Uint8Array>();
+  const { o } = setup({
+    upload: async (_packet, permit) => {
+      if (!permit()) throw new VenuePhotoCandidateError('network');
+      return receipt();
+    },
+    status: async (_id, permit) => {
+      if (!permit()) throw new VenuePhotoCandidateError('network');
+      return receipt();
+    },
+    content: async (candidate, permit) => {
+      contentCalls++;
+      assert.equal(candidate.id, candidateId);
+      assert.equal(candidate.status, 'awaiting_review');
+      const ok = permit();
+      contentPermits.push(ok);
+      if (!ok) throw new VenuePhotoCandidateError('network');
+      if (contentCalls === 1) return contentGate.promise;
+      return new Uint8Array(privateBytes);
+    },
+  });
+  confirmPrepared(o);
+  o.submitForVenue(venueId);
+  await waitStage(o, 'settled');
+  assert.equal(contentCalls, 1, 'private content GET must run after running cleared');
+  contentGate.resolve(new Uint8Array(privateBytes));
+  await waitUntil(o, s => s.preview != null && s.preview.byteLength === privateBytes.byteLength, 'private preview');
+  assert.deepEqual(Array.from(o.getSnapshot().preview!), Array.from(privateBytes));
+  assert.equal(o.getSnapshot().previewMime, 'image/png');
+  assert.equal(o.getSnapshot().notice, VENUE_CANDIDATE_COPY.awaiting);
+  assert.equal(contentPermits[0], true);
+
+  o.refresh();
+  await waitUntil(o, s => contentCalls >= 2 && s.preview != null, 'refresh private preview');
+  assert.equal(contentCalls, 2);
+  assert.deepEqual(Array.from(o.getSnapshot().preview!), Array.from(privateBytes));
+
+  // Actor swap mid-upload: receipt/content for the old attempt must not apply.
+  const late = deferred<VenuePhotoCandidate>();
+  let staleContent = 0;
+  const other = setup({
+    upload: async () => late.promise,
+    content: async (_c, permit) => {
+      staleContent++;
+      if (!permit()) throw new VenuePhotoCandidateError('network');
+      return new Uint8Array(privateBytes);
+    },
+  });
+  confirmPrepared(other.o);
+  other.o.submitForVenue(venueId);
+  other.o.setActor({ actorId: 'other-actor', sessionId: 's2', generation: 2 });
+  other.o.bindView();
+  other.o.setForeground(true);
+  late.resolve(receipt());
+  await new Promise<void>(resolve => setImmediate(resolve));
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(staleContent, 0);
+  assert.equal(other.o.getSnapshot().preview, null);
+  assert.equal(other.o.getSnapshot().receipt, null);
+  assert.notEqual(other.o.getSnapshot().actor?.actorId, 'actor');
+});
+
+test('#522 N64-2: retainSource keeps picker cache across crop; release only at draft end', async () => {
+  assert.match(
+    read('../src/venue-photo-candidate-runtime.ts'),
+    /retainSource:\s*true/,
+  );
+  function jpeg(w = 800, h = 600) {
+    return new Uint8Array([
+      255, 216, 255, 225, 0, 34, 69, 120, 105, 102, 0, 0, 73, 73, 42, 0, 8, 0, 0, 0, 1, 0, 18, 1, 3, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+      255, 192, 0, 8, 8, h >> 8, h & 255, w >> 8, w & 255, 3, 255, 217,
+    ]);
+  }
+  const sourceUri = 'file://cache/ImagePicker/venue-candidate.jpg';
+  const files = new Map<string, Uint8Array>([[sourceUri, jpeg()]]);
+  const deleted: string[] = [];
+  let coverFrames = 0;
+  const deps: AvatarRuntimeDeps = {
+    launchLibrary: async () => ({ canceled: false, assets: [{ uri: sourceUri, mimeType: 'image/jpeg' }] }),
+    openReadOnly: uri => {
+      const data = files.get(uri);
+      if (!data) throw new Error(`missing ${uri}`);
+      let offset = 0;
+      return {
+        readBytes: async (n) => {
+          const slice = data.slice(offset, offset + n);
+          offset += slice.length;
+          return slice;
+        },
+        close: () => undefined,
+      };
+    },
+    deleteTracked: async uri => {
+      deleted.push(uri);
+      files.delete(uri);
+    },
+    isOwnedCacheUri: uri => uri.startsWith('file://cache/'),
+    centerSquare512: async () => { throw new Error('unused'); },
+    coverFrame1200x400: async (uri, _meta, position) => {
+      coverFrames += 1;
+      assert.ok(files.has(uri), `source must survive crop ${position.x},${position.y}`);
+      const out = `file://cache/venue-frame-${coverFrames}.jpg`;
+      files.set(out, jpeg(1200, 400));
+      return { uri: out, width: 1200, height: 400 };
+    },
+    saveDerivative: async (_uri, format) => {
+      const out = `file://cache/venue-out-${coverFrames}.${format}`;
+      // Small derivative under 512KiB budget — reuse tiny jpeg body; assertCover may need real dims.
+      files.set(out, jpeg(1200, 400));
+      return { uri: out };
+    },
+  };
+  const asset = { uri: sourceUri, mimeType: 'image/jpeg' as const };
+  const first = await prepareVenueCandidateDerivative(asset, { x: 0.5, y: 0.5 }, () => false, deps);
+  assert.ok(first.bytes.byteLength > 0);
+  assert.ok(first.bytes.byteLength <= VENUE_CANDIDATE_UPLOAD_MAX_BYTES);
+  assert.equal(files.has(sourceUri), true);
+  assert.equal(deleted.includes(sourceUri), false);
+  const second = await prepareVenueCandidateDerivative(asset, { x: 0.6, y: 0.4 }, () => false, deps);
+  assert.ok(second.bytes.byteLength > 0);
+  assert.equal(coverFrames, 2);
+  assert.equal(files.has(sourceUri), true);
+  assert.equal(deleted.includes(sourceUri), false);
+  assert.ok(deleted.some(u => u.includes('venue-frame') || u.includes('venue-out')));
+  releaseVenueCandidatePickerAsset(asset, deps);
+  assert.ok(deleted.includes(sourceUri));
+  assert.equal(files.has(sourceUri), false);
+  // Library / non-cache URIs must never be deleted by release.
+  const library = { uri: 'content://media/external/images/1', mimeType: 'image/jpeg' as const };
+  const before = deleted.length;
+  releaseOwnedPickerAsset(deps, library);
+  assert.equal(deleted.length, before);
+});
+
+test('#522 N64-3: deferred prepare while backgrounded; foreground restart settles; stale host/actor ignored', async () => {
+  const { o } = setup();
+  const permit = o.captureLocalPermit()!;
+  const gen0 = o.getSnapshot().foregroundGen;
+  o.markPreparing(permit);
+  assert.equal(o.getSnapshot().stage, 'preparing');
+
+  o.setForeground(false);
+  assert.equal(o.getSnapshot().foregroundGen, gen0 + 1);
+  assert.equal(o.localPermitPending(permit), true);
+  assert.equal(o.localPermitLive(permit), false);
+
+  // Deferred completion before foreground return — must not admit while backgrounded.
+  const gate = deferred<void>();
+  void gate.promise.then(() => {
+    o.setPrepared(derivative(), false, permit);
+  });
+  gate.resolve();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(o.getSnapshot().prepared, null);
+  assert.equal(o.getSnapshot().stage, 'preparing');
+
+  o.setForeground(true);
+  assert.ok(o.getSnapshot().foregroundGen > gen0 + 1);
+  assert.equal(o.localPermitLive(permit), true);
+  // Explicit restart once on genuine foreground — same pending actor/host/view.
+  const live = o.captureLocalPermit()!;
+  assert.equal(live.viewGen, permit.viewGen);
+  assert.equal(live.host, permit.host);
+  o.markPreparing(live);
+  o.setPrepared(derivative(), false, live);
+  assert.equal(o.getSnapshot().stage, 'prepared');
+  assert.ok(o.getSnapshot().prepared);
+  assert.equal(o.getSnapshot().preview?.byteLength, 4);
+
+  // Old host must not revive prepared bytes.
+  const oldHost = o.captureLocalPermit()!;
+  o.bumpHost('city-b:new');
+  const releaseB = o.bindView();
+  o.setForeground(true);
+  o.setPrepared(derivative(), false, oldHost);
+  assert.equal(o.getSnapshot().prepared, null);
+  assert.equal(o.localPermitPending(oldHost), false);
+
+  // Old actor invalidation — no auto network.
+  const next = o.captureLocalPermit()!;
+  o.markPreparing(next);
+  o.setPrepared(derivative(), false, next);
+  assert.equal(o.getSnapshot().stage, 'prepared');
+  const oldActor = o.captureLocalPermit()!;
+  o.setActor({ actorId: 'intruder', sessionId: 's-x', generation: 9 });
+  o.bindView();
+  o.setForeground(true);
+  o.setPrepared(derivative(), false, oldActor);
+  assert.equal(o.getSnapshot().prepared, null);
+  releaseB();
+
+  assert.match(
+    read('../src/components/venue-photo-candidate.tsx'),
+    /state\.foregroundGen/,
+  );
+  assert.match(
+    read('../src/components/venue-photo-candidate.tsx'),
+    /localPermitPending\(permit\)/,
+  );
 });

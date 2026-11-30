@@ -230,6 +230,8 @@ export type VenuePhotoCandidateSnapshot = {
   canCorrectUpload: boolean;
   busy: boolean;
   canonicalVenueId: string;
+  /** Bumps on AppState foreground transitions — local prepare/picker effects restart once. */
+  foregroundGen: number;
 };
 
 /** Actor/host/view/authority fence for picker + local prepare — survives AppState, not remount/ABA. */
@@ -240,7 +242,7 @@ export type VenuePhotoCandidateLocalPermit = Readonly<{
   viewGen: number;
 }>;
 
-const initial = (actor: Actor | null = null, host = ''): VenuePhotoCandidateSnapshot => ({
+const initial = (actor: Actor | null = null, host = '', foregroundGen = 0): VenuePhotoCandidateSnapshot => ({
   actor,
   host,
   stage: 'empty',
@@ -255,6 +257,7 @@ const initial = (actor: Actor | null = null, host = ''): VenuePhotoCandidateSnap
   canCorrectUpload: false,
   busy: false,
   canonicalVenueId: '',
+  foregroundGen,
 });
 
 /**
@@ -362,19 +365,26 @@ export class VenuePhotoCandidateCoordinator {
     if (active === this.foreground) return;
     this.foreground = active;
     this.foregroundGen++;
+    // Notify subscribers so local prepare/picker effects can restart once on genuine return.
+    this.show({ foregroundGen: this.foregroundGen });
   };
 
   /** Create-game city/host fence — remount with same host is a no-op. */
   bumpHost = (host = '') => {
     if (host && this.state.host === host) return;
     this.retireAuthority();
-    this.show({ ...initial(this.state.actor, host), actor: this.state.actor, host });
+    this.show({
+      ...initial(this.state.actor, host, this.foregroundGen),
+      actor: this.state.actor,
+      host,
+      foregroundGen: this.foregroundGen,
+    });
   };
 
   setActor(actor: Actor | null) {
     if (sameActor(actor, this.state.actor) || !actor && !this.state.actor) return;
     this.retireAuthority();
-    this.state = initial(actor ? Object.freeze({ ...actor }) : null, '');
+    this.state = initial(actor ? Object.freeze({ ...actor }) : null, '', this.foregroundGen);
     this.show({});
   }
 
@@ -384,7 +394,7 @@ export class VenuePhotoCandidateCoordinator {
     this.viewGen++;
     this.foreground = true;
     this.foregroundGen++;
-    this.state = initial();
+    this.state = initial(null, '', this.foregroundGen);
     this.show({});
   };
 
@@ -612,6 +622,7 @@ export class VenuePhotoCandidateCoordinator {
       previewMime: action === 'upload' ? this.state.previewMime : null,
       notice: null,
     });
+    /** In-flight mutation fence — requires running. */
     const owns = () =>
       this.attemptSerial === attempt
       && this.generation === epoch
@@ -657,15 +668,26 @@ export class VenuePhotoCandidateCoordinator {
         canCorrectUpload: false,
       });
       this.running = false;
-      if (result.status === 'awaiting_review' && owns()) {
+      if (result.status === 'awaiting_review') {
+        const contentOwns = () =>
+          this.attemptSerial === attempt
+          && this.generation === epoch
+          && this.current(actor)
+          && this.owned?.id === result.id
+          && this.owned?.status === 'awaiting_review';
+        if (!contentOwns()) return;
         try {
-          const bytes = await this.port.content(result, actor, () => owns() && this.leaseLive(actor));
-          if (!owns()) return;
+          const bytes = await this.port.content(
+            result,
+            actor,
+            () => contentOwns() && this.leaseLive(actor),
+          );
+          if (!contentOwns()) return;
           if (!bytes.byteLength || bytes.byteLength > 5 * 1024 * 1024) throw new VenuePhotoCandidateError('invalid');
           const copy = cloneDerivativeBytes(bytes);
           this.show({ preview: copy, previewMime: 'image/png', notice: VENUE_CANDIDATE_COPY.awaiting });
         } catch {
-          if (owns()) this.show({ notice: VENUE_CANDIDATE_COPY.previewMissing });
+          if (contentOwns()) this.show({ notice: VENUE_CANDIDATE_COPY.previewMissing });
         }
       }
     } catch (e) {

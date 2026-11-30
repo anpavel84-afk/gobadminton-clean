@@ -21,7 +21,11 @@ export async function pickVenueCandidateAsset(
   return pickOwnAvatarAsset(runtime, retired);
 }
 
-/** Exact 1200×400 cover derivative ≤ 512KiB — same sanitization path as profile/game cover. */
+/**
+ * Exact 1200×400 cover derivative ≤ 512KiB — same sanitization path as profile/game cover.
+ * `retainSource: true` keeps the app-owned picker cache across crop tweaks for the field draft
+ * lifetime; callers must releaseOwnedPickerAsset on replace/clear/unmount. Never deletes library originals.
+ */
 export async function prepareVenueCandidateDerivative(
   asset: VenueCandidatePickerAsset,
   crop: { x: number; y: number },
@@ -31,6 +35,7 @@ export async function prepareVenueCandidateDerivative(
   try {
     return await prepareOwnCoverDerivative(runtime, asset, crop, retired, {
       maxBytes: VENUE_CANDIDATE_UPLOAD_MAX_BYTES,
+      retainSource: true,
     });
   } catch (error) {
     if (error instanceof AvatarSourceError) throw error;
