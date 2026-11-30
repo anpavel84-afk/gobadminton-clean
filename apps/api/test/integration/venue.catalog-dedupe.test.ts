@@ -112,18 +112,18 @@ describeIntegration("Venue A1a catalog / exact-dedupe", () => {
     process.env.APP_ENV = "local";
     process.env.DATABASE_POOL_MAX = "20";
     process.env.DATABASE_URL = databaseUrl;
-    process.env.PUBLIC_API_ORIGIN = "http://127.0.0.1:3000";
-    process.env.PUBLIC_WEB_ORIGIN = "http://127.0.0.1:3001";
-    process.env.ALLOWED_WEB_ORIGINS = "http://127.0.0.1:3001";
+    process.env.PUBLIC_API_ORIGIN = "https://localhost:3000";
+    process.env.PUBLIC_WEB_ORIGIN = "https://localhost:3001";
+    process.env.ALLOWED_WEB_ORIGINS = "https://localhost:3001";
     process.env.AUTH_PEPPER = "integration-auth-pepper-32chars!!";
-    process.env.COOKIE_SECURE = "false";
+    process.env.COOKIE_SECURE = "true";
     process.env.VK_CLIENT_ID = "vk-test";
     process.env.VK_CLIENT_SECRET = "vk-secret";
-    process.env.VK_REDIRECT_URI = "http://127.0.0.1:3000/v1/auth/vk/callback";
+    process.env.VK_REDIRECT_URI = "https://localhost:3000/v1/auth/vk/callback";
     process.env.YANDEX_CLIENT_ID = "ya-test";
     process.env.YANDEX_CLIENT_SECRET = "ya-secret";
     process.env.YANDEX_REDIRECT_URI =
-      "http://127.0.0.1:3000/v1/auth/yandex/callback";
+      "https://localhost:3000/v1/auth/yandex/callback";
     process.env.GIT_SHA = "integration-venue-a1a";
     process.env.CONTENT_MODERATION_PROVIDER = "fake";
     process.env.CONTENT_MODERATION_FINGERPRINT_SECRET =
@@ -216,7 +216,7 @@ describeIntegration("Venue A1a catalog / exact-dedupe", () => {
   function mutationHeaders(session: Session, key: string) {
     return {
       cookie: session.cookie,
-      origin: "http://127.0.0.1:3001",
+      origin: "https://localhost:3001",
       "x-csrf-token": session.csrfToken,
       "idempotency-key": key,
       "content-type": "application/json",
@@ -815,7 +815,7 @@ describeIntegration("Venue A1a catalog / exact-dedupe", () => {
           headers: {
             authorization: `Bearer ${issued.accessToken}`,
             cookie: a.cookie,
-            origin: "http://127.0.0.1:3001",
+            origin: "https://localhost:3001",
             "x-csrf-token": a.csrfToken,
             "idempotency-key": iso.key("mixed"),
             "content-type": "application/json",
@@ -832,7 +832,7 @@ describeIntegration("Venue A1a catalog / exact-dedupe", () => {
           url: "/v1/venues",
           headers: {
             cookie: a.cookie,
-            origin: "http://127.0.0.1:3001",
+            origin: "https://localhost:3001",
             "idempotency-key": iso.key("cookie-no-csrf"),
             "content-type": "application/json",
           },
