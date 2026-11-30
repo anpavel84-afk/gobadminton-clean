@@ -82,6 +82,11 @@ test('new-venue parsers: coords, wire, 200/201 created, 409 candidates', () => {
   assert.equal(canSubmitNewVenue(emptyNewVenueDraft()), false);
   assert.equal(canSubmitNewVenue({ name: 'A', address: 'B', latitude: '55.7', longitude: '37.6' }), true);
   assert.equal(parseNewVenueCoords('91', '0'), null);
+  assert.equal(parseNewVenueCoords('', ''), null);
+  assert.equal(parseNewVenueCoords('   ', '37.6'), null);
+  assert.equal(parseNewVenueCoords('55.7', '  '), null);
+  assert.equal(parseNewVenueCoords('', '0'), null);
+  assert.deepEqual(parseNewVenueCoords('0', '0'), { latitude: 0, longitude: 0 });
   assert.deepEqual(parseNewVenueCoords('55.75', '37.62'), { latitude: 55.75, longitude: 37.62 });
   assert.deepEqual(newVenueWire({
     cityId, name: 'Зал', address: 'Адрес', timezone, latitude: 55.75, longitude: 37.62,
@@ -121,11 +126,30 @@ test('new-venue 201 admits into draft; preserves compose fences; no auto publish
   assert.equal(sent[0]!.body.cityId, cityId);
   assert.equal(admitted.length, 1);
   assert.equal(admitted[0]!.venue.id, venueId);
-  assert.match(admitted[0]!.notice, /не прошла проверку|бронирование/i);
+  assert.match(admitted[0]!.notice, /Новая площадка не прошла проверку/);
   assert.equal(o.getSnapshot().mode, 'idle');
   assert.equal(o.getSnapshot().lastAdmittedId, venueId);
   assert.equal(o.getSnapshot().command, undefined);
   release();
+});
+
+test('new-venue 200 reused verified admits with truthful selection copy (not new/unverified)', async () => {
+  const { o, admitted } = setup({
+    send: async (_p, permit) => {
+      if (!permit()) throw new NewVenueError('stale');
+      return {
+        id: venueId, name: 'Зал', address: 'Адрес 1', cityId, timezone,
+        lifecycleState: 'verified', outcome: 'reused',
+      };
+    },
+  });
+  assert.equal(o.open({ cityId, timezone }), true);
+  o.updateDraft({ name: 'Зал', address: 'Адрес', latitude: '55.75', longitude: '37.62' });
+  await o.submit();
+  assert.equal(admitted.length, 1);
+  assert.doesNotMatch(admitted[0]!.notice, /Новая площадка не прошла проверку/);
+  assert.match(admitted[0]!.notice, /Бронирование корта/);
+  assert.equal(o.getSnapshot().lastAdmittedId, venueId);
 });
 
 test('new-venue 409 shows candidates; explicit select admits; edit returns to compose; no confirm-distinct', async () => {
@@ -218,6 +242,85 @@ test('new-venue actor/view/background/context fences retire late admit', async (
   await workView;
   assert.equal(view.admitted.length, 0);
   assert.equal(view.o.getSnapshot().command?.status, 'unknown');
+  assert.equal(view.o.getSnapshot().cityId, cityId);
+  assert.equal(view.o.getSnapshot().timezone, timezone);
+});
+
+test('new-venue navigate-away UNKNOWN: refocus explicit reconcile; changed context refuses without discard/auto-resend', async () => {
+  const gate = deferred<NewVenueCreated>();
+  let calls = 0;
+  const { o, sent, admitted, release } = setup({
+    send: async (_p, permit) => {
+      calls++;
+      if (calls === 1) return gate.promise;
+      if (!permit()) throw new NewVenueError('stale');
+      return createdDto(venueId, 200);
+    },
+  });
+  o.bumpContext(`${cityId}:actor:session:1`);
+  o.open({ cityId, timezone });
+  o.updateDraft({ name: 'Зал', address: 'Адрес', latitude: '55.75', longitude: '37.62' });
+  const pending = o.submit();
+  assert.equal(o.getSnapshot().command?.status, 'sending');
+  const packetKey = o.getSnapshot().command!.packet.key;
+  const packetBody = { ...o.getSnapshot().command!.packet.body };
+  release();
+  gate.resolve(createdDto());
+  await pending;
+  assert.equal(admitted.length, 0);
+  assert.equal(o.getSnapshot().command?.status, 'unknown');
+  assert.equal(o.getSnapshot().command?.packet.key, packetKey);
+  assert.deepEqual(o.getSnapshot().command?.packet.body, packetBody);
+  assert.equal(o.getSnapshot().cityId, cityId);
+  assert.equal(o.getSnapshot().timezone, timezone);
+  assert.equal(calls, 1);
+
+  // Same create-game identity remount — no spurious fence; explicit reconcile recovers.
+  o.bumpContext(`${cityId}:actor:session:1`);
+  const refocus = o.bindView();
+  o.setForeground(true);
+  await o.reconcile();
+  assert.equal(calls, 2);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0]!.key, sent[1]!.key);
+  assert.deepEqual(sent[1]!.body, packetBody);
+  assert.equal(admitted.length, 1);
+  assert.equal(o.getSnapshot().command, undefined);
+  refocus();
+
+  // Fresh UNKNOWN then changed city/session — refuse, keep packet, no auto resend.
+  const gate2 = deferred<NewVenueCreated>();
+  calls = 0;
+  const again = setup({
+    send: async (_p, permit) => {
+      calls++;
+      if (calls === 1) return gate2.promise;
+      if (!permit()) throw new NewVenueError('stale');
+      return createdDto();
+    },
+  });
+  again.o.bumpContext(`${cityId}:actor:session:1`);
+  again.o.open({ cityId, timezone });
+  again.o.updateDraft({ name: 'Зал', address: 'Адрес', latitude: '55.75', longitude: '37.62' });
+  const pending2 = again.o.submit();
+  const heldKey = again.o.getSnapshot().command!.packet.key;
+  again.release();
+  gate2.resolve(createdDto());
+  await pending2;
+  assert.equal(again.o.getSnapshot().command?.status, 'unknown');
+  const otherCity = 'a0000000-0000-4000-8000-000000000099';
+  again.o.bumpContext(`${otherCity}:actor:session:1`);
+  const refocus2 = again.o.bindView();
+  again.o.setForeground(true);
+  const before = calls;
+  await again.o.reconcile();
+  assert.equal(calls, before, 'changed context must not resend');
+  assert.equal(again.o.getSnapshot().command?.status, 'unknown');
+  assert.equal(again.o.getSnapshot().command?.packet.key, heldKey);
+  assert.equal(again.admitted.length, 0);
+  // Must not rewrite live/state city to packet city to bypass the fence.
+  assert.equal(again.o.getSnapshot().cityId, cityId);
+  refocus2();
 });
 
 test('new-venue 401/422 definite refuse; draft fields stay editable', async () => {

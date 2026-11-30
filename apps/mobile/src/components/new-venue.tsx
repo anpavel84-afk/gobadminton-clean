@@ -6,7 +6,7 @@ import {
 } from '../new-venue.ts';
 import { colors } from '../theme.ts';
 import { GameField, OutlineButton } from './create-game-controls.tsx';
-import { Label, PrimaryButton, TextButton } from './ui.tsx';
+import { Label, PrimaryButton } from './ui.tsx';
 
 /** Bounded create-game «Новая площадка» panel — web fields + native tokens; no confirm-distinct / photos. */
 export function NewVenuePanel({ disabled = false }: { disabled?: boolean }) {
@@ -33,7 +33,7 @@ export function NewVenuePanel({ disabled = false }: { disabled?: boolean }) {
         <View key={c.id} style={{ gap: 4, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.line }}>
           <Label style={{ textAlign: 'left', fontWeight: '700' }}>{c.name}</Label>
           <Label style={{ textAlign: 'left', color: colors.secondary, fontSize: 14, lineHeight: 20 }}>{c.address}</Label>
-          <TextButton title={NEW_VENUE_COPY.selectCandidate} disabled={locked}
+          <OutlineButton title={NEW_VENUE_COPY.selectCandidate} disabled={locked}
             onPress={() => { owner.selectCandidate(c.id); }} />
         </View>
       ))}

@@ -21,12 +21,19 @@ export const NEW_VENUE_COPY = Object.freeze({
   selectCandidate: 'Выбрать эту площадку',
   editFields: 'Исправить данные',
   sending: 'Сохраняем площадку…',
-  unknown: 'Не удалось подтвердить сохранение площадки. Проверка повторит только прежнюю отправку с тем же ключом и данными. Автоматически не повторяем.',
+  unknown: 'Не удалось подтвердить сохранение площадки. Можно повторить только ту же отправку с прежними данными. Автоматически не повторяем.',
   reconcile: 'Повторить прежнее сохранение площадки',
   refused: 'Не удалось сохранить площадку. Проверьте данные или выберите известную площадку в городе.',
   auth: 'Вход или разрешение на сохранение истекли. Обновите проверку входа.',
-  selected: (name: string) =>
-    `Выбрана площадка: ${name}. Новая площадка не прошла проверку; бронирование корта — отдельно. Остальные поля формы сохранены.`,
+  selected: (name: string, detail: { outcome: 'reused' | 'created'; lifecycleState: 'unverified' | 'verified' }) => {
+    if (detail.outcome === 'reused' && detail.lifecycleState === 'verified') {
+      return `Выбрана площадка: ${name}. Бронирование корта — отдельно с площадкой, не через приложение. Остальные поля формы сохранены.`;
+    }
+    if (detail.outcome === 'reused') {
+      return `Выбрана площадка: ${name}. Площадка ещё не проверена; бронирование корта — отдельно. Остальные поля формы сохранены.`;
+    }
+    return `Выбрана площадка: ${name}. Новая площадка не прошла проверку; бронирование корта — отдельно. Остальные поля формы сохранены.`;
+  },
   candidateSelected: (name: string) =>
     `Выбрана площадка из каталога: ${name}. Остальные поля формы сохранены.`,
 } as const);
@@ -168,8 +175,12 @@ export function newVenueWire(body: NewVenueBody): Record<string, unknown> {
 }
 
 export function parseNewVenueCoords(latitude: string, longitude: string): { latitude: number; longitude: number } | null {
-  const lat = Number(latitude.trim());
-  const lng = Number(longitude.trim());
+  const latRaw = latitude.trim();
+  const lngRaw = longitude.trim();
+  // Number('') === 0 — reject blank/whitespace; keep explicit "0".
+  if (!latRaw || !lngRaw) return null;
+  const lat = Number(latRaw);
+  const lng = Number(lngRaw);
   if (!Number.isFinite(lat) || Math.abs(lat) > 90 || !Number.isFinite(lng) || Math.abs(lng) > 180) return null;
   return { latitude: lat, longitude: lng };
 }
@@ -244,6 +255,8 @@ export class NewVenueCoordinator {
   private foregroundGen = 0;
   private contextSerial = 0;
   private quarantine: { actorId: string; packet?: NewVenuePacket; draft: NewVenueDraft; cityId: string | null; timezone: string | null } | null = null;
+  /** Last create-game city/actor fence key — remount with same identity must not break UNKNOWN recovery. */
+  private contextKey: string | null = null;
   private port: NewVenuePort;
   private random: () => string;
 
@@ -278,16 +291,30 @@ export class NewVenueCoordinator {
     return () => {
       if (this.boundView === viewGen) this.boundView = null;
       this.viewGen++;
-      if (this.state.mode !== 'idle' && this.state.command?.status !== 'unknown') {
+      // Already UNKNOWN: keep exact packet + city/timezone for explicit same-body recovery.
+      if (this.state.command?.status === 'unknown') return;
+      if (this.state.command?.status === 'sending') {
+        const packet = this.state.command.packet;
+        this.show({
+          mode: 'idle',
+          draft: emptyDraft(),
+          // Retain packet city/timezone so refocus reconcile can leaseLive — never null them out.
+          cityId: packet.body.cityId,
+          timezone: packet.body.timezone,
+          candidates: [],
+          command: { packet, status: 'unknown' },
+          notice: NEW_VENUE_COPY.unknown,
+        });
+        return;
+      }
+      if (this.state.mode !== 'idle') {
         this.show({
           mode: 'idle',
           draft: emptyDraft(),
           cityId: null,
           timezone: null,
           candidates: [],
-          ...(this.state.command?.status === 'sending'
-            ? { command: { packet: this.state.command.packet, status: 'unknown' as const }, notice: NEW_VENUE_COPY.unknown }
-            : { notice: null }),
+          notice: null,
         });
       }
     };
@@ -299,10 +326,30 @@ export class NewVenueCoordinator {
     this.foregroundGen++;
   };
 
-  /** Bump when create-game city/context generation changes — stale open forms fail closed. */
-  bumpContext = () => {
+  /**
+   * Fence create-game city/actor identity. Same key is a no-op (remount/refocus safe).
+   * Changed key retires compose; in-flight send → UNKNOWN with packet city retained;
+   * already-UNKNOWN keeps exact packet (reconcile refuses via packet.contextSerial).
+   */
+  bumpContext = (key = '') => {
+    if (key && this.contextKey === key) return;
+    this.contextKey = key || this.contextKey;
     this.contextSerial++;
-    if (this.state.mode !== 'idle' && this.state.command?.status !== 'unknown') {
+    if (this.state.command?.status === 'unknown') return;
+    if (this.state.command?.status === 'sending') {
+      const packet = this.state.command.packet;
+      this.show({
+        mode: 'idle',
+        draft: emptyDraft(),
+        cityId: packet.body.cityId,
+        timezone: packet.body.timezone,
+        candidates: [],
+        command: { packet, status: 'unknown' },
+        notice: NEW_VENUE_COPY.unknown,
+      });
+      return;
+    }
+    if (this.state.mode !== 'idle') {
       this.show({
         mode: 'idle',
         draft: emptyDraft(),
@@ -310,9 +357,6 @@ export class NewVenueCoordinator {
         timezone: null,
         candidates: [],
         notice: null,
-        ...(this.state.command?.status === 'sending'
-          ? { command: { packet: this.state.command.packet, status: 'unknown' as const }, notice: NEW_VENUE_COPY.unknown }
-          : {}),
       });
     }
   };
@@ -346,6 +390,7 @@ export class NewVenueCoordinator {
     this.foreground = true;
     this.foregroundGen++;
     this.contextSerial++;
+    this.contextKey = null;
     this.state = initial(actor ? Object.freeze({ ...actor }) : null);
     if (saved?.packet) {
       const restored = freeze({
@@ -370,6 +415,7 @@ export class NewVenueCoordinator {
     this.foreground = true;
     this.foregroundGen++;
     this.contextSerial++;
+    this.contextKey = null;
     this.state = initial();
     this.show({});
   };
@@ -505,10 +551,12 @@ export class NewVenueCoordinator {
     if (!actor || !command || command.status !== 'unknown') return;
     if (command.packet.actor.actorId !== actor.actorId) return;
     if (this.boundView === null || !this.foreground) return;
+    // Lease uses packet context/city — changed create-game context refuses without discarding packet
+    // or rewriting live city to match the packet.
     const lease: NewVenueLease = Object.freeze({
       actor: Object.freeze({ ...actor }),
       viewGen: this.boundView,
-      contextSerial: this.contextSerial,
+      contextSerial: command.packet.contextSerial,
       foregroundGen: this.foregroundGen,
       cityId: command.packet.body.cityId,
       timezone: command.packet.body.timezone,
@@ -561,7 +609,11 @@ export class NewVenueCoordinator {
       const admitLive = () => this.leaseLive(lease)
         && this.state.command?.packet === packet
         && this.state.command.status === 'sending';
-      if (!this.port.admit(venue, NEW_VENUE_COPY.selected(venue.name), admitLive)) {
+      const notice = NEW_VENUE_COPY.selected(venue.name, {
+        outcome: created.outcome,
+        lifecycleState: created.lifecycleState,
+      });
+      if (!this.port.admit(venue, notice, admitLive)) {
         if (admitLive()) {
           this.show({
             command: undefined,
@@ -589,7 +641,9 @@ export class NewVenueCoordinator {
       });
     } catch (e) {
       if (!this.current(lease.actor)) return;
-      if (!(this.state.command?.packet === packet && this.state.command.status === 'sending')) return;
+      const held = this.state.command;
+      // Same in-flight sending command only — local read avoids narrowed unknown/sending clash.
+      if (!held || held.packet !== packet || held.status !== 'sending') return;
       if (e instanceof NewVenueError && e.kind === 'stale') {
         this.show({ command: undefined, notice: null });
         return;

@@ -129,8 +129,10 @@ export function CreateGame({ venueId }: { venueId?: string }) {
       : null);
   const awaitingVenue = Boolean(venueId && !selected && !attempted && !state.created && !state.creationReference);
   useEffect(() => {
-    // City/context change retires an open new-venue compose without wiping create draft.
-    newVenue.bumpContext();
+    // City/actor fence — same key on remount must not break held UNKNOWN recovery.
+    newVenue.bumpContext(
+      `${state.cityId ?? ''}:${actor?.actorId ?? ''}:${actor?.sessionId ?? ''}:${actor?.generation ?? ''}`,
+    );
   }, [newVenue, state.cityId, actor?.actorId, actor?.sessionId, actor?.generation]);
   const openNewVenue = () => {
     if (!state.cityId || !cityTimezone || blocked || state.preview || state.created || state.creationReference) return;
