@@ -295,7 +295,7 @@ test('#522 repair1: local permit survives AppState; host/actor retire; deferred 
 test('#522 N64-1: awaiting_review content GET + private preview; refresh re-fetches; stale actor ignored', async () => {
   const privateBytes = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
   let contentCalls = 0;
-  let contentPermits: boolean[] = [];
+  const contentPermits: boolean[] = [];
   const contentGate = deferred<Uint8Array>();
   const { o } = setup({
     upload: async (_packet, permit) => {
