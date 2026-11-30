@@ -358,6 +358,72 @@ test('#522 N64-1: awaiting_review content GET + private preview; refresh re-fetc
   assert.notEqual(other.o.getSnapshot().actor?.actorId, 'actor');
 });
 
+test('#522 N64-1-R1: deferred content GET retired by view/foreground; refresh still admits', async () => {
+  const privateBytes = new Uint8Array([137, 80, 78, 71, 9, 8, 7]);
+  const lateOk = deferred<Uint8Array>();
+  const lateFail = deferred<Uint8Array>();
+  let contentCalls = 0;
+  const { o, release } = setup({
+    upload: async (_packet, permit) => {
+      if (!permit()) throw new VenuePhotoCandidateError('network');
+      return receipt();
+    },
+    status: async (_id, permit) => {
+      if (!permit()) throw new VenuePhotoCandidateError('network');
+      return receipt();
+    },
+    content: async (_candidate, permit) => {
+      contentCalls++;
+      const ok = permit();
+      if (!ok) throw new VenuePhotoCandidateError('network');
+      if (contentCalls === 1) return lateOk.promise;
+      if (contentCalls === 2) return lateFail.promise;
+      return new Uint8Array(privateBytes);
+    },
+  });
+  confirmPrepared(o);
+  o.submitForVenue(venueId);
+  await waitStage(o, 'settled');
+  assert.equal(contentCalls, 1);
+  assert.equal(o.getSnapshot().preview, null);
+  assert.equal(o.getSnapshot().receipt?.status, 'awaiting_review');
+
+  // Release/unmount while private GET pending — old bytes must not resurrect preview.
+  release();
+  lateOk.resolve(new Uint8Array(privateBytes));
+  await new Promise<void>(resolve => setImmediate(resolve));
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(o.getSnapshot().preview, null);
+  assert.notEqual(o.getSnapshot().notice, VENUE_CANDIDATE_COPY.previewMissing);
+  assert.equal(o.getSnapshot().receipt?.status, 'awaiting_review');
+  assert.equal(o.getSnapshot().stage, 'settled');
+
+  // Rebind + background/foreground while second GET pending — reject must not resurrect notice.
+  const release2 = o.bindView();
+  o.setForeground(true);
+  o.refresh();
+  await waitUntil(o, () => contentCalls >= 2, 'second content GET');
+  assert.equal(contentCalls, 2);
+  o.setForeground(false);
+  o.setForeground(true);
+  lateFail.reject(new VenuePhotoCandidateError('network'));
+  await new Promise<void>(resolve => setImmediate(resolve));
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(o.getSnapshot().preview, null);
+  assert.notEqual(o.getSnapshot().notice, VENUE_CANDIDATE_COPY.previewMissing);
+  assert.equal(o.getSnapshot().receipt?.status, 'awaiting_review');
+
+  // Explicit fresh refresh on current view/foreground still fetches and admits private preview.
+  o.refresh();
+  await waitUntil(o, s => contentCalls >= 3 && s.preview != null, 'fresh refresh private preview');
+  assert.equal(contentCalls, 3);
+  assert.deepEqual(Array.from(o.getSnapshot().preview!), Array.from(privateBytes));
+  assert.equal(o.getSnapshot().previewMime, 'image/png');
+  assert.equal(o.getSnapshot().notice, VENUE_CANDIDATE_COPY.awaiting);
+  assert.equal(o.getSnapshot().receipt?.status, 'awaiting_review');
+  release2();
+});
+
 test('#522 N64-2: retainSource keeps picker cache across crop; release only at draft end', async () => {
   assert.match(
     read('../src/venue-photo-candidate-runtime.ts'),

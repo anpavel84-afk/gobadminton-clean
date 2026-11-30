@@ -669,18 +669,25 @@ export class VenuePhotoCandidateCoordinator {
       });
       this.running = false;
       if (result.status === 'awaiting_review') {
+        // Exact view + foreground lifetime at content admission — not merely "some" live view later.
+        const contentView = this.boundView;
+        const contentFg = this.foregroundGen;
         const contentOwns = () =>
           this.attemptSerial === attempt
           && this.generation === epoch
           && this.current(actor)
           && this.owned?.id === result.id
-          && this.owned?.status === 'awaiting_review';
+          && this.owned?.status === 'awaiting_review'
+          && contentView !== null
+          && this.boundView === contentView
+          && this.foreground
+          && this.foregroundGen === contentFg;
         if (!contentOwns()) return;
         try {
           const bytes = await this.port.content(
             result,
             actor,
-            () => contentOwns() && this.leaseLive(actor),
+            () => contentOwns(),
           );
           if (!contentOwns()) return;
           if (!bytes.byteLength || bytes.byteLength > 5 * 1024 * 1024) throw new VenuePhotoCandidateError('invalid');
