@@ -270,13 +270,15 @@ test('#522 repair1: local permit survives AppState; host/actor retire; deferred 
 
   const beforeActor = o.captureLocalPermit()!;
   o.setActor({ actorId: 'other', sessionId: 'session-2', generation: 2 });
-  o.bindView();
+  const releaseCurrent = o.bindView();
   o.setForeground(true);
   o.setPrepared(derivative(), false, beforeActor);
   assert.equal(o.getSnapshot().prepared, null);
   assert.equal(o.localPermitPending(beforeActor), false);
 
   release();
+  assert.ok(o.captureLocalPermit(), 'retired host release must not retire the current bound host');
+  releaseCurrent();
   const afterRelease = o.captureLocalPermit();
   assert.equal(afterRelease, null);
 });
