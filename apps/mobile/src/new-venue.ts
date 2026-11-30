@@ -257,6 +257,11 @@ export class NewVenueCoordinator {
   private quarantine: { actorId: string; packet?: NewVenuePacket; draft: NewVenueDraft; cityId: string | null; timezone: string | null } | null = null;
   /** Last create-game city/actor fence key — remount with same identity must not break UNKNOWN recovery. */
   private contextKey: string | null = null;
+  /**
+   * Per-dispatch ownership. Explicit UNKNOWN recovery reuses the exact packet/key/body but mints a
+   * new attempt so a retired prior completion cannot hold/clear/overwrite the newer sending.
+   */
+  private attemptSerial = 0;
   private port: NewVenuePort;
   private random: () => string;
 
@@ -567,6 +572,8 @@ export class NewVenueCoordinator {
 
   private async dispatch(packet: NewVenuePacket, lease: NewVenueLease) {
     if (!this.leaseLive(lease) || this.state.command?.status === 'sending') return;
+    // Exact packet reuse across explicit recovery; only this dispatch may mutate the attempt.
+    const attempt = ++this.attemptSerial;
     this.show({
       command: { packet, status: 'sending' },
       notice: null,
@@ -575,13 +582,14 @@ export class NewVenueCoordinator {
       timezone: packet.body.timezone,
       candidates: [],
     });
-    const live = () => this.leaseLive(lease)
+    const ownsSending = () =>
+      this.attemptSerial === attempt
       && this.state.command?.packet === packet
       && this.state.command.status === 'sending';
+    const live = () => this.leaseLive(lease) && ownsSending();
     const holdIfRetired = () => {
-      if (this.current(lease.actor)
-        && this.state.command?.packet === packet
-        && this.state.command.status === 'sending') {
+      // Retired success holds UNKNOWN only for this attempt — never a newer same-packet send.
+      if (this.current(lease.actor) && ownsSending()) {
         this.show({
           command: { packet, status: 'unknown' },
           mode: this.state.mode === 'idle' ? 'compose' : this.state.mode,
@@ -606,9 +614,7 @@ export class NewVenueCoordinator {
         cityId: created.cityId,
         timezone: created.timezone,
       };
-      const admitLive = () => this.leaseLive(lease)
-        && this.state.command?.packet === packet
-        && this.state.command.status === 'sending';
+      const admitLive = () => this.leaseLive(lease) && ownsSending();
       const notice = NEW_VENUE_COPY.selected(venue.name, {
         outcome: created.outcome,
         lifecycleState: created.lifecycleState,
@@ -641,9 +647,8 @@ export class NewVenueCoordinator {
       });
     } catch (e) {
       if (!this.current(lease.actor)) return;
-      const held = this.state.command;
-      // Same in-flight sending command only — local read avoids narrowed unknown/sending clash.
-      if (!held || held.packet !== packet || held.status !== 'sending') return;
+      // Owning in-flight sending only — retired completion must not clear/overwrite a newer attempt.
+      if (!ownsSending()) return;
       if (e instanceof NewVenueError && e.kind === 'stale') {
         this.show({ command: undefined, notice: null });
         return;
@@ -669,7 +674,7 @@ export class NewVenueCoordinator {
         || (e instanceof ParticipationError && e.kind === 'business' && e.code !== 'COMMAND_IN_PROGRESS');
       if (definite) {
         // Authority failures may already have cleared actor via AuthCoordinator.fail.
-        if (!this.current(lease.actor)) return;
+        if (!this.current(lease.actor) || !ownsSending()) return;
         this.show({
           command: undefined,
           mode: 'compose',
@@ -679,6 +684,7 @@ export class NewVenueCoordinator {
         return;
       }
       // Ambiguous network / UNKNOWN — HOLD exact packet; no auto replay; no name-based guess.
+      if (!ownsSending()) return;
       this.show({
         command: { packet, status: 'unknown' },
         mode: 'compose',

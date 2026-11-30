@@ -338,3 +338,123 @@ test('new-venue 401/422 definite refuse; draft fields stay editable', async () =
     assert.ok(o.getSnapshot().notice);
   }
 });
+
+test('new-venue overlap: blur UNKNOWN + explicit same-packet resend; retired completion cannot corrupt newer attempt', async () => {
+  // request1 still unresolved when blur→UNKNOWN→refocus reconcile starts request2 (exact packet).
+  const gate1 = deferred<NewVenueCreated>();
+  const gate2 = deferred<NewVenueCreated>();
+  let calls = 0;
+  const { o, sent, admitted, release } = setup({
+    send: async (_p, permit) => {
+      calls++;
+      if (calls === 1) return gate1.promise;
+      if (!permit()) throw new NewVenueError('stale');
+      return gate2.promise;
+    },
+  });
+  o.bumpContext(`${cityId}:actor:session:1`);
+  o.open({ cityId, timezone });
+  o.updateDraft({ name: 'Зал', address: 'Адрес', latitude: '55.75', longitude: '37.62' });
+  const work1 = o.submit();
+  assert.equal(o.getSnapshot().command?.status, 'sending');
+  const packetKey = o.getSnapshot().command!.packet.key;
+  const packetBody = { ...o.getSnapshot().command!.packet.body };
+  release();
+  assert.equal(o.getSnapshot().command?.status, 'unknown');
+
+  o.bumpContext(`${cityId}:actor:session:1`);
+  const refocus = o.bindView();
+  o.setForeground(true);
+  const work2 = o.reconcile();
+  assert.equal(o.getSnapshot().command?.status, 'sending');
+  assert.equal(o.getSnapshot().command?.packet.key, packetKey);
+  assert.deepEqual(o.getSnapshot().command?.packet.body, packetBody);
+  assert.equal(calls, 2);
+  assert.equal(sent[0]!.key, sent[1]!.key);
+
+  // Old success must not holdIfRetired the newer sending → UNKNOWN.
+  gate1.resolve(createdDto(venueId, 201));
+  await work1;
+  assert.equal(o.getSnapshot().command?.status, 'sending');
+  assert.equal(o.getSnapshot().command?.packet.key, packetKey);
+  assert.equal(admitted.length, 0);
+
+  gate2.resolve(createdDto(venueId, 200));
+  await work2;
+  assert.equal(admitted.length, 1);
+  assert.equal(o.getSnapshot().command, undefined);
+  assert.equal(o.getSnapshot().lastAdmittedId, venueId);
+  refocus();
+
+  // Same overlap, old stale/error must not clear newer sending; request2 ambiguous → UNKNOWN retained.
+  const stale1 = deferred<NewVenueCreated>();
+  const amb2 = deferred<NewVenueCreated>();
+  calls = 0;
+  const again = setup({
+    send: async (_p, permit) => {
+      calls++;
+      if (calls === 1) return stale1.promise;
+      if (!permit()) throw new NewVenueError('stale');
+      return amb2.promise;
+    },
+  });
+  again.o.bumpContext(`${cityId}:actor:session:1`);
+  again.o.open({ cityId, timezone });
+  again.o.updateDraft({ name: 'Зал', address: 'Адрес', latitude: '55.75', longitude: '37.62' });
+  const pending1 = again.o.submit();
+  const heldKey = again.o.getSnapshot().command!.packet.key;
+  again.release();
+  again.o.bumpContext(`${cityId}:actor:session:1`);
+  const refocus2 = again.o.bindView();
+  again.o.setForeground(true);
+  const pending2 = again.o.reconcile();
+  assert.equal(again.o.getSnapshot().command?.status, 'sending');
+  assert.equal(calls, 2);
+
+  stale1.reject(new NewVenueError('stale'));
+  await pending1;
+  assert.equal(again.o.getSnapshot().command?.status, 'sending', 'old stale must not clear newer sending');
+  assert.equal(again.o.getSnapshot().command?.packet.key, heldKey);
+  assert.equal(again.admitted.length, 0);
+
+  amb2.reject(new NewVenueError('network'));
+  await pending2;
+  assert.equal(again.o.getSnapshot().command?.status, 'unknown');
+  assert.equal(again.o.getSnapshot().command?.packet.key, heldKey);
+  assert.equal(NEW_VENUE_COPY.unknown, again.o.getSnapshot().notice);
+  assert.equal(again.admitted.length, 0);
+  refocus2();
+
+  // Reverse completion order: request2 admits first; late request1 success must not reopen/overwrite.
+  const late1 = deferred<NewVenueCreated>();
+  const early2 = deferred<NewVenueCreated>();
+  calls = 0;
+  const reverse = setup({
+    send: async (_p, permit) => {
+      calls++;
+      if (calls === 1) return late1.promise;
+      if (!permit()) throw new NewVenueError('stale');
+      return early2.promise;
+    },
+  });
+  reverse.o.bumpContext(`${cityId}:actor:session:1`);
+  reverse.o.open({ cityId, timezone });
+  reverse.o.updateDraft({ name: 'Зал', address: 'Адрес', latitude: '55.75', longitude: '37.62' });
+  const r1 = reverse.o.submit();
+  reverse.release();
+  reverse.o.bumpContext(`${cityId}:actor:session:1`);
+  const refocus3 = reverse.o.bindView();
+  reverse.o.setForeground(true);
+  const r2 = reverse.o.reconcile();
+  early2.resolve(createdDto(venueId, 200));
+  await r2;
+  assert.equal(reverse.admitted.length, 1);
+  assert.equal(reverse.o.getSnapshot().command, undefined);
+  assert.equal(reverse.o.getSnapshot().lastAdmittedId, venueId);
+  late1.resolve(createdDto(otherId, 201));
+  await r1;
+  assert.equal(reverse.admitted.length, 1, 'late retired success must not admit again');
+  assert.equal(reverse.o.getSnapshot().lastAdmittedId, venueId);
+  assert.equal(reverse.o.getSnapshot().command, undefined);
+  refocus3();
+});
