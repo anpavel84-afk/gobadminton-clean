@@ -232,6 +232,14 @@ export type VenuePhotoCandidateSnapshot = {
   canonicalVenueId: string;
 };
 
+/** Actor/host/view/authority fence for picker + local prepare — survives AppState, not remount/ABA. */
+export type VenuePhotoCandidateLocalPermit = Readonly<{
+  actor: Actor;
+  host: string;
+  authorityGen: number;
+  viewGen: number;
+}>;
+
 const initial = (actor: Actor | null = null, host = ''): VenuePhotoCandidateSnapshot => ({
   actor,
   host,
@@ -302,6 +310,33 @@ export class VenuePhotoCandidateCoordinator {
     if (this.state.canonicalVenueId || this.state.receipt) return true;
     return this.state.stage !== 'empty' || this.state.prepared !== null || Boolean(this.packet);
   };
+
+  /**
+   * Capture actor/host/view/authority for an in-flight system picker or local prepare.
+   * AppState background does not retire the permit; unmount/actor/host/authority does.
+   */
+  captureLocalPermit = (): VenuePhotoCandidateLocalPermit | null => {
+    const actor = this.state.actor;
+    if (!actor || this.boundView === null) return null;
+    return Object.freeze({
+      actor: Object.freeze({ ...actor }),
+      host: this.state.host,
+      authorityGen: this.generation,
+      viewGen: this.boundView,
+    });
+  };
+
+  /** Pending identity while the OS library may background the app. */
+  localPermitPending = (permit: VenuePhotoCandidateLocalPermit) =>
+    this.current(permit.actor)
+    && this.state.host === permit.host
+    && this.generation === permit.authorityGen
+    && this.boundView !== null
+    && this.boundView === permit.viewGen;
+
+  /** Accept local picker/prepare result — same pending identity and app foreground again. */
+  localPermitLive = (permit: VenuePhotoCandidateLocalPermit) =>
+    this.localPermitPending(permit) && this.foreground;
 
   bindView = (): (() => void) => {
     const viewGen = ++this.viewGen;
@@ -408,7 +443,12 @@ export class VenuePhotoCandidateCoordinator {
   };
 
   /** Local prepare complete — bytes stay in coordinator memory only. */
-  setPrepared = (derivative: AvatarDerivative | null, failed = false) => {
+  setPrepared = (
+    derivative: AvatarDerivative | null,
+    failed = false,
+    permit?: VenuePhotoCandidateLocalPermit,
+  ) => {
+    if (permit && !this.localPermitLive(permit)) return;
     if (!this.state.actor || this.locked() && this.state.stage !== 'preparing') return;
     if (this.state.stage === 'sending' || this.state.stage === 'unknown' || this.state.receipt?.status === 'awaiting_review') return;
     if (!derivative) {
@@ -443,7 +483,8 @@ export class VenuePhotoCandidateCoordinator {
     }
   };
 
-  markPreparing = () => {
+  markPreparing = (permit?: VenuePhotoCandidateLocalPermit) => {
+    if (permit && !this.localPermitPending(permit)) return;
     if (!this.state.actor || this.locked()) return;
     if (!this.edit()) return;
     this.show({ stage: 'preparing', prepared: null, preview: null, previewMime: null, notice: null });

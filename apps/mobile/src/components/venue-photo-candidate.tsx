@@ -7,6 +7,7 @@ import {
   type CandidateEvidence,
 } from '../venue-photo-candidate.ts';
 import {
+  createExpoAvatarRuntime,
   pickVenueCandidateAsset,
   prepareVenueCandidateDerivative,
   releaseVenueCandidatePickerAsset,
@@ -42,6 +43,8 @@ export function VenuePhotoCandidateField({
   const [asset, setAsset] = useState<VenueCandidatePickerAsset | null>(null);
   const assetRef = useRef<VenueCandidatePickerAsset | null>(null);
   const prepareGen = useRef(0);
+  const pickGen = useRef(0);
+  const authorityKey = `${state.actor?.actorId ?? ''}:${state.actor?.sessionId ?? ''}:${state.actor?.generation ?? ''}:${state.host}`;
 
   const locked = disabled || state.busy
     || state.stage === 'sending' || state.stage === 'unknown'
@@ -57,26 +60,42 @@ export function VenuePhotoCandidateField({
     assetRef.current = null;
   }, []);
 
+  // Actor / logout / city-host reset clears local private picker asset — late callbacks cannot revive it.
   useEffect(() => {
-    if (!asset || (locked && state.stage !== 'preparing')) return;
+    releaseVenueCandidatePickerAsset(assetRef.current);
+    assetRef.current = null;
+    setAsset(null);
+    prepareGen.current += 1;
+    pickGen.current += 1;
+  }, [authorityKey]);
+
+  // Prepare once per admitted asset/crop — do not depend on stage (prepared must settle).
+  useEffect(() => {
+    if (!asset || locked) return;
+    const permit = owner.captureLocalPermit();
+    if (!permit) return;
     const gen = ++prepareGen.current;
-    owner.markPreparing();
+    const crop = { x: state.crop.x, y: state.crop.y };
+    owner.markPreparing(permit);
     let cancelled = false;
     const timer = setTimeout(() => {
-      void prepareVenueCandidateDerivative(asset, state.crop, () => cancelled || prepareGen.current !== gen)
-        .then(derivative => {
-          if (cancelled || prepareGen.current !== gen) return;
-          owner.setPrepared(derivative);
-        }, () => {
-          if (cancelled || prepareGen.current !== gen) return;
-          owner.setPrepared(null, true);
-        });
+      void prepareVenueCandidateDerivative(
+        asset,
+        crop,
+        () => cancelled || prepareGen.current !== gen || !owner.localPermitPending(permit),
+      ).then(derivative => {
+        if (cancelled || prepareGen.current !== gen || !owner.localPermitLive(permit)) return;
+        owner.setPrepared(derivative, false, permit);
+      }, () => {
+        if (cancelled || prepareGen.current !== gen || !owner.localPermitLive(permit)) return;
+        owner.setPrepared(null, true, permit);
+      });
     }, 150);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [asset, state.crop.x, state.crop.y, owner, locked, state.stage]);
+  }, [asset, state.crop.x, state.crop.y, owner, locked]);
 
   if (!state.actor) return null;
   if (compact && !owner.shouldShow()) return null;
@@ -111,12 +130,25 @@ export function VenuePhotoCandidateField({
     {showEditor ? <>
       <OutlineButton title={VENUE_CANDIDATE_COPY.pick} disabled={locked} onPress={() => {
         if (locked) return;
+        const permit = owner.captureLocalPermit();
+        if (!permit) return;
         owner.edit();
-        void pickVenueCandidateAsset().then(next => {
-          if (!next) return;
-          releaseVenueCandidatePickerAsset(assetRef.current);
-          setAsset(next);
+        const gen = ++pickGen.current;
+        const runtime = createExpoAvatarRuntime();
+        void pickVenueCandidateAsset(
+          () => pickGen.current !== gen || !owner.localPermitPending(permit),
+          runtime,
+        ).then(picked => {
+          if (pickGen.current !== gen || !owner.localPermitLive(permit)) {
+            if (picked !== 'cancelled') releaseVenueCandidatePickerAsset(picked, runtime);
+            return;
+          }
+          if (picked === 'cancelled') return;
+          releaseVenueCandidatePickerAsset(assetRef.current, runtime);
+          setAsset(picked);
           owner.setCrop({ x: 0.5, y: 0.5 });
+        }, () => {
+          if (pickGen.current !== gen || !owner.localPermitLive(permit)) return;
         });
       }} />
       <Label style={{ textAlign: 'left', color: colors.secondary, fontSize: 14, lineHeight: 20 }}>

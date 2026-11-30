@@ -233,3 +233,50 @@ test('new-venue afterCreate wires submitForVenue only after POST admit', () => {
   const auth = read('../src/auth-coordinator.ts');
   assert.match(auth, /afterCreate: \(created, live\) => \{[\s\S]*submitForVenue\(created\.id\)/);
 });
+
+test('#522 repair1: local permit survives AppState; host/actor retire; deferred prepare cannot revive', async () => {
+  const { o, release } = setup();
+  const permit = o.captureLocalPermit();
+  assert.ok(permit);
+  assert.equal(o.localPermitPending(permit!), true);
+  assert.equal(o.localPermitLive(permit!), true);
+
+  o.setForeground(false);
+  assert.equal(o.localPermitPending(permit!), true, 'OS picker may background without retiring pending');
+  assert.equal(o.localPermitLive(permit!), false);
+  o.setForeground(true);
+  assert.equal(o.localPermitLive(permit!), true);
+
+  o.markPreparing(permit!);
+  assert.equal(o.getSnapshot().stage, 'preparing');
+  const gate = deferred<void>();
+  void gate.promise.then(() => {
+    o.setPrepared(derivative(), false, permit!);
+  });
+  o.bumpHost('other-city:new');
+  gate.resolve();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(o.getSnapshot().stage, 'empty');
+  assert.equal(o.getSnapshot().prepared, null);
+  assert.equal(o.localPermitPending(permit!), false);
+
+  const settled = o.captureLocalPermit();
+  assert.ok(settled);
+  o.markPreparing(settled!);
+  o.setPrepared(derivative(), false, settled!);
+  assert.equal(o.getSnapshot().stage, 'prepared');
+  o.setPrepared(derivative(), false, settled!);
+  assert.equal(o.getSnapshot().stage, 'prepared', 'prepared stage stays settled for same permit');
+
+  const beforeActor = o.captureLocalPermit()!;
+  o.setActor({ actorId: 'other', sessionId: 'session-2', generation: 2 });
+  o.bindView();
+  o.setForeground(true);
+  o.setPrepared(derivative(), false, beforeActor);
+  assert.equal(o.getSnapshot().prepared, null);
+  assert.equal(o.localPermitPending(beforeActor), false);
+
+  release();
+  const afterRelease = o.captureLocalPermit();
+  assert.equal(afterRelease, null);
+});

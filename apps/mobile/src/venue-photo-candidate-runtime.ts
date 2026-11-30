@@ -10,13 +10,15 @@ import type { AvatarDerivative } from './profile-avatar.ts';
 import { AvatarSourceError } from './profile-avatar.ts';
 import { VENUE_CANDIDATE_UPLOAD_MAX_BYTES } from './venue-photo-candidate.ts';
 
+export { createExpoAvatarRuntime };
 export type VenueCandidatePickerAsset = PickedAvatarAsset;
 
 /** System single-file library pick — no blanket photos permission. */
 export async function pickVenueCandidateAsset(
+  retired: () => boolean,
   runtime = createExpoAvatarRuntime(),
-): Promise<VenueCandidatePickerAsset | null> {
-  return pickOwnAvatarAsset(runtime);
+): Promise<VenueCandidatePickerAsset | 'cancelled'> {
+  return pickOwnAvatarAsset(runtime, retired);
 }
 
 /** Exact 1200×400 cover derivative ≤ 512KiB — same sanitization path as profile/game cover. */
