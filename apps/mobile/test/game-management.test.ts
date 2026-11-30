@@ -418,6 +418,29 @@ test('explicit catalog-backed venue selection changes only local form venue, pre
   if (wrong.sent[0]?.kind === 'create') assert.equal(wrong.sent[0].body.venueId,venue.id);
 });
 
+test('#522 NATIVE63 admitVenueResult selects returned venue, preserves draft fields, never publishes', async () => {
+  const s = setup();
+  await s.owner.loadContext('city-1');
+  s.owner.update({ ...form, title: 'Черновик', contact: '@keep', venueId: '' });
+  s.owner.setCreationPhoto({ mime: 'image/jpeg', bytes: new Uint8Array([1, 2, 3]) });
+  const created = { id: 'venue-new', name: 'Новая', address: 'Адрес N', cityId: 'city-1', timezone: 'Europe/Berlin' };
+  assert.equal(s.owner.admitVenueResult(created, 'ok'), true);
+  const snap = s.owner.getSnapshot();
+  assert.equal(snap.form.venueId, created.id);
+  assert.equal(snap.form.title, 'Черновик');
+  assert.equal(snap.form.contact, '@keep');
+  assert.equal(snap.preview, null);
+  assert.equal(snap.notice, 'ok');
+  assert.ok(snap.venues.some(v => v.id === created.id));
+  assert.equal(s.owner.hasCreationPhoto(), true);
+  assert.equal(s.sent.length, 0);
+  assert.equal(s.owner.admitVenueResult({ ...created, cityId: 'other' }, 'no'), false);
+  const locked = setup({ send: async () => { throw new Error('lost'); } });
+  await preview(locked.owner);
+  await locked.owner.publishPreview();
+  assert.equal(locked.owner.admitVenueResult(created, 'no'), false);
+});
+
 test('venue entry/selection cannot replace UNKNOWN or created reference and late view/session/catalog reads cannot select', async () => {
   const unknown = setup({send:async () => {throw new Error('lost');}}); await preview(unknown.owner); await unknown.owner.publishPreview();
   const old = unknown.owner.getSnapshot(); assert.equal(await unknown.owner.selectVenue({...venue,id:'another'}),false);
@@ -456,6 +479,17 @@ function mountedCreateGame(owner: GameManagementCoordinator, target?: Venue, opt
   let effects: (() => void)[] = [];
   const slot = () => slots[index++] ?? (slots[index - 1] = {});
   const same = (a: unknown[] | undefined,b: unknown[]) => !!a && a.length === b.length && a.every((v,i) => Object.is(v,b[i]));
+  const newVenueStub = {
+    subscribe: () => () => {},
+    getSnapshot: () => ({
+      mode: 'idle' as const, draft: { name: '', address: '', latitude: '', longitude: '' },
+      cityId: null, timezone: null, candidates: [], notice: null, lastAdmittedId: null, actor: null,
+    }),
+    bindView: () => () => {},
+    setForeground: () => {},
+    bumpContext: () => {},
+    open: () => false,
+  };
   const component = runInNewContext(`(${stripTypeScriptTypes(body)})`, {
     useAuth: () => ({gameManagement:owner,status:'authenticated',me:{id:actor.actorId}}),
     useRouter: () => ({push:options.push ?? (() => {})}), usePreferences: () => ({preferences:{cityId},hydrated:true}),
@@ -471,9 +505,16 @@ function mountedCreateGame(owner: GameManagementCoordinator, target?: Venue, opt
       if (focusCallback !== callback) { focusCallback = callback;
         effects.push(() => { focusCleanup?.(); if (focused) focusCleanup = callback(); }); }
     },
-    useResource: () => ({state:{status:'ready',data:target},retry:() => {}}),
+    useResource: (_key: string, task?: (signal: AbortSignal) => Promise<unknown>) => {
+      // Venue sheet uses target; cities catalog stays empty for this lifecycle harness.
+      if (typeof task === 'function' && String(task).includes('cities')) {
+        return { state: { status: 'ready', data: [] }, retry: () => {} };
+      }
+      return { state: { status: 'ready', data: target }, retry: () => {} };
+    },
     AppState: { currentState: 'active', addEventListener: () => ({ remove: () => {} }) },
-    publicApi: {}, venueCreatePath: (id: string) => `/games/create/venue/${id}`,
+    nativeAuth: { newVenue: newVenueStub },
+    publicApi: { cities: async () => [] }, venueCreatePath: (id: string) => `/games/create/venue/${id}`,
   }) as (props: {venueId?: string}) => {selectVenue: () => Promise<void>; selecting: boolean; selected: boolean; continuePress: () => void};
   return {
     setCity: (value: string) => { cityId = value; },

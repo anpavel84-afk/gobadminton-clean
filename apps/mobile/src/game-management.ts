@@ -301,6 +301,31 @@ export class GameManagementCoordinator {
         ...(!options?.preserveForm && !this.locked() && !this.state.creationReference ? { preview: null } : {}) });
     } catch { if (valid()) this.show({ context: 'error', venues: [], profile: null, preferences: null, trainer: null }); }
   };
+  /**
+   * Admit a server-returned or explicitly chosen catalog venue into the live create draft.
+   * Preserves other form fields/photo; never starts create/publish. City+timezone must match context.
+   */
+  admitVenueResult = (venue: Venue, notice: string, current: () => boolean = () => true): boolean => {
+    const actor = this.state.actor;
+    if (!actor || this.locked() || this.state.creationReference || !current()) return false;
+    if (this.state.context !== 'ready' || !this.state.cityId || venue.cityId !== this.state.cityId) return false;
+    try { new Intl.DateTimeFormat('ru', { timeZone: venue.timezone }); } catch { return false; }
+    if (!venue.id || !venue.name.trim() || !venue.address.trim()) return false;
+    const form = this.state.form;
+    const venues = this.state.venues.some(v => v.id === venue.id)
+      ? this.state.venues.map(v => v.id === venue.id
+        ? { id: venue.id, name: venue.name, address: venue.address, cityId: venue.cityId, timezone: venue.timezone }
+        : v)
+      : [{ id: venue.id, name: venue.name, address: venue.address, cityId: venue.cityId, timezone: venue.timezone }, ...this.state.venues];
+    if (!current() || this.locked() || this.state.creationReference || this.state.form !== form) return false;
+    this.show({
+      venues,
+      form: { ...form, venueId: venue.id },
+      preview: null,
+      notice,
+    });
+    return true;
+  };
   /** Only an explicit press may switch local creation city/venue. Catalog remains authoritative. */
   selectVenue = async (venue: Venue, current: () => boolean = () => true) => {
     const actor = this.state.actor, form = this.state.form, preview = this.state.preview;

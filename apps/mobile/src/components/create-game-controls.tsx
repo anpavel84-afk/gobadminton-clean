@@ -90,7 +90,7 @@ const VISIBILITY_OPTIONS: { value: CreationForm['visibility']; label: string }[]
   { value: 'unlisted', label: 'Только по ссылке' },
 ];
 
-export function CreateGameFormSections({ form, venues, trainer, timezone, coverUrl, onUpdate, onOpenCity, contactAlert = null, onContactAlertLayout, photoSlot = null }: {
+export function CreateGameFormSections({ form, venues, trainer, timezone, coverUrl, onUpdate, onOpenCity, contactAlert = null, onContactAlertLayout, photoSlot = null, onAddVenue, newVenueSlot = null, newVenueOpen = false }: {
   form: CreationForm;
   venues: Venue[];
   trainer: boolean;
@@ -102,6 +102,10 @@ export function CreateGameFormSections({ form, venues, trainer, timezone, coverU
   onContactAlertLayout?: (anchor: ComponentRef<typeof View>) => void;
   /** Optional create-game photo selection (accepted-web GamePhotoSelection). */
   photoSlot?: ReactNode;
+  /** Explicit «Добавить площадку» — opens native new-venue compose without publishing. */
+  onAddVenue?: () => void;
+  newVenueSlot?: ReactNode;
+  newVenueOpen?: boolean;
 }) {
   const selected = venues.find(v => v.id === form.venueId);
   const catalogueTrigger = useRef<ComponentRef<typeof Pressable>>(null);
@@ -162,6 +166,13 @@ export function CreateGameFormSections({ form, venues, trainer, timezone, coverU
           style={({ pressed }) => ({ minHeight: 48, borderRadius: 12, borderWidth: 1, borderColor: colors.lineDark, padding: 12, backgroundColor: pressed ? colors.paper : colors.card })}>
           <Label style={{ textAlign: 'left', fontWeight: '600' }}>Из каталога площадок</Label>
         </Pressable>
+        {onAddVenue && !newVenueOpen ? (
+          <Pressable accessibilityRole="button" accessibilityLabel="Добавить площадку" onPress={onAddVenue}
+            style={({ pressed }) => ({ minHeight: 48, borderRadius: 12, borderWidth: 1, borderColor: colors.lineDark, padding: 12, backgroundColor: pressed ? colors.paper : colors.card })}>
+            <Label style={{ textAlign: 'left', fontWeight: '600' }}>Добавить площадку</Label>
+          </Pressable>
+        ) : null}
+        {newVenueSlot}
       </View>
       <View style={{ gap: 8 }}>
         <Label style={{ textAlign: 'left' }}>Дата</Label>

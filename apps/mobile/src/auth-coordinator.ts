@@ -20,6 +20,7 @@ import { GameCoverCoordinator, gameCoverMutationSucceeded } from './game-cover.t
 import { cloneDerivativeBytes } from './profile-avatar.ts';
 import { PrivateGameVenueContactsCoordinator } from './private-game-venue-contacts.ts';
 import { InvitationAuthoringCoordinator } from './invitation-authoring.ts';
+import { NewVenueCoordinator, NewVenueError } from './new-venue.ts';
 import { GameRecommendationsCoordinator } from './game-recommendations-coordinator.ts';
 import { MyGameRecommendationsCoordinator } from './my-game-recommendations-coordinator.ts';
 import type {
@@ -85,6 +86,7 @@ export class AuthCoordinator {
   readonly gameCover: GameCoverCoordinator;
   readonly privateGameVenueContacts: PrivateGameVenueContactsCoordinator;
   readonly invitationAuthoring: InvitationAuthoringCoordinator;
+  readonly newVenue: NewVenueCoordinator;
   readonly gameRecommendations: GameRecommendationsCoordinator;
   readonly myGameRecommendations: MyGameRecommendationsCoordinator;
   readonly contact: ContactCoordinator;
@@ -333,6 +335,14 @@ export class AuthCoordinator {
         return this.contact.mayInviteFromDirectory(origin.peerId, contact.actor, origin.viewGeneration);
       },
     }, deps.random, this.now);
+    // Create-game new venue: POST /venues principal opt-in; admits into draft only (no auto publish).
+    this.newVenue = new NewVenueCoordinator({
+      send: (packet, authority, permit) => this.participationRead(access => {
+        if (!permit()) throw new NewVenueError('stale');
+        return deps.api.createVenue(access, packet);
+      }, authority),
+      admit: (venue, notice, live) => this.gameManagement.admitVenueResult(venue, notice, live),
+    }, deps.random);
     this.safety = new SafetyCoordinator({
       send: (packet, authority, permit) => {
         // Capture messages view + foreground epoch before token await for game/member safety only.
@@ -605,6 +615,7 @@ export class AuthCoordinator {
       this.gameCover.setActor(actor);
       this.privateGameVenueContacts.setActor(actor);
       this.invitationAuthoring.setActor(actor);
+      this.newVenue.setActor(actor);
       this.gameRecommendations.setActor(actor);
       this.myGameRecommendations.setActor(actor);
       this.contact.setActor(actor);
@@ -1011,6 +1022,7 @@ export class AuthCoordinator {
     if (forgetCreation) this.gameCover.forget();
     if (forgetCreation) this.privateGameVenueContacts.forget();
     if (forgetCreation) this.invitationAuthoring.forget();
+    if (forgetCreation) this.newVenue.forget();
     if (forgetCreation) this.gameRecommendations.forget();
     if (forgetCreation) this.myGameRecommendations.forget();
     if (forgetCreation) this.contact.forget();
