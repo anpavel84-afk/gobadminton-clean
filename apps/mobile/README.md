@@ -1,3 +1,7 @@
+## Current source checkpoint · native65 (not yet released)
+
+Android versionCode **65** is prepared. Help/About/legal source from Cursor Auto address1 is in review; type/lint/unit/Metro/CI/DEV/APK65 gates must be checked before delivery. Accepted DEV is `88dae756d62b7129784f4c81920dc811a49e7203`, release `r46339733907-a1`; phone APK64 is published PARTIAL with the venue-photo proposal. Device/Owner UAT, full native parity, iOS and signed OTA remain unfinished. Entries below are preserved historical author/release checkpoints, including their counter-at-that-stage and pending-gate notes.
+
 ## #522 native Help / About / legal documents (source only) · NATIVE65 address1
 
 SOURCE ONLY (#522 Owner assignment `OWNER522_NATIVE_HELP_LEGAL65_ADDRESS_EXPORT_CONTRACT1`; revision `25629939…`; **versionCode 64 unchanged** — release agent owns counter 65 after source). Shared plain typed copy in `@gobadminton/contracts/public-content` feeds accepted-web `ContentPages` and native `/help`, `/about`, `/legal`, `/legal/{terms|privacy|rules}`. Guest-safe profile/settings entries; unknown slug rejected; honest «Не опубликовано» / absent support/operator; no auth writes, no WebView, no Store-ready claim. **Content update limit:** texts are source/build-bound — an installed APK does not auto-refresh legal/help copy; optional ordinary-browser DEV link uses existing `NATIVE_ORIGIN`. Device acceptance, independent QA, CI, DEV and APK65 pending; UAT=NOT_TESTED; #522 remains PARTIAL.

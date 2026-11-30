@@ -32,7 +32,7 @@ export type EditorialAside = {
   readonly eyebrow: string;
   readonly title: string;
   readonly body: string;
-  readonly links: readonly PublicContentLink[];
+  readonly links: readonly [PublicContentLink, PublicContentLink];
 };
 
 export type EditorialPageContent = {
