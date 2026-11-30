@@ -1,3 +1,7 @@
+## Root release metadata · native64 (SOURCE/QA pending)
+
+Android versionCode **64** is reserved for this source candidate; no APK64/DEV64/device acceptance yet. CursorAuto photo-proposal source `afcd4840` awaits independent QA, fresh owning DB, Product CI and DEV. Current accepted DEV is `f57a9023942af7850cb4a43052a3597521f1ec0d`, release `r46330839663-a1`; phone APK63 is published PARTIAL, emulator63 has explicit ENOSPC HOLD. Full native parity, device UAT, iOS and signed OTA remain unfinished. Older stage notes below are historical source checkpoints. Confirm-distinct is a server-only unadmitted UI extension, not an existing accepted-web screen; official venue photo proposal IS existing accepted-web parity.
+
 ## Root release metadata · native63 (pending gates)
 
 Android versionCode **63**, same package/owned DEV certificate; this counter is not a binary acceptance. Source new-venue candidate `ed9705c3` awaits independent QA, fresh disposable DB, CI/DEV and build. Last APK62 phone/emulator published PARTIAL from `7b4a4e19`, PR707, CI46303382518 7/7, DEV `r46321759931-a1`; device UAT, full native parity, iOS and signed OTA remain unfinished. The SOURCE ONLY entries below record their author-stage status, not the current delivery ledger.
