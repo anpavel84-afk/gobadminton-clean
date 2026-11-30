@@ -767,6 +767,10 @@ describeIntegration("Venue A1a catalog / exact-dedupe", () => {
     expect(cookieStillBody.lifecycleState).toBe("unverified");
 
     const hallIso = isolated("native-hall");
+    // Hall pair: same coords for intentional 409; >300m from default
+    // payload GPS (55.751244,37.618423) and other fixtures so prior Native
+    // create is not an ST_DWithin candidate.
+    const hallGeo = { latitude: 55.712345, longitude: 37.512345 };
     const hall1 = await app.inject({
       method: "POST",
       url: "/v1/venues",
@@ -775,7 +779,10 @@ describeIntegration("Venue A1a catalog / exact-dedupe", () => {
         "idempotency-key": iso.key("native-hall1"),
         "content-type": "application/json",
       },
-      payload: iso.body(`Native зал 1 ${iso.token}`, hallIso.address),
+      payload: {
+        ...iso.body(`Native зал 1 ${iso.token}`, hallIso.address),
+        ...hallGeo,
+      },
     });
     expect(hall1.statusCode).toBe(201);
     const fuzzy = await app.inject({
@@ -786,7 +793,10 @@ describeIntegration("Venue A1a catalog / exact-dedupe", () => {
         "idempotency-key": iso.key("native-fuzzy"),
         "content-type": "application/json",
       },
-      payload: iso.body(`Native зал 2 ${iso.token}`, hallIso.address),
+      payload: {
+        ...iso.body(`Native зал 2 ${iso.token}`, hallIso.address),
+        ...hallGeo,
+      },
     });
     expect(fuzzy.statusCode).toBe(409);
     expect((fuzzy.json() as { code: string }).code).toBe("VENUE_POSSIBLE_DUPLICATE");
