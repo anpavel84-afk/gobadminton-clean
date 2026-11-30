@@ -759,10 +759,14 @@ describeIntegration("Venue A1a catalog / exact-dedupe", () => {
       method: "POST",
       url: "/v1/venues",
       headers: mutationHeaders(a, iso.key("cookie-still")),
-      payload: iso.body(`Cookie ${iso.token}`),
+      payload: iso.body(name),
     });
-    expect(cookieStill.statusCode).toBe(201);
+    expect(cookieStill.statusCode).toBe(200);
+    const cookieStillBody = cookieStill.json() as VenueBody;
+    expect(cookieStillBody.id).toBe((created.json() as VenueBody).id);
+    expect(cookieStillBody.lifecycleState).toBe("unverified");
 
+    const hallIso = isolated("native-hall");
     const hall1 = await app.inject({
       method: "POST",
       url: "/v1/venues",
@@ -771,7 +775,7 @@ describeIntegration("Venue A1a catalog / exact-dedupe", () => {
         "idempotency-key": iso.key("native-hall1"),
         "content-type": "application/json",
       },
-      payload: iso.body(`Native зал 1 ${iso.token}`),
+      payload: iso.body(`Native зал 1 ${iso.token}`, hallIso.address),
     });
     expect(hall1.statusCode).toBe(201);
     const fuzzy = await app.inject({
@@ -782,7 +786,7 @@ describeIntegration("Venue A1a catalog / exact-dedupe", () => {
         "idempotency-key": iso.key("native-fuzzy"),
         "content-type": "application/json",
       },
-      payload: iso.body(`Native зал 2 ${iso.token}`),
+      payload: iso.body(`Native зал 2 ${iso.token}`, hallIso.address),
     });
     expect(fuzzy.statusCode).toBe(409);
     expect((fuzzy.json() as { code: string }).code).toBe("VENUE_POSSIBLE_DUPLICATE");
