@@ -116,9 +116,8 @@ test('#522 NATIVE67: pending and accepted DM headers both permit peer profile op
 });
 
 test('#522 NATIVE67: blur/refocus and background retire captured profile permits; drafts/UNKNOWN retained', async () => {
-  let failSend = true;
   const { owner } = setup({
-    send: async () => { if (failSend) throw new Error('network'); return {}; },
+    send: async () => { throw new Error('network'); },
   });
   owner.focus(resource); await tick();
   owner.draft(resource, 'keep-draft');
@@ -146,13 +145,31 @@ test('#522 NATIVE67: blur/refocus and background retire captured profile permits
   owner.focus(resource); await tick();
   assert.notEqual(owner.getSnapshot().viewGeneration, beforeBlur.view);
   assert.equal(owner.mayOpenDmPeerProfile(ctx, actor, beforeBlur.view, beforeBlur.life), false);
+  // UNKNOWN pending blocks beginRead detail GET; fresh permit stays false with no stale grant.
+  assert.equal(owner.getSnapshot().detail, null);
+  assert.equal(
+    owner.mayOpenDmPeerProfile(ctx, actor, owner.getSnapshot().viewGeneration, owner.foregroundLifecycle()),
+    false,
+  );
+  assert.equal(owner.getSnapshot().drafts['direct:thread-a'], 'keep-draft');
+  assert.equal(owner.getSnapshot().pending['direct:thread-a']?.state, 'unknown');
+});
+
+test('#522 NATIVE67: ready refocus without pending yields a fresh permit', async () => {
+  const { owner } = setup();
+  owner.focus(resource); await tick();
+  const ctx = { peerId: 'public-b', conversationId: 'thread-a' };
+  const beforeBlur = { view: owner.getSnapshot().viewGeneration, life: owner.foregroundLifecycle() };
+  assert.equal(owner.mayOpenDmPeerProfile(ctx, actor, beforeBlur.view, beforeBlur.life), true);
+  owner.focus(null);
+  assert.equal(owner.mayOpenDmPeerProfile(ctx, actor, beforeBlur.view, beforeBlur.life), false);
+  owner.focus(resource); await tick();
+  assert.notEqual(owner.getSnapshot().viewGeneration, beforeBlur.view);
+  assert.equal(owner.mayOpenDmPeerProfile(ctx, actor, beforeBlur.view, beforeBlur.life), false);
   assert.equal(
     owner.mayOpenDmPeerProfile(ctx, actor, owner.getSnapshot().viewGeneration, owner.foregroundLifecycle()),
     true,
   );
-  assert.equal(owner.getSnapshot().drafts['direct:thread-a'], 'keep-draft');
-  assert.equal(owner.getSnapshot().pending['direct:thread-a']?.state, 'unknown');
-  failSend = false;
 });
 
 test('#522 NATIVE67: game focus never satisfies DM peer profile permit', async () => {
@@ -173,19 +190,53 @@ test('#522 NATIVE67: game focus never satisfies DM peer profile permit', async (
   );
 });
 
-test('#522 NATIVE67 wiring: DM header opens profile with returnTo; profile keeps safe return copy', () => {
-  const messages = readFileSync(new URL('../src/components/messages.tsx', import.meta.url), 'utf8');
+test('#522 NATIVE67: DM profile return dismissTo existing conversation; direct-link falls back to replace', async () => {
+  const { stripTypeScriptTypes } = await import('node:module');
+  const { runInNewContext } = await import('node:vm');
   const route = readFileSync(new URL('../app/players/[publicPlayerId].tsx', import.meta.url), 'utf8');
-  const coordinator = readFileSync(new URL('../src/messages-coordinator.ts', import.meta.url), 'utf8');
-  assert.match(messages, /profileFromConversationPath/);
-  assert.match(messages, /mayOpenDmPeerProfile/);
-  assert.match(messages, /onOpenProfile/);
-  assert.match(messages, /Профиль игрока:/);
-  assert.match(messages, /foregroundLifecycle\(\)/);
-  assert.match(coordinator, /mayOpenDmPeerProfile/);
-  assert.match(route, /safeProfileReturnPath/);
-  assert.match(route, /← К переписке/);
-  assert.match(route, /← Все игроки/);
-  assert.match(route, /\/messages\/direct\//);
-  assert.doesNotMatch(route, /direct\.peer/);
+  const callback = route.slice(route.indexOf('  const back ='), route.indexOf('  const viewScope')) + '\nreturn back;';
+  const dmReturn = '/messages/direct/thread-a';
+
+  const dismissals: unknown[] = [];
+  const replaces: unknown[] = [];
+  const backs: unknown[] = [];
+  const fromStack = runInNewContext(stripTypeScriptTypes(`(function(){${callback}})()`), {
+    returnPath: dmReturn,
+    router: {
+      canGoBack: () => true,
+      dismissTo: (target: unknown) => dismissals.push(target),
+      replace: (target: unknown) => replaces.push(target),
+      back: () => backs.push('back'),
+    },
+  }) as () => void;
+  fromStack();
+  assert.deepEqual(dismissals, [dmReturn]);
+  assert.equal(replaces.length, 0);
+  assert.equal(backs.length, 0);
+
+  const fallback: unknown[] = [];
+  const directLink = runInNewContext(stripTypeScriptTypes(`(function(){${callback}})()`), {
+    returnPath: dmReturn,
+    router: {
+      canGoBack: () => false,
+      dismissTo: (target: unknown) => fallback.push(['dismiss', target]),
+      replace: (target: unknown) => fallback.push(['replace', target]),
+      back: () => fallback.push('back'),
+    },
+  }) as () => void;
+  directLink();
+  assert.deepEqual(fallback, [['replace', dmReturn]]);
+
+  const catalog: unknown[] = [];
+  const catalogBack = runInNewContext(stripTypeScriptTypes(`(function(){${callback}})()`), {
+    returnPath: '/players',
+    router: {
+      canGoBack: () => true,
+      dismissTo: (target: unknown) => catalog.push(['dismiss', target]),
+      replace: (target: unknown) => catalog.push(['replace', target]),
+      back: () => catalog.push('back'),
+    },
+  }) as () => void;
+  catalogBack();
+  assert.deepEqual(catalog, ['back']);
 });

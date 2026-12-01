@@ -25,7 +25,9 @@ export default function PlayerDetail() {
   const backTitle = profileReturnBackTitle(returnPath);
   const back = () => {
     if (returnPath.startsWith('/messages/direct/')) {
-      router.replace(returnPath as '/messages');
+      // Stack-aware return to the originating DM; direct-linked profile falls back to replace.
+      if (router.canGoBack()) router.dismissTo(returnPath as '/messages');
+      else router.replace(returnPath as '/messages');
       return;
     }
     if (router.canGoBack()) router.back();

@@ -58,7 +58,6 @@ test('#587 tabs have no BackLink; sub-screens use exact titles', () => {
   const cases: [string, string][] = [
     ['../app/my-games/[gameId]/results.tsx', '← К моим играм'],
     ['../app/city.tsx', '← К играм'],
-    ['../app/players/[publicPlayerId].tsx', '← Все игроки'],
     ['../app/games/[id].tsx', '← Все игры'],
     ['../app/games/create/venue/[venueId].tsx', '← Все игры'],
     ['../src/components/create-game.tsx', '← Все игры'],
@@ -70,6 +69,11 @@ test('#587 tabs have no BackLink; sub-screens use exact titles', () => {
     assert.match(source, /<BackLink/, rel);
     assert.match(source, new RegExp(`title="${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`), rel);
   }
+  // Player profile titles come from profileReturnBackTitle (DM vs catalog fallback), not a JSX literal.
+  const playerRoute = read('../app/players/[publicPlayerId].tsx');
+  assert.match(playerRoute, /<BackLink/);
+  assert.match(playerRoute, /profileReturnBackTitle/);
+  assert.match(playerRoute, /title=\{backTitle\}/);
   const venueDetail = read('../src/components/venue-detail.tsx');
   assert.match(venueDetail, /<BackLink/);
   assert.match(venueDetail, /← Назад к карте/);
