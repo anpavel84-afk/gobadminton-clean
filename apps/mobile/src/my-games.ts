@@ -112,3 +112,205 @@ export function sortHubRows(rows: HubRow[], bucket: ReturnType<typeof hubBucket>
     return bucket === 'upcoming' ? left-right : right-left;
   });
 }
+
+/** Web OwnUpcomingGames / op-07 relation labels. */
+export type OwnUpcomingRelation = 'Организует' | 'Участвует';
+export type OwnUpcomingRow = { game: Game; relation: OwnUpcomingRelation };
+export type OwnUpcomingGameRead = { status: 'loading' | 'ready' | 'error'; game?: Game; error?: unknown };
+export type OwnUpcomingResolve =
+  | { kind: 'loading' }
+  | { kind: 'error' }
+  | { kind: 'ready'; rows: OwnUpcomingRow[] };
+
+/**
+ * Accepted-web `dominantParticipation` for own-upcoming selection only.
+ * cancelled_by_game → confirmed → pending → latest requestedAt; not the native detail sorter.
+ */
+export function ownUpcomingDominantParticipation(
+  items: readonly Participation[],
+  gameId: string,
+): Participation | null {
+  const mine = items.filter(item => item.gameId === gameId);
+  if (mine.length === 0) return null;
+  const cancelled = mine.find(item => item.status === 'cancelled_by_game');
+  if (cancelled) return cancelled;
+  const confirmed = mine.find(item => item.status === 'confirmed');
+  if (confirmed) return confirmed;
+  const pending = mine.find(item => item.status === 'pending');
+  if (pending) return pending;
+  return [...mine].sort((a, b) => Date.parse(b.requestedAt) - Date.parse(a.requestedAt))[0] ?? null;
+}
+
+/** Participation-only game IDs that need `loadGame` after both paginated collections are ready. */
+export function ownUpcomingParticipationGameIds(
+  managed: readonly ManagedGame[],
+  parts: readonly Participation[],
+): string[] {
+  const managedIds = new Set(managed.map(game => game.id));
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const part of parts) {
+    if (seen.has(part.gameId) || managedIds.has(part.gameId)) continue;
+    seen.add(part.gameId);
+    if (ownUpcomingDominantParticipation(parts, part.gameId)?.status === 'confirmed') ids.push(part.gameId);
+  }
+  return ids;
+}
+
+/** Safe miss = HTTP 404 only (web OwnUpcomingGames omit). Other unavailable/network/invalid stay errors. */
+export function isOwnUpcomingSafeGameMiss(error: unknown): boolean {
+  return !!error && typeof error === 'object' && 'status' in error
+    && (error as { status?: unknown }).status === 404;
+}
+
+/**
+ * Nearest two published future games after complete own+managed pages and required participation reads.
+ * Managed precedence; confirmed participation only when not already managed; no partial-list empty.
+ */
+export function resolveOwnUpcomingGames(
+  managed: readonly ManagedGame[],
+  parts: readonly Participation[],
+  games: Readonly<Record<string, OwnUpcomingGameRead | undefined>>,
+  now = Date.now(),
+): OwnUpcomingResolve {
+  const needIds = ownUpcomingParticipationGameIds(managed, parts);
+  const partGames: Game[] = [];
+  for (const id of needIds) {
+    const read = games[id];
+    if (!read || read.status === 'loading') return { kind: 'loading' };
+    if (read.status === 'error') {
+      if (isOwnUpcomingSafeGameMiss(read.error)) continue;
+      return { kind: 'error' };
+    }
+    if (read.game) partGames.push(read.game);
+  }
+  const rows = [
+    ...managed.map(game => ({ game, relation: 'Организует' as const })),
+    ...partGames.map(game => ({ game, relation: 'Участвует' as const })),
+  ]
+    .filter(row => row.game.status === 'published' && Date.parse(row.game.startsAt) > now)
+    .sort((a, b) => Date.parse(a.game.startsAt) - Date.parse(b.game.startsAt))
+    .slice(0, 2);
+  return { kind: 'ready', rows };
+}
+
+/** Web `formatGameWhen` — date/time in the game timezone (zone used for formatting, not a raw enum). */
+export function formatOwnUpcomingWhen(
+  game: Pick<Game, 'startsAt' | 'endsAt' | 'timezone'>,
+  locale = 'ru-RU',
+): string {
+  const start = new Date(game.startsAt);
+  const end = new Date(game.endsAt);
+  const date = start.toLocaleDateString(locale, {
+    timeZone: game.timezone, weekday: 'short', day: 'numeric', month: 'short',
+  });
+  const startTime = start.toLocaleTimeString(locale, {
+    timeZone: game.timezone, hour: '2-digit', minute: '2-digit',
+  });
+  const endTime = end.toLocaleTimeString(locale, {
+    timeZone: game.timezone, hour: '2-digit', minute: '2-digit',
+  });
+  return `${date} · ${startTime}–${endTime}`;
+}
+
+/** Which required participation game reads to issue for a given readiness intent. */
+export type OwnUpcomingGameLoadMode = 'missing' | 'retryFailed' | 'refreshAll';
+
+/**
+ * missing — first paint only (no entry yet).
+ * retryFailed — explicit Повторить: re-read non-404 errors once; keep safe 404 omit.
+ * refreshAll — focus return / identity: re-resolve current status/time for every required id.
+ */
+export function ownUpcomingGameIdsToLoad(
+  managed: readonly ManagedGame[],
+  parts: readonly Participation[],
+  games: Readonly<Record<string, OwnUpcomingGameRead | undefined>>,
+  mode: OwnUpcomingGameLoadMode,
+): string[] {
+  const ids = ownUpcomingParticipationGameIds(managed, parts);
+  if (mode === 'refreshAll') return ids;
+  return ids.filter(id => {
+    const read = games[id];
+    if (!read) return true;
+    if (mode === 'missing') return false;
+    return read.status === 'error' && !isOwnUpcomingSafeGameMiss(read.error);
+  });
+}
+
+/** Minimal ParticipationCoordinator surface used by own-upcoming refresh/retry. */
+export type OwnUpcomingParticipationPort = {
+  getSnapshot: () => {
+    actor: { actorId: string; sessionId: string; generation: number } | null;
+    own: { status: string; items: readonly Participation[] };
+    managed: { status: string; items: readonly ManagedGame[] };
+    games: Readonly<Record<string, OwnUpcomingGameRead | undefined>>;
+  };
+  loadOwn: () => Promise<void>;
+  loadManaged: () => Promise<void>;
+  loadGame: (id: string) => Promise<void>;
+};
+
+/**
+ * Await complete current-actor own+managed pages, then load required games once per mode.
+ * stillValid stops late apply after blur / actor·session loss / superseded refresh.
+ */
+export async function runOwnUpcomingRefresh(
+  participation: OwnUpcomingParticipationPort,
+  opts: { gameMode: OwnUpcomingGameLoadMode; stillValid: () => boolean },
+): Promise<'ok' | 'aborted' | 'list-error'> {
+  await Promise.all([participation.loadOwn(), participation.loadManaged()]);
+  if (!opts.stillValid()) return 'aborted';
+  const live = participation.getSnapshot();
+  if (live.own.status === 'error' || live.managed.status === 'error') return 'list-error';
+  if (live.own.status !== 'ready' || live.managed.status !== 'ready') return 'aborted';
+  const ids = ownUpcomingGameIdsToLoad(live.managed.items, live.own.items, live.games, opts.gameMode);
+  await Promise.all(ids.map(id => participation.loadGame(id)));
+  return opts.stillValid() ? 'ok' : 'aborted';
+}
+
+/**
+ * Focus/actor action fence for own-upcoming callbacks.
+ * Capture `currentLease()` at callback creation/render; validate the same value at invocation.
+ */
+export class OwnUpcomingActionFence {
+  private lease = 0;
+  private focused = false;
+
+  currentLease(): number {
+    return this.lease;
+  }
+
+  isFocused(): boolean {
+    return this.focused;
+  }
+
+  activateFocus(): number {
+    this.focused = true;
+    this.lease += 1;
+    return this.lease;
+  }
+
+  deactivateFocus(): number {
+    this.focused = false;
+    this.lease += 1;
+    return this.lease;
+  }
+
+  /** Auth / actor / session / generation change — retire deferred presses. */
+  retireIdentity(): number {
+    this.lease += 1;
+    return this.lease;
+  }
+
+  allow(
+    capturedLease: number,
+    auth: { status: string; me: { id: string; session: { id: string } } | null | undefined },
+    actor: { actorId: string; sessionId: string } | null | undefined,
+  ): boolean {
+    if (!this.focused || this.lease !== capturedLease) return false;
+    if (auth.status !== 'authenticated' || !auth.me) return false;
+    return !!actor
+      && actor.actorId === auth.me.id
+      && actor.sessionId === auth.me.session.id;
+  }
+}

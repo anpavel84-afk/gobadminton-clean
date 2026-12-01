@@ -1,3 +1,11 @@
+## Current source checkpoint · upcoming66 ADDRESS1 (source only; versionCode / native66 preserved)
+
+Android versionCode / native66 release pins remain unchanged for this author step — release agent owns any counter bump. Cursor Auto ADDRESS1 source repairs consolidated N66 QA findings (retry failed game reads, focus refresh, render-captured action lease, focused behavior tests) and awaits independent targeted QA, Product CI, DEV smoke and APK. Accepted DEV base and prior receipts unchanged until trusted importer/release agent bind them. Device/Owner UAT=NOT_TESTED; not READY/ACTIVE.
+
+## #522 native own-profile upcoming games op-07 ADDRESS1 (source only) · NATIVE66 / upcoming66
+
+SOURCE ONLY (#522 Owner assignment `OWNER522_NATIVE_UPCOMING66_ADDRESS1_QA`; revision `c7d1c08e…`; **native66 / versionCode preserved**). Same accepted-web op-07 profile section: `runOwnUpcomingRefresh` awaits complete own/managed pages then required `loadGame` (`refreshAll` on focus, `retryFailed` on «Повторить»); focus return retires display until fresh settle; `OwnUpcomingActionFence` captures lease at render so blur/refocus/session change reject stale presses; relation labels stay in `my-games` selector. Focused behavior tests cover N66-1..4. Behavior contract **P-08** **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE**. Device/OTA/iOS/UAT=NOT_TESTED; #522 remains PARTIAL; not READY/ACTIVE; author self-check ≠ independent QA.
+
 ## Current source checkpoint · native65 (not yet released)
 
 Android versionCode **65** is prepared. Help/About/legal source from Cursor Auto address1 is in review; type/lint/unit/Metro/CI/DEV/APK65 gates must be checked before delivery. Accepted DEV is `88dae756d62b7129784f4c81920dc811a49e7203`, release `r46339733907-a1`; phone APK64 is published PARTIAL with the venue-photo proposal. Device/Owner UAT, full native parity, iOS and signed OTA remain unfinished. Entries below are preserved historical author/release checkpoints, including their counter-at-that-stage and pending-gate notes.
