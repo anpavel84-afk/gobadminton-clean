@@ -22,6 +22,7 @@ import { formatLabel, levelLabel } from '../presentation.ts';
 import { colors } from '../theme.ts';
 import { DiscoveryIcon } from './discovery-icon.tsx';
 import { InvitationChooser } from './invitation-chooser.tsx';
+import { profileFromConversationPath } from '../profile-return.ts';
 import { DiscoveryChip, DiscoverySheet, Header, Label, Page, PrimaryButton, ScreenFrame, TextButton, styles } from './ui.tsx';
 
 /** Messages + inline MyGames: focus/foreground-fenced Open game; hide while loading/error. */
@@ -131,22 +132,35 @@ function MessageAvatar({ peer }: { peer: MessagePeer }) {
     {uri ? <Image source={{ uri }} style={{ width: 44, height: 44 }} onError={() => setFailed(v => [...v, uri])} /> : <Label>{peer.displayName.trim().split(/\s+/).slice(0, 2).map(s => s[0]).join('')}</Label>}
   </View>;
 }
-function MessageHeader({ name, subtitle, peer, openGamePath }: {
+function MessageHeader({ name, subtitle, peer, openGamePath, onOpenProfile }: {
   name: string;
   subtitle?: string;
   peer?: MessagePeer;
   /** Canonical `/games/<id>` only — set by caller after matching loaded game-chat header to route resource. */
   openGamePath?: string;
+  /** Render-captured DM peer → public profile press; omitted for game/invitation headers. */
+  onOpenProfile?: () => void;
 }) {
   const router = useRouter();
   const renderedOpenGamePath = openGamePath;
+  const identity = <>
+    {peer && <MessageAvatar key={`${peer.publicPlayerId}:${peer.avatar?.uploadedUrl}`} peer={peer} />}
+    <View style={{ flex: 1, minWidth: 100 }}>
+      <Label accessibilityRole={onOpenProfile ? undefined : 'header'} style={{ fontWeight: '700' }}>{name}</Label>
+      {subtitle && <Label style={{ color: colors.secondary }}>{subtitle}</Label>}
+    </View>
+  </>;
   return <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
     <Pressable accessibilityRole="button" accessibilityLabel="Назад" onPress={() => router.navigate('/messages')}
       style={({ pressed }) => [{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }, pressed && { backgroundColor: colors.paper }]}>
       <Label accessible={false} style={{ fontSize: 22, lineHeight: 28 }}>←</Label>
     </Pressable>
-    {peer && <MessageAvatar key={`${peer.publicPlayerId}:${peer.avatar?.uploadedUrl}`} peer={peer} />}
-    <View style={{ flex: 1, minWidth: 100 }}><Label accessibilityRole="header" style={{ fontWeight: '700' }}>{name}</Label>{subtitle && <Label style={{ color: colors.secondary }}>{subtitle}</Label>}</View>
+    {onOpenProfile && peer
+      ? <Pressable accessibilityRole="button" accessibilityLabel={`Профиль игрока: ${name}`} onPress={onOpenProfile}
+        style={({ pressed }) => [{ flex: 1, minWidth: 100, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 }, pressed && { backgroundColor: colors.paper }]}>
+        {identity}
+      </Pressable>
+      : identity}
     {renderedOpenGamePath ? <TextButton title="Открыть игру" onPress={() => { router.push(renderedOpenGamePath as '/games'); }} /> : null}
   </View>;
 }
@@ -305,7 +319,7 @@ function InvitationMessageDetail({
   </Page>;
 }
 export function NativeMessageThread({ resource }: { resource: MessageResource }) {
-  const { owner, state } = useMessages(), auth = useAuth(), key = resourceKey(resource);
+  const { owner, state } = useMessages(), auth = useAuth(), router = useRouter(), key = resourceKey(resource);
   const resourceRef = useRef(resource); resourceRef.current = resource;
   const detail = state.detail && resourceKey(state.detail.resource) === key ? state.detail : null;
   const pending = state.pending[key], draft = state.drafts[key] ?? '';
@@ -416,7 +430,24 @@ export function NativeMessageThread({ resource }: { resource: MessageResource })
   const openGamePath = chat && resource.kind === 'game' && chat.gameId === resource.id
     ? gamePath(chat.gameId) ?? undefined
     : undefined;
-  return <ScreenFrame keyboard header={<MessageHeader name={title} subtitle={direct ? requestCopy[direct.requestState] : chat?.lifecycleState === 'active' ? 'Участники игры' : 'Чат закрыт'} peer={direct?.peer} openGamePath={openGamePath} />}>
+  // Accepted-web DM peer avatar/name → public profile; permit captured at this ready render (not at press).
+  const onOpenProfile = (() => {
+    if (!direct || !state.actor || resource.kind !== 'direct') return undefined;
+    const peerId = direct.peer.publicPlayerId;
+    const conversationId = direct.id;
+    if (conversationId !== resource.id) return undefined;
+    const renderedActor = state.actor;
+    const renderedView = state.viewGeneration;
+    const renderedLife = owner.foregroundLifecycle();
+    if (!owner.mayOpenDmPeerProfile({ peerId, conversationId }, renderedActor, renderedView, renderedLife)) return undefined;
+    return () => {
+      if (!owner.mayOpenDmPeerProfile({ peerId, conversationId }, renderedActor, renderedView, renderedLife)) return;
+      const dest = profileFromConversationPath(peerId, conversationId);
+      if (!dest) return;
+      router.push(dest);
+    };
+  })();
+  return <ScreenFrame keyboard header={<MessageHeader name={title} subtitle={direct ? requestCopy[direct.requestState] : chat?.lifecycleState === 'active' ? 'Участники игры' : 'Чат закрыт'} peer={direct?.peer} openGamePath={openGamePath} onOpenProfile={onOpenProfile} />}>
     {direct && <NativeSafety peerId={direct.peer.publicPlayerId} name={direct.peer.displayName} conversationId={direct.id} messages={detail.messages} />}
     {chat && <><TextButton title={showMembers ? 'Скрыть участников' : `Участники${memberSafetyReady ? ' и безопасность' : ''} (${detail.members.length})`} onPress={() => { setShowMembers(v => !v); if (showMembers) retireMemberSafety(); }} />
       {showMembers && <>

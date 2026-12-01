@@ -1,3 +1,11 @@
+## Current source checkpoint · NATIVE67 DM peer profile (source only; versionCode 66 preserved)
+
+Android versionCode **66** / native66 pins remain unchanged for this author step — release agent owns counter **67** after import. Cursor Auto NATIVE67 source adds accepted-web DM peer avatar/name → public profile with strict `/messages/direct/:id` return; awaits independent QA, Product CI, DEV smoke and partialAPK. Accepted DEV base `2838c588ecae26ab597d4bdde916dad263875e55` and prior receipts unchanged until trusted importer/release agent bind them. Device/Owner UAT=NOT_TESTED; not READY/ACTIVE.
+
+## #522 native DM peer avatar/name → public profile + safe return (source only) · NATIVE67
+
+SOURCE ONLY (#522 Owner assignment `OWNER522_NATIVE_DM_PROFILE67`; revision `2c844ae1…`; **versionCode 66 unchanged** — release agent owns 67). Accepted-web DM header peer → public profile parity on native: tap avatar/name in loaded pending/accepted direct conversation opens existing `/players/[publicPlayerId]` with bounded `returnTo=/messages/direct/:conversationId`; explicit «← К переписке» returns to that conversation; ordinary catalog back unchanged. `MessagesCoordinator.mayOpenDmPeerProfile` captures actor/session + view + foreground lifecycle at render and revalidates on press (blur/refocus/background retire; no fresh permit at invocation). Authoritative players detail remains privacy authority; drafts/UNKNOWN retained; game/invitation headers unaffected. Focused `profile-return.test.ts`. Behavior contract **R-28** **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE**. Device/OTA/iOS/UAT=NOT_TESTED; #522 remains PARTIAL; not READY/ACTIVE; author self-check ≠ independent QA.
+
 ## Current source checkpoint · upcoming66 ADDRESS1 (source only; versionCode / native66 preserved)
 
 Android versionCode / native66 release pins remain unchanged for this author step — release agent owns any counter bump. Cursor Auto ADDRESS1 source repairs consolidated N66 QA findings (retry failed game reads, focus refresh, render-captured action lease, focused behavior tests) and awaits independent targeted QA, Product CI, DEV smoke and APK. Accepted DEV base and prior receipts unchanged until trusted importer/release agent bind them. Device/Owner UAT=NOT_TESTED; not READY/ACTIVE.
