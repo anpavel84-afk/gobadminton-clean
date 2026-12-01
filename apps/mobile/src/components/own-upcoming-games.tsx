@@ -48,6 +48,11 @@ export function OwnUpcomingGames() {
 
   useFocusEffect(useCallback(() => {
     focusedRef.current = true;
+    // N66-2: retire prior settled rows synchronously before focused paint.
+    // Passive effect then advances gen and refreshes; old in-flight settle cannot re-enable.
+    const retiredGen = ++viewGenRef.current;
+    setViewGen(retiredGen);
+    refreshSerialRef.current += 1;
     bumpEpoch(fenceRef.current.activateFocus());
     setFocused(true);
     return () => {
