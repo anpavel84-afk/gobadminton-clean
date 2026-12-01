@@ -573,14 +573,14 @@ Status labels: **VERIFIED_SOURCE** (inspected code/docs), **GAP** (confirmed mis
 
 | Field | Content |
 | --- | --- |
-| Authority | Accepted web `OwnUpcomingGames.tsx` + `players.css` op-07; native `own-upcoming-games.tsx` / `my-games.ts` selection helpers; Owner #522 NATIVE66 / OD-017 |
+| Authority | Accepted web `OwnUpcomingGames.tsx` + `players.css` op-07; native `own-upcoming-games.tsx` / `my-games.ts` selection helpers; Owner #522 NATIVE66 / OD-017 / ADDRESS1 |
 | Entry | Authenticated non-editing `/profile` — bounded «Мои ближайшие игры» section (not full My Games / WebView / postgame host) |
-| Trigger | Focus + matching actor/session; idle `participation.loadOwn` / `loadManaged` complete pagination; participation-only confirmed IDs via `loadGame` public→authenticated fallback |
-| Expected | Nearest **two** `published` games with `startsAt > now`; managed «Организует» precedence + dedupe; confirmed participation dominant (web cancelled→confirmed→pending order) only when not managed; omit safe HTTP 404 game reads; other unavailable/network/invalid → retryable error; never empty from partial pages; loading «Загружаем игры…» / error «Не удалось загрузить игры»+«Повторить» / empty «Ближайших подтверждённых игр пока нет»; kind badges С тренером/Обычная игра; cover via `gameCoverSources` when accepted; «Открыть игру» → `/games/[id]`; «Все мои игры →» → `/my-games`; blur/edit/logout/account·session change retires local rows/actions; **no** apply/join/publish/message/commands |
+| Trigger | Focus + matching actor/session → `runOwnUpcomingRefresh` (`refreshAll`) complete own/managed pages then required `loadGame`; explicit «Повторить» → same helper with `retryFailed` (re-read non-404 errors once after lists ready) |
+| Expected | Nearest **two** `published` games with `startsAt > now`; managed «Организует» precedence + dedupe; confirmed participation dominant (web cancelled→confirmed→pending order) only when not managed; omit safe HTTP 404 game reads; other unavailable/network/invalid → retryable error; never empty from partial pages; focus return retires prior display until fresh refresh settles (no false-nearest / false-empty); prior ready game reads refreshed for current status/time; loading «Загружаем игры…» / error «Не удалось загрузить игры»+«Повторить» / empty «Ближайших подтверждённых игр пока нет»; kind badges С тренером/Обычная игра; cover via `gameCoverSources` when accepted; «Открыть игру» → `/games/[id]`; «Все мои игры →» → `/my-games`; action lease captured at render (`OwnUpcomingActionFence`) so blur/refocus/logout/account·session change reject stale presses; **no** apply/join/publish/message/commands |
 | Accessibility | Named section; polite error; OutlineButton/TextButton min touch; flexible-width rows for small phones / enlarged text |
 | Non-scope | Full My Games remount; new cache/coordinator framework; auth/session/API/contract changes; PROD; versionCode bump (release agent); Mode B READY claim |
-| Evidence | Mobile unit `own-upcoming-games.test.ts`; wiring in `app/profile.tsx` / `own-upcoming-games.tsx` / `my-games.ts` |
-| Status | **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE** — #522 PARTIAL NATIVE66 source; UAT=NOT_TESTED; not READY/ACTIVE |
+| Evidence | Mobile unit `own-upcoming-games.test.ts` (selection + N66 retry/focus/lease/session behavior); wiring in `app/profile.tsx` / `own-upcoming-games.tsx` / `my-games.ts` |
+| Status | **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE** — #522 PARTIAL NATIVE66 ADDRESS1 source; UAT=NOT_TESTED; not READY/ACTIVE |
 
 ## C-01 · Native Help / About / legal documents (#522 PARTIAL) · NATIVE65
 

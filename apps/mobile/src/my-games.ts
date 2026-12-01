@@ -212,3 +212,105 @@ export function formatOwnUpcomingWhen(
   });
   return `${date} · ${startTime}–${endTime}`;
 }
+
+/** Which required participation game reads to issue for a given readiness intent. */
+export type OwnUpcomingGameLoadMode = 'missing' | 'retryFailed' | 'refreshAll';
+
+/**
+ * missing — first paint only (no entry yet).
+ * retryFailed — explicit Повторить: re-read non-404 errors once; keep safe 404 omit.
+ * refreshAll — focus return / identity: re-resolve current status/time for every required id.
+ */
+export function ownUpcomingGameIdsToLoad(
+  managed: readonly ManagedGame[],
+  parts: readonly Participation[],
+  games: Readonly<Record<string, OwnUpcomingGameRead | undefined>>,
+  mode: OwnUpcomingGameLoadMode,
+): string[] {
+  const ids = ownUpcomingParticipationGameIds(managed, parts);
+  if (mode === 'refreshAll') return ids;
+  return ids.filter(id => {
+    const read = games[id];
+    if (!read) return true;
+    if (mode === 'missing') return false;
+    return read.status === 'error' && !isOwnUpcomingSafeGameMiss(read.error);
+  });
+}
+
+/** Minimal ParticipationCoordinator surface used by own-upcoming refresh/retry. */
+export type OwnUpcomingParticipationPort = {
+  getSnapshot: () => {
+    actor: { actorId: string; sessionId: string; generation: number } | null;
+    own: { status: string; items: readonly Participation[] };
+    managed: { status: string; items: readonly ManagedGame[] };
+    games: Readonly<Record<string, OwnUpcomingGameRead | undefined>>;
+  };
+  loadOwn: () => Promise<void>;
+  loadManaged: () => Promise<void>;
+  loadGame: (id: string) => Promise<void>;
+};
+
+/**
+ * Await complete current-actor own+managed pages, then load required games once per mode.
+ * stillValid stops late apply after blur / actor·session loss / superseded refresh.
+ */
+export async function runOwnUpcomingRefresh(
+  participation: OwnUpcomingParticipationPort,
+  opts: { gameMode: OwnUpcomingGameLoadMode; stillValid: () => boolean },
+): Promise<'ok' | 'aborted' | 'list-error'> {
+  await Promise.all([participation.loadOwn(), participation.loadManaged()]);
+  if (!opts.stillValid()) return 'aborted';
+  const live = participation.getSnapshot();
+  if (live.own.status === 'error' || live.managed.status === 'error') return 'list-error';
+  if (live.own.status !== 'ready' || live.managed.status !== 'ready') return 'aborted';
+  const ids = ownUpcomingGameIdsToLoad(live.managed.items, live.own.items, live.games, opts.gameMode);
+  await Promise.all(ids.map(id => participation.loadGame(id)));
+  return opts.stillValid() ? 'ok' : 'aborted';
+}
+
+/**
+ * Focus/actor action fence for own-upcoming callbacks.
+ * Capture `currentLease()` at callback creation/render; validate the same value at invocation.
+ */
+export class OwnUpcomingActionFence {
+  private lease = 0;
+  private focused = false;
+
+  currentLease(): number {
+    return this.lease;
+  }
+
+  isFocused(): boolean {
+    return this.focused;
+  }
+
+  activateFocus(): number {
+    this.focused = true;
+    this.lease += 1;
+    return this.lease;
+  }
+
+  deactivateFocus(): number {
+    this.focused = false;
+    this.lease += 1;
+    return this.lease;
+  }
+
+  /** Auth / actor / session / generation change — retire deferred presses. */
+  retireIdentity(): number {
+    this.lease += 1;
+    return this.lease;
+  }
+
+  allow(
+    capturedLease: number,
+    auth: { status: string; me: { id: string; session: { id: string } } | null | undefined },
+    actor: { actorId: string; sessionId: string } | null | undefined,
+  ): boolean {
+    if (!this.focused || this.lease !== capturedLease) return false;
+    if (auth.status !== 'authenticated' || !auth.me) return false;
+    return !!actor
+      && actor.actorId === auth.me.id
+      && actor.sessionId === auth.me.session.id;
+  }
+}

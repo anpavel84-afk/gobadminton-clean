@@ -5,9 +5,9 @@ import { useAuth } from '../auth.tsx';
 import { gameCoverSources } from '../media.ts';
 import {
   formatOwnUpcomingWhen,
-  isOwnUpcomingSafeGameMiss,
-  ownUpcomingParticipationGameIds,
+  OwnUpcomingActionFence,
   resolveOwnUpcomingGames,
+  runOwnUpcomingRefresh,
   type OwnUpcomingRow,
 } from '../my-games.ts';
 import { colors } from '../theme.ts';
@@ -16,16 +16,23 @@ import { Label, Loading, OutlineButton, TextButton, styles } from './ui.tsx';
 /**
  * Accepted-web OwnUpcomingGames (op-07) on authenticated non-editing own profile.
  * Reuses ParticipationCoordinator complete own/managed pages + loadGame; no commands.
+ * Focus refresh + explicit retry go through runOwnUpcomingRefresh; action lease is captured at render.
  */
 export function OwnUpcomingGames() {
   const auth = useAuth();
   const router = useRouter();
   const participation = auth.participation;
   const snap = useSyncExternalStore(participation.subscribe, participation.getSnapshot, participation.getSnapshot);
+  const fenceRef = useRef(new OwnUpcomingActionFence());
   const focusedRef = useRef(false);
   const [focused, setFocused] = useState(false);
-  /** Bumped on blur / actor·session change so deferred presses cannot navigate. */
-  const actionLease = useRef(0);
+  /** Mirrored fence lease so callbacks re-render after blur/focus/identity retire. */
+  const [actionEpoch, setActionEpoch] = useState(0);
+  /** viewGen ≠ settledGen → retire prior rows until refresh settles (no false-nearest / false-empty). */
+  const viewGenRef = useRef(0);
+  const refreshSerialRef = useRef(0);
+  const [viewGen, setViewGen] = useState(0);
+  const [settledGen, setSettledGen] = useState(0);
 
   const actorId = auth.me?.id;
   const sessionId = auth.me?.session.id;
@@ -35,52 +42,79 @@ export function OwnUpcomingGames() {
     && snap.actor.actorId === actorId
     && snap.actor.sessionId === sessionId;
 
+  const bumpEpoch = (lease: number) => {
+    setActionEpoch(lease);
+  };
+
   useFocusEffect(useCallback(() => {
     focusedRef.current = true;
-    actionLease.current += 1;
+    bumpEpoch(fenceRef.current.activateFocus());
     setFocused(true);
     return () => {
       focusedRef.current = false;
-      actionLease.current += 1;
+      refreshSerialRef.current += 1;
+      bumpEpoch(fenceRef.current.deactivateFocus());
       setFocused(false);
     };
   }, []));
 
+  // Identity change retires deferred presses and re-renders live buttons with a fresh lease.
+  // Skip the initial mount value so this does not invalidate the focus-activated lease in the same commit.
+  const identityKey = `${auth.status}|${actorId ?? ''}|${sessionId ?? ''}|${snap.actor?.actorId ?? ''}|${snap.actor?.sessionId ?? ''}|${snap.actor?.generation ?? ''}`;
+  const identitySeenRef = useRef(identityKey);
   useEffect(() => {
-    actionLease.current += 1;
-  }, [actorId, sessionId, auth.status, snap.actor?.actorId, snap.actor?.sessionId, snap.actor?.generation]);
+    if (identitySeenRef.current === identityKey) return;
+    identitySeenRef.current = identityKey;
+    bumpEpoch(fenceRef.current.retireIdentity());
+  }, [identityKey]);
 
+  const stillCurrent = (serial: number, gen: number) => (
+    focusedRef.current
+    && refreshSerialRef.current === serial
+    && viewGenRef.current === gen
+    && fenceRef.current.isFocused()
+  );
+
+  // Focus activation / actor match: bounded fresh own+managed + required game refresh (incl. prior ready).
   useEffect(() => {
     if (!focused || !actorMatch) return;
-    if (snap.own.status === 'idle') void participation.loadOwn();
-    if (snap.managed.status === 'idle') void participation.loadManaged();
+    const gen = ++viewGenRef.current;
+    setViewGen(gen);
+    const serial = ++refreshSerialRef.current;
+    void (async () => {
+      const result = await runOwnUpcomingRefresh(participation, {
+        gameMode: 'refreshAll',
+        stillValid: () => {
+          if (!stillCurrent(serial, gen) || !actorId || !sessionId) return false;
+          const live = participation.getSnapshot();
+          return !!live.actor
+            && live.actor.actorId === actorId
+            && live.actor.sessionId === sessionId;
+        },
+      });
+      if (!stillCurrent(serial, gen)) return;
+      if (result === 'aborted') return;
+      setSettledGen(gen);
+    })();
+    return () => {
+      refreshSerialRef.current += 1;
+    };
   }, [
     focused, actorMatch, participation,
-    snap.own.status, snap.managed.status,
-    actorId, sessionId,
-  ]);
-
-  useEffect(() => {
-    if (!focused || !actorMatch) return;
-    if (snap.own.status !== 'ready' || snap.managed.status !== 'ready') return;
-    for (const id of ownUpcomingParticipationGameIds(snap.managed.items, snap.own.items)) {
-      if (!snap.games[id]) void participation.loadGame(id);
-    }
-  }, [
-    focused, actorMatch, participation,
-    snap.own.status, snap.managed.status, snap.own.items, snap.managed.items, snap.games,
+    actorId, sessionId, snap.actor?.generation,
   ]);
 
   if (!authenticated) return null;
 
-  function actionAllowed(lease: number): boolean {
-    if (!focusedRef.current || actionLease.current !== lease) return false;
-    if (auth.status !== 'authenticated' || !auth.me) return false;
-    const live = participation.getSnapshot();
-    return !!live.actor
-      && live.actor.actorId === auth.me.id
-      && live.actor.sessionId === auth.me.session.id;
-  }
+  // Capture lease at this render — stale callbacks from prior focus keep the old value.
+  const lease = actionEpoch;
+  const authGate = { status: auth.status, me: auth.me };
+  const actionAllowed = () => fenceRef.current.allow(lease, authGate, participation.getSnapshot().actor);
+
+  const openAllGames = () => {
+    if (!actionAllowed()) return;
+    router.push('/my-games');
+  };
 
   const header = (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12 }}>
@@ -90,11 +124,7 @@ export function OwnUpcomingGames() {
         </Label>
         <Label accessibilityRole="header" style={styles.subtitle}>Мои ближайшие игры</Label>
       </View>
-      <TextButton title="Все мои игры →" onPress={() => {
-        const lease = actionLease.current;
-        if (!actionAllowed(lease)) return;
-        router.push('/my-games');
-      }} />
+      <TextButton title="Все мои игры →" onPress={openAllGames} />
     </View>
   );
 
@@ -103,36 +133,40 @@ export function OwnUpcomingGames() {
     return <View style={[styles.card, { gap: 12 }]} accessibilityLabel="Мои ближайшие игры">{header}</View>;
   }
 
+  const refreshPending = viewGen !== settledGen;
   const listError = snap.own.status === 'error' || snap.managed.status === 'error';
   const listsReady = snap.own.status === 'ready' && snap.managed.status === 'ready';
-  const resolved = listsReady
+  const resolved = !refreshPending && listsReady
     ? resolveOwnUpcomingGames(snap.managed.items, snap.own.items, snap.games)
     : null;
-  const showLoading = !listError && (!listsReady || resolved?.kind === 'loading');
-  const showError = listError || resolved?.kind === 'error';
+  const showLoading = !listError && (refreshPending || !listsReady || resolved?.kind === 'loading');
+  const showError = (!refreshPending && listError) || resolved?.kind === 'error';
   const rows = resolved?.kind === 'ready' ? resolved.rows : [];
 
-  function retry() {
-    const lease = actionLease.current;
-    if (!actionAllowed(lease)) return;
-    void participation.loadOwn();
-    void participation.loadManaged();
-    const live = participation.getSnapshot();
-    if (live.own.status === 'ready' && live.managed.status === 'ready') {
-      for (const id of ownUpcomingParticipationGameIds(live.managed.items, live.own.items)) {
-        const read = live.games[id];
-        if (!read || (read.status === 'error' && !isOwnUpcomingSafeGameMiss(read.error))) {
-          void participation.loadGame(id);
-        }
-      }
-    }
-  }
+  const retry = () => {
+    if (!actionAllowed()) return;
+    const gen = ++viewGenRef.current;
+    setViewGen(gen);
+    const serial = ++refreshSerialRef.current;
+    const captured = lease;
+    void (async () => {
+      const result = await runOwnUpcomingRefresh(participation, {
+        gameMode: 'retryFailed',
+        stillValid: () => {
+          if (!stillCurrent(serial, gen)) return false;
+          return fenceRef.current.allow(captured, authGate, participation.getSnapshot().actor);
+        },
+      });
+      if (!stillCurrent(serial, gen)) return;
+      if (result === 'aborted') return;
+      setSettledGen(gen);
+    })();
+  };
 
-  function openGame(row: OwnUpcomingRow) {
-    const lease = actionLease.current;
-    if (!actionAllowed(lease)) return;
+  const openGame = (row: OwnUpcomingRow) => {
+    if (!actionAllowed()) return;
     router.push({ pathname: '/games/[id]', params: { id: row.game.id } });
-  }
+  };
 
   return <View style={[styles.card, { gap: 12 }]} accessibilityLabel="Мои ближайшие игры">
     {header}
