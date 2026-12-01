@@ -18,7 +18,7 @@ import { createNativeApi } from '../src/native-api.ts';
 
 test('APK57 friendship source binds versionCode and FriendshipsProvider above Stack', () => {
   const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
-  assert.equal(JSON.parse(read('../app.json')).expo.android.versionCode, 65);
+  assert.equal(JSON.parse(read('../app.json')).expo.android.versionCode, 66);
   const layout = read('../app/_layout.tsx');
   assert.match(layout, /FriendshipsProvider/);
   assert.ok(layout.indexOf('FriendshipsProvider') < layout.indexOf('MessagesOwner'));
