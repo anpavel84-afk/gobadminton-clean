@@ -1,3 +1,11 @@
+## Current source checkpoint · upcoming66 (source only; versionCode 65 unchanged)
+
+Android versionCode remains **65** for this author step — release agent owns any counter bump before final QA. Cursor Auto source for own-profile nearest two confirmed/managed future games (op-07 / NATIVE66) awaits independent QA, Product CI, DEV smoke and partial APK. Accepted DEV base and prior APK65/64 receipts are unchanged until trusted importer/release agent bind them. Device/Owner UAT, full native parity, iOS and signed OTA remain unfinished. Entries below are preserved historical author/release checkpoints.
+
+## #522 native own-profile upcoming games op-07 (source only) · NATIVE66 / upcoming66
+
+SOURCE ONLY (#522 Owner assignment `OWNER522_NATIVE_PROFILE_UPCOMING66`; revision `36969c35…`; **versionCode 65 unchanged** — release agent owns counter after source). Accepted-web `OwnUpcomingGames` (op-07) on authenticated non-editing native `/profile`: «Мои ближайшие игры» / nearest two published future games; managed «Организует» precedence + confirmed participation-only «Участвует»; complete `loadOwn`/`loadManaged` pagination + `loadGame` public/auth fallback; safe 404 omit; actor/session/focus fences; truthful loading/error/empty; `/games/[id]` and `/my-games` only — no apply/join/publish/message. Focused `own-upcoming-games.test.ts`. Behavior contract **P-08** **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE**. Device/OTA/iOS/UAT=NOT_TESTED; #522 remains PARTIAL; not READY/ACTIVE; not independent QA.
+
 ## Current source checkpoint · native65 (not yet released)
 
 Android versionCode **65** is prepared. Help/About/legal source from Cursor Auto address1 is in review; type/lint/unit/Metro/CI/DEV/APK65 gates must be checked before delivery. Accepted DEV is `88dae756d62b7129784f4c81920dc811a49e7203`, release `r46339733907-a1`; phone APK64 is published PARTIAL with the venue-photo proposal. Device/Owner UAT, full native parity, iOS and signed OTA remain unfinished. Entries below are preserved historical author/release checkpoints, including their counter-at-that-stage and pending-gate notes.

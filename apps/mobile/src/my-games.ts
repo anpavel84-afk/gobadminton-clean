@@ -112,3 +112,103 @@ export function sortHubRows(rows: HubRow[], bucket: ReturnType<typeof hubBucket>
     return bucket === 'upcoming' ? left-right : right-left;
   });
 }
+
+/** Web OwnUpcomingGames / op-07 relation labels. */
+export type OwnUpcomingRelation = 'Организует' | 'Участвует';
+export type OwnUpcomingRow = { game: Game; relation: OwnUpcomingRelation };
+export type OwnUpcomingGameRead = { status: 'loading' | 'ready' | 'error'; game?: Game; error?: unknown };
+export type OwnUpcomingResolve =
+  | { kind: 'loading' }
+  | { kind: 'error' }
+  | { kind: 'ready'; rows: OwnUpcomingRow[] };
+
+/**
+ * Accepted-web `dominantParticipation` for own-upcoming selection only.
+ * cancelled_by_game → confirmed → pending → latest requestedAt; not the native detail sorter.
+ */
+export function ownUpcomingDominantParticipation(
+  items: readonly Participation[],
+  gameId: string,
+): Participation | null {
+  const mine = items.filter(item => item.gameId === gameId);
+  if (mine.length === 0) return null;
+  const cancelled = mine.find(item => item.status === 'cancelled_by_game');
+  if (cancelled) return cancelled;
+  const confirmed = mine.find(item => item.status === 'confirmed');
+  if (confirmed) return confirmed;
+  const pending = mine.find(item => item.status === 'pending');
+  if (pending) return pending;
+  return [...mine].sort((a, b) => Date.parse(b.requestedAt) - Date.parse(a.requestedAt))[0] ?? null;
+}
+
+/** Participation-only game IDs that need `loadGame` after both paginated collections are ready. */
+export function ownUpcomingParticipationGameIds(
+  managed: readonly ManagedGame[],
+  parts: readonly Participation[],
+): string[] {
+  const managedIds = new Set(managed.map(game => game.id));
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const part of parts) {
+    if (seen.has(part.gameId) || managedIds.has(part.gameId)) continue;
+    seen.add(part.gameId);
+    if (ownUpcomingDominantParticipation(parts, part.gameId)?.status === 'confirmed') ids.push(part.gameId);
+  }
+  return ids;
+}
+
+/** Safe miss = HTTP 404 only (web OwnUpcomingGames omit). Other unavailable/network/invalid stay errors. */
+export function isOwnUpcomingSafeGameMiss(error: unknown): boolean {
+  return !!error && typeof error === 'object' && 'status' in error
+    && (error as { status?: unknown }).status === 404;
+}
+
+/**
+ * Nearest two published future games after complete own+managed pages and required participation reads.
+ * Managed precedence; confirmed participation only when not already managed; no partial-list empty.
+ */
+export function resolveOwnUpcomingGames(
+  managed: readonly ManagedGame[],
+  parts: readonly Participation[],
+  games: Readonly<Record<string, OwnUpcomingGameRead | undefined>>,
+  now = Date.now(),
+): OwnUpcomingResolve {
+  const needIds = ownUpcomingParticipationGameIds(managed, parts);
+  const partGames: Game[] = [];
+  for (const id of needIds) {
+    const read = games[id];
+    if (!read || read.status === 'loading') return { kind: 'loading' };
+    if (read.status === 'error') {
+      if (isOwnUpcomingSafeGameMiss(read.error)) continue;
+      return { kind: 'error' };
+    }
+    if (read.game) partGames.push(read.game);
+  }
+  const rows = [
+    ...managed.map(game => ({ game, relation: 'Организует' as const })),
+    ...partGames.map(game => ({ game, relation: 'Участвует' as const })),
+  ]
+    .filter(row => row.game.status === 'published' && Date.parse(row.game.startsAt) > now)
+    .sort((a, b) => Date.parse(a.game.startsAt) - Date.parse(b.game.startsAt))
+    .slice(0, 2);
+  return { kind: 'ready', rows };
+}
+
+/** Web `formatGameWhen` — date/time in the game timezone (zone used for formatting, not a raw enum). */
+export function formatOwnUpcomingWhen(
+  game: Pick<Game, 'startsAt' | 'endsAt' | 'timezone'>,
+  locale = 'ru-RU',
+): string {
+  const start = new Date(game.startsAt);
+  const end = new Date(game.endsAt);
+  const date = start.toLocaleDateString(locale, {
+    timeZone: game.timezone, weekday: 'short', day: 'numeric', month: 'short',
+  });
+  const startTime = start.toLocaleTimeString(locale, {
+    timeZone: game.timezone, hour: '2-digit', minute: '2-digit',
+  });
+  const endTime = end.toLocaleTimeString(locale, {
+    timeZone: game.timezone, hour: '2-digit', minute: '2-digit',
+  });
+  return `${date} · ${startTime}–${endTime}`;
+}

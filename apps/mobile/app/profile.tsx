@@ -6,6 +6,7 @@ import { useAuth } from '../src/auth.tsx';
 import { usePreferences } from '../src/state.tsx';
 import { OwnProfileCard } from '../src/components/own-profile.tsx';
 import { GameContactPreferenceCard } from '../src/components/game-contact-preference.tsx';
+import { OwnUpcomingGames } from '../src/components/own-upcoming-games.tsx';
 import { OwnVenueReviewsEntry, OwnVenueReviewsHost } from '../src/components/own-venue-reviews.tsx';
 import { ProfileEditor } from '../src/components/profile-editor.tsx';
 import { canonicalReturnPath } from '../src/native-auth-protocol.ts';
@@ -112,6 +113,7 @@ export default function Profile() {
       {auth.status === 'authenticated' && auth.me && <>
         {!editing && <OwnProfileCard onEdit={() => setEditing(true)} onSettings={toggleSettings} settingsOpen={settingsOpen} />}
         {!editing && <GameContactPreferenceCard />}
+        {!editing && <OwnUpcomingGames />}
         {!editing && <View style={{ gap: 8 }}>
           <Label accessibilityRole="header" style={styles.subtitle}>Друзья</Label>
           <Label>Дружба и личная переписка управляются отдельно.</Label>
