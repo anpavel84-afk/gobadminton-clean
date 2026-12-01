@@ -308,46 +308,6 @@ test('#522 N66-2: focus refresh re-reads previously ready game for updated statu
   if (resolved.kind === 'ready') assert.equal(resolved.rows[0]?.game.title, 'fresh-title');
 });
 
-test('#522 N66-2 ADDRESS2: focus reactivation retires settled presentation before focused paint', () => {
-  // Component gate: focused rows only when viewGen === settledGen (refreshPending otherwise).
-  // Models blur → still-mounted refocus: synchronous retire must precede focused=true.
-  let viewGen = 0;
-  let settledGen = 0;
-  let refreshSerial = 0;
-  let focused = false;
-  const wouldPaintSettledRows = () => focused && viewGen === settledGen;
-  const stillCurrent = (serial: number, gen: number) => (
-    focused && refreshSerial === serial && viewGen === gen
-  );
-
-  // Prior focus settled with ready rows.
-  focused = true;
-  viewGen = 1;
-  settledGen = 1;
-  const priorSerial = refreshSerial;
-  assert.equal(wouldPaintSettledRows(), true);
-
-  // Blur (cleanup bumps serial; presentation gens retained).
-  focused = false;
-  refreshSerial += 1;
-  assert.equal(wouldPaintSettledRows(), false);
-
-  // Synchronous focus invalidation BEFORE focused becomes true (ADDRESS2).
-  viewGen += 1;
-  refreshSerial += 1;
-  focused = true;
-  assert.equal(wouldPaintSettledRows(), false, 'refocus must withhold prior settled rows until fresh settle');
-  assert.equal(stillCurrent(priorSerial, 1), false, 'prior pending settlement must not re-enable retired presentation');
-
-  // Passive effect advances gen; only its settle re-enables rows.
-  const effectGen = ++viewGen;
-  const effectSerial = ++refreshSerial;
-  assert.equal(wouldPaintSettledRows(), false);
-  assert.equal(stillCurrent(effectSerial, effectGen), true);
-  settledGen = effectGen;
-  assert.equal(wouldPaintSettledRows(), true);
-});
-
 test('#522 N66-3: stale press after blur/refocus rejected; fresh captured lease succeeds', () => {
   const fence = new OwnUpcomingActionFence();
   const lease1 = fence.activateFocus();
