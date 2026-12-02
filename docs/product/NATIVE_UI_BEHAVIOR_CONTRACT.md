@@ -595,6 +595,19 @@ Status labels: **VERIFIED_SOURCE** (inspected code/docs), **GAP** (confirmed mis
 | Evidence | Mobile unit `public-content.test.ts`; web `consumer-content-pages.test.tsx` shared-copy case |
 | Status | **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE** — #522 PARTIAL NATIVE65 source; UAT=NOT_TESTED; not READY/ACTIVE |
 
+## R-28 · Native DM peer avatar/name → public profile + safe return (#522 PARTIAL) · NATIVE67
+
+| Field | Content |
+| --- | --- |
+| Authority | Accepted web `DirectConversation` / `ConversationHeader` + `profile-return` / `PublicPlayerProfilePage`; Owner #522 NATIVE67 / OD-017 |
+| Entry | Authenticated loaded `/messages/direct/[id]` (pending or accepted) with ready peer header |
+| Trigger | Explicit tap of peer avatar/name; render-captured `mayOpenDmPeerProfile` (actor/session + viewGeneration + foregroundLifecycle) revalidated on press; profile Back «← К переписке» uses validated `returnTo` |
+| Expected | Opens existing public `/players/[publicPlayerId]` (players detail authority — never private DM projection); return only canonical `/messages/direct/:conversationId` (no query/hash/external/game/invitation injection); ordinary catalog entry keeps «← Все игроки»; unavailable profile still offers safe return when `returnTo` valid; blur/refocus/background retire captured callback (no fresh permit at press); drafts and UNKNOWN retained across navigate/return; game-chat/invitation headers unchanged |
+| Accessibility | Named «Профиль игрока: …» control; min 44dp; «← К переписке» / «← Все игроки»; existing BackLink/safe-area |
+| Non-scope | New design/backend/API; Mode B READY claim; PROD; versionCode bump (release agent sets 67); device/OTA/iOS completion |
+| Evidence | Mobile unit `profile-return.test.ts`; wiring `messages.tsx` / `messages-coordinator.ts` / `app/players/[publicPlayerId].tsx` / `profile-return.ts` |
+| Status | **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE** — #522 PARTIAL NATIVE67 source; UAT=NOT_TESTED; not READY/ACTIVE |
+
 ## Explicit non-claims
 
 - Candidate APK URL/SHA remain NULL until Root binds a future build — unit/export success is not UI PASS.

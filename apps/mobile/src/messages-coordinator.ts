@@ -403,6 +403,29 @@ export class MessagesCoordinator {
     && this.focused === resourceKey(packet.resource)
     && this.snapshot.viewGeneration === viewGeneration;
   /**
+   * DM peer → public profile navigation permit: current actor/session + focused ready direct
+   * conversation whose peer+id match captured context + captured messages view + captured
+   * foreground lifecycle. Blur/refocus/background retire the captured callback; do not mint a
+   * fresh permit at press. Pending and accepted request states both qualify; game/invitation skip.
+   */
+  mayOpenDmPeerProfile = (
+    context: Readonly<{ peerId: string; conversationId: string }>,
+    actor: Actor,
+    viewGeneration: number,
+    foregroundGeneration: number,
+  ) => {
+    if (!sameActor(actor, this.snapshot.actor) || !this.foreground) return false;
+    if (this.foregroundGeneration !== foregroundGeneration || this.snapshot.viewGeneration !== viewGeneration) return false;
+    const resource = { kind: 'direct' as const, id: context.conversationId };
+    if (this.focused !== resourceKey(resource)) return false;
+    const detail = this.snapshot.detail;
+    if (!detail || detail.status !== 'ready' || !detail.header || detail.resource.kind !== 'direct') return false;
+    if (detail.resource.id !== context.conversationId) return false;
+    if (!('peer' in detail.header) || !('requestState' in detail.header)) return false;
+    if (detail.header.id !== context.conversationId) return false;
+    return detail.header.peer.publicPlayerId === context.peerId;
+  };
+  /**
    * Game/member safety final wire permit (post token await): current actor/session + focused
    * game+server conversation + selected other member + ready active source whose full read
    * (incl. members) matches the captured foreground epoch + captured messages view.
