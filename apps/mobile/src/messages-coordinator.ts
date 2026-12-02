@@ -427,11 +427,13 @@ export class MessagesCoordinator {
   };
   /**
    * DM invitation chooser open permit (ready readable DM): current actor/session + focused ready
-   * direct whose peer+id match captured context + pending|accepted requestState + captured
-   * messages view + captured foreground lifecycle. Blur/refocus/background/actor/thread change
-   * retire the captured callback; do not mint a fresh permit at press. Ordinary send stays
-   * accepted-only elsewhere; opening the chooser never accepts the DM. Live safety / message
-   * pending / invitationAuthoring busy are checked at press by the surface, not here.
+   * direct whose peer+id match captured context + captured messages view + captured foreground
+   * lifecycle. Any loaded requestState qualifies (pending|accepted|declined|expired|closed) —
+   * same as accepted-web InviteGameButton; requestState is not an invitation allowlist. Blur/
+   * refocus/background/actor/thread change retire the captured callback; do not mint a fresh
+   * permit at press. Ordinary send stays accepted-only elsewhere; opening the chooser never
+   * accepts the DM. Live safety / message pending / invitationAuthoring busy are checked at
+   * press by the surface, not here.
    */
   mayOpenDmInvitationChooser = (
     context: Readonly<{ peerId: string; conversationId: string }>,
@@ -448,8 +450,7 @@ export class MessagesCoordinator {
     if (detail.resource.id !== context.conversationId) return false;
     if (!('peer' in detail.header) || !('requestState' in detail.header)) return false;
     if (detail.header.id !== context.conversationId) return false;
-    if (detail.header.peer.publicPlayerId !== context.peerId) return false;
-    return detail.header.requestState === 'pending' || detail.header.requestState === 'accepted';
+    return detail.header.peer.publicPlayerId === context.peerId;
   };
   /**
    * Game/member safety final wire permit (post token await): current actor/session + focused

@@ -423,8 +423,8 @@ export function NativeMessageThread({ resource }: { resource: MessageResource })
     />;
   }
   const safetyHeld = !!direct && owner.isPeerSafetyHeld(direct.peer.publicPlayerId);
-  // Ordinary send stays accepted-only; invitation chooser mirrors accepted-web readable pending|accepted DM.
-  const inviteEligible = !!direct && (direct.requestState === 'pending' || direct.requestState === 'accepted');
+  // Ordinary send stays accepted-only; invitation chooser mirrors accepted-web any ready readable DM.
+  const inviteEligible = !!direct;
   const canSend = direct ? direct.requestState === 'accepted' && !safetyHeld : chat?.lifecycleState === 'active';
   const inviteBusy = inviteAuthoring.checking || inviteAuthoring.command?.status === 'sending';
   const canInvite = inviteEligible && !safetyHeld && !pending && !inviteBusy;
@@ -449,7 +449,7 @@ export function NativeMessageThread({ resource }: { resource: MessageResource })
       router.push(dest);
     };
   })();
-  // Accepted-web InviteGameButton on loaded DM (pending|accepted): capture ready-DM permit at render;
+  // Accepted-web InviteGameButton on loaded ready DM (any requestState): capture ready-DM permit at render;
   // revalidate at press with live safety / message-pending / invite-busy — never accept DM or mint fresh permit.
   const onOpenInviteChooser = (() => {
     if (!direct || !state.actor || resource.kind !== 'direct' || !inviteEligible) return undefined;
