@@ -161,13 +161,13 @@ Status labels: **VERIFIED_SOURCE** (inspected code/docs), **GAP** (confirmed mis
 | Field | Content |
 | --- | --- |
 | Authority | Accepted web `DirectConversation` + `InvitationChooser` + `invitation-continuation` eligibility; existing native Messages DM + invitation detail; `POST /games/:gameId/invitations` requirePrincipalMutation + OpenAPI NativeBearer on create (outgoing list GET remains cookie-only; revoke opted in R-12) |
-| Entry | Authenticated accepted DM thread; explicit «Пригласить на игру» from current conversation header peer only |
-| Trigger | Manual chooser open; managed-games load/retry with cursor/dedup/fence; explicit send after fresh game GET; UNKNOWN exact-packet retry; cancel returns same DM/draft |
-| Expected | Russian web copy; eligibility at action time (published/future start/open deadline); no fake seat reservation; blocked/safety-held peer cannot open/send; actor/session/surface fences; stale 409 refreshes list without auto-resend; success opens existing invitation detail only while surface remains intended; clear on logout/account switch |
+| Entry | Authenticated loaded `/messages/direct/[id]` with ready readable pending (sender or recipient) or accepted DM; explicit «Пригласить на игру» for current conversation peer only |
+| Trigger | Manual chooser open via render-captured `mayOpenDmInvitationChooser` (actor/session + viewGeneration + foregroundLifecycle) revalidated on press with live `isPeerSafetyHeld` / message-pending / invitationAuthoring busy; managed-games load/retry with cursor/dedup/fence; explicit send after fresh game GET; UNKNOWN exact-packet retry; cancel returns same DM/draft |
+| Expected | Russian web copy; invitation chooser independent of DM acceptance (pending both roles + accepted); ordinary send stays accepted-only; opening chooser never accepts DM / creates participation / reserves a seat / auto-sends; eligibility at action time (published/future start/open deadline); blocked/safety-held peer cannot open/send; blur/refocus/background/actor/thread change retire captured callback (no fresh permit at press); load/error/busy refuse; actor/session/surface fences; stale 409 refreshes list without auto-resend; success opens existing invitation detail only while surface remains intended; clear on logout/account switch; existing fresh-game/idempotency/UNKNOWN/receipt preserved |
 | Accessibility | Sheet title/hint; busy/UNKNOWN announced; return-focus to invite control; large-text/safe-area retained |
-| Non-scope | Discovery/manager outgoing-list/recommendations; preferredGameId create-resume; PROD; device/OTA/iOS completion (directory first-contact is R-11b) |
-| Evidence | Mobile unit `invitation-authoring.test.ts` / `auth.test.ts`; API `native-messages.foundation` create NativeBearer case; source APK counter 45 |
-| Status | **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE** — #522 PARTIAL native DM invite create; not VERIFIED_SOURCE / not device PASS / UAT=NOT_TESTED |
+| Non-scope | Discovery/manager outgoing-list/recommendations; preferredGameId create-resume; PROD; versionCode bump (release agent owns 68); device/OTA/iOS completion (directory first-contact is R-11b) |
+| Evidence | Mobile unit `invitation-authoring.test.ts` / `auth.test.ts`; API `native-messages.foundation` create NativeBearer case (bearer create without accepted DM); source APK counter 45 + NATIVE68 pending-DM follow-on |
+| Status | **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE** — #522 PARTIAL native DM invite create + NATIVE68 pending-DM chooser; not VERIFIED_SOURCE / not device PASS / UAT=NOT_TESTED |
 
 ## R-11b · Native directory first-contact game invitation before first message (#522 PARTIAL)
 

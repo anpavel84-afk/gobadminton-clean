@@ -426,6 +426,32 @@ export class MessagesCoordinator {
     return detail.header.peer.publicPlayerId === context.peerId;
   };
   /**
+   * DM invitation chooser open permit (ready readable DM): current actor/session + focused ready
+   * direct whose peer+id match captured context + pending|accepted requestState + captured
+   * messages view + captured foreground lifecycle. Blur/refocus/background/actor/thread change
+   * retire the captured callback; do not mint a fresh permit at press. Ordinary send stays
+   * accepted-only elsewhere; opening the chooser never accepts the DM. Live safety / message
+   * pending / invitationAuthoring busy are checked at press by the surface, not here.
+   */
+  mayOpenDmInvitationChooser = (
+    context: Readonly<{ peerId: string; conversationId: string }>,
+    actor: Actor,
+    viewGeneration: number,
+    foregroundGeneration: number,
+  ) => {
+    if (!sameActor(actor, this.snapshot.actor) || !this.foreground) return false;
+    if (this.foregroundGeneration !== foregroundGeneration || this.snapshot.viewGeneration !== viewGeneration) return false;
+    const resource = { kind: 'direct' as const, id: context.conversationId };
+    if (this.focused !== resourceKey(resource)) return false;
+    const detail = this.snapshot.detail;
+    if (!detail || detail.status !== 'ready' || !detail.header || detail.resource.kind !== 'direct') return false;
+    if (detail.resource.id !== context.conversationId) return false;
+    if (!('peer' in detail.header) || !('requestState' in detail.header)) return false;
+    if (detail.header.id !== context.conversationId) return false;
+    if (detail.header.peer.publicPlayerId !== context.peerId) return false;
+    return detail.header.requestState === 'pending' || detail.header.requestState === 'accepted';
+  };
+  /**
    * Game/member safety final wire permit (post token await): current actor/session + focused
    * game+server conversation + selected other member + ready active source whose full read
    * (incl. members) matches the captured foreground epoch + captured messages view.

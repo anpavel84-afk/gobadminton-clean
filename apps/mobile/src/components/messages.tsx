@@ -423,9 +423,11 @@ export function NativeMessageThread({ resource }: { resource: MessageResource })
     />;
   }
   const safetyHeld = !!direct && owner.isPeerSafetyHeld(direct.peer.publicPlayerId);
+  // Ordinary send stays accepted-only; invitation chooser mirrors accepted-web readable pending|accepted DM.
+  const inviteEligible = !!direct && (direct.requestState === 'pending' || direct.requestState === 'accepted');
   const canSend = direct ? direct.requestState === 'accepted' && !safetyHeld : chat?.lifecycleState === 'active';
   const inviteBusy = inviteAuthoring.checking || inviteAuthoring.command?.status === 'sending';
-  const canInvite = !!direct && direct.requestState === 'accepted' && !safetyHeld && !pending && !inviteBusy;
+  const canInvite = inviteEligible && !safetyHeld && !pending && !inviteBusy;
   // Accepted-web game-chat «Открыть игру»: only matching loaded header gameId vs route resource; never conversation id.
   const openGamePath = chat && resource.kind === 'game' && chat.gameId === resource.id
     ? gamePath(chat.gameId) ?? undefined
@@ -445,6 +447,26 @@ export function NativeMessageThread({ resource }: { resource: MessageResource })
       const dest = profileFromConversationPath(peerId, conversationId);
       if (!dest) return;
       router.push(dest);
+    };
+  })();
+  // Accepted-web InviteGameButton on loaded DM (pending|accepted): capture ready-DM permit at render;
+  // revalidate at press with live safety / message-pending / invite-busy — never accept DM or mint fresh permit.
+  const onOpenInviteChooser = (() => {
+    if (!direct || !state.actor || resource.kind !== 'direct' || !inviteEligible) return undefined;
+    const peerId = direct.peer.publicPlayerId;
+    const conversationId = direct.id;
+    if (conversationId !== resource.id) return undefined;
+    const renderedActor = state.actor;
+    const renderedView = state.viewGeneration;
+    const renderedLife = owner.foregroundLifecycle();
+    if (!owner.mayOpenDmInvitationChooser({ peerId, conversationId }, renderedActor, renderedView, renderedLife)) return undefined;
+    return () => {
+      if (!owner.mayOpenDmInvitationChooser({ peerId, conversationId }, renderedActor, renderedView, renderedLife)) return;
+      if (owner.isPeerSafetyHeld(peerId)) return;
+      if (owner.getSnapshot().pending[resourceKey({ kind: 'direct', id: conversationId })]) return;
+      const liveInvite = nativeAuth.invitationAuthoring.getSnapshot();
+      if (liveInvite.checking || liveInvite.command?.status === 'sending') return;
+      setChooser(true);
     };
   })();
   return <ScreenFrame keyboard header={<MessageHeader name={title} subtitle={direct ? requestCopy[direct.requestState] : chat?.lifecycleState === 'active' ? 'Участники игры' : 'Чат закрыт'} peer={direct?.peer} openGamePath={openGamePath} onOpenProfile={onOpenProfile} />}>
@@ -490,14 +512,14 @@ export function NativeMessageThread({ resource }: { resource: MessageResource })
     <View style={{ padding: 12, borderTopWidth: 1, borderColor: colors.line, gap: 8 }}>
       {direct && direct.requestState !== 'accepted' && <><Label>{direct.requestState === 'pending' && direct.role === 'recipient' ? 'Принять запрос на общение?' : direct.requestState === 'pending' ? 'Запрос отправлен. Дождитесь ответа.' : requestCopy[direct.requestState]}</Label>
         {direct.requestState === 'pending' && direct.role === 'recipient' && <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}><PrimaryButton title="Принять" disabled={!!pending} onPress={() => { void owner.act(resource, 'accept'); }} /><TextButton title="Отклонить" onPress={() => { if (!pending) void owner.act(resource, 'decline'); }} /></View>}</>}
-      {direct && direct.requestState === 'accepted' && !safetyHeld ? <Pressable
+      {direct && inviteEligible && !safetyHeld ? <Pressable
         ref={inviteTrigger}
         accessibilityRole="button"
         accessibilityLabel="Пригласить на игру"
-        accessibilityState={{ disabled: !canInvite }}
-        disabled={!canInvite}
-        onPress={() => { if (canInvite) setChooser(true); }}
-        style={({ pressed }) => [styles.textButton, { opacity: canInvite ? 1 : 0.5 }, canInvite && pressed && { backgroundColor: colors.paper }]}>
+        accessibilityState={{ disabled: !canInvite || !onOpenInviteChooser }}
+        disabled={!canInvite || !onOpenInviteChooser}
+        onPress={() => { onOpenInviteChooser?.(); }}
+        style={({ pressed }) => [styles.textButton, { opacity: canInvite && onOpenInviteChooser ? 1 : 0.5 }, canInvite && onOpenInviteChooser && pressed && { backgroundColor: colors.paper }]}>
         <Label style={{ color: colors.ink, textAlign: 'center' }}>Пригласить на игру</Label>
       </Pressable> : null}
       {canSend && <><TextInput accessibilityLabel="Текст сообщения" multiline editable={!pending} value={draft} onChangeText={text => owner.draft(resource, text, state.viewGeneration, state.actor)} placeholder="Сообщение" style={[styles.input, { fontSize: 16, padding: 10 }]} />

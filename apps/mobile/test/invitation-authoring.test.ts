@@ -15,7 +15,9 @@ import {
   nextInvitationEligibilityBoundary,
   type InvitationCreatePacket,
 } from '../src/invitation-authoring.ts';
-import type { GameInvitation } from '../src/messages.ts';
+import { MessagesCoordinator } from '../src/messages-coordinator.ts';
+import type { MessagePacket, MessagesPort } from '../src/messages-coordinator.ts';
+import type { Conversation, DirectMessage, GameInvitation, InboxPage } from '../src/messages.ts';
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const actor: Actor = { actorId: 'A', sessionId: 'session-A', generation: 1 };
@@ -372,7 +374,16 @@ test('#522 APK45 source wiring: DM chooser, create opt-in (create retained; revo
   assert.match(messages, /InvitationChooser/);
   assert.match(messages, /Пригласить на игру/);
   assert.match(messages, /canInvite/);
+  assert.match(messages, /inviteEligible/);
+  assert.match(messages, /requestState === 'pending' \|\| direct\.requestState === 'accepted'/);
+  assert.match(messages, /mayOpenDmInvitationChooser/);
+  assert.match(messages, /onOpenInviteChooser/);
+  assert.match(messages, /isPeerSafetyHeld\(peerId\)/);
+  assert.match(messages, /liveInvite\.checking \|\| liveInvite\.command\?\.status === 'sending'/);
   assert.match(messages, /nativeAuth\.invitationAuthoring\.close\(\)/);
+  // Ordinary send remains accepted-only; chooser open never calls accept.
+  assert.match(messages, /canSend = direct \? direct\.requestState === 'accepted'/);
+  assert.doesNotMatch(messages, /onOpenInviteChooser[\s\S]{0,400}act\(resource,\s*'accept'/);
   // P2 QA: outside-chooser sending progress (UNKNOWN retry / tokenrefresh / POST) + focus via kept-mounted visible=
   assert.match(messages, /inviteOutsideProgress/);
   assert.match(messages, /inviteAuthoring\.checking \? 'Проверяем игру…'/);
@@ -380,6 +391,9 @@ test('#522 APK45 source wiring: DM chooser, create opt-in (create retained; revo
   assert.match(messages, /direct && !safetyHeld \? <InvitationChooser/);
   assert.match(messages, /kind: 'direct'/);
   assert.doesNotMatch(messages, /direct && chooser && !safetyHeld/);
+  const coordinator = read('../src/messages-coordinator.ts');
+  assert.match(coordinator, /mayOpenDmInvitationChooser/);
+  assert.match(coordinator, /requestState === 'pending' \|\| detail\.header\.requestState === 'accepted'/);
 
   const editor = read('../src/components/contact-editor.tsx');
   assert.match(editor, /Пригласить на игру/);
@@ -718,4 +732,132 @@ test('#522 directory first-contact UNKNOWN: exact retry; closed chooser keeps pa
   assert.equal(owner.takeReceiptForOrigin({ kind: 'new-contact', peerId: peer, viewGeneration }), null);
   owner.openNewContact(peer, viewGeneration + 1);
   assert.equal(owner.getSnapshot().receipt, null);
+});
+
+const dmActor = { actorId: 'internal-a', sessionId: 'session-a', generation: 1 };
+const dmResource = { kind: 'direct' as const, id: 'thread-a' };
+const dmCounts = { pendingRequestCount: 0, pendingInvitationCount: 0, dmUnread: 0, gameChatUnread: 0 };
+const dmHeader = (overrides: Partial<Conversation> = {}): Conversation => ({
+  id: dmResource.id, kind: 'direct', requestState: 'accepted', version: 7,
+  peer: { publicPlayerId: 'public-b', displayName: 'Peer' }, role: 'recipient',
+  lastMessageSeq: '1', readThroughSeq: '0', unreadCount: 0, ...overrides,
+});
+const dmMessage = (seq: string): DirectMessage => ({
+  id: `m-${seq}`, conversationId: dmResource.id, seq, kind: 'text',
+  authorPublicPlayerId: 'public-b', createdAt: '2026-11-14T00:00:00Z', contentState: 'live', text: 'hi',
+});
+const dmPage: InboxPage = { counts: dmCounts, nextCursor: null, items: [] };
+const dmTick = () => new Promise<void>(resolve => setImmediate(resolve));
+
+function setupDm(overrides: Partial<MessagesPort> = {}) {
+  let serial = 0;
+  const sent: MessagePacket[] = [];
+  const port: MessagesPort = {
+    inbox: async () => dmPage, counts: async () => dmCounts, identity: async () => 'public-a',
+    direct: async () => dmHeader(),
+    game: async () => { throw Error('unexpected'); }, members: async () => [],
+    invitation: async () => { throw Error('unexpected'); },
+    managed: async () => ({ items: [], nextCursor: null }),
+    history: async () => ({ items: [dmMessage('1')], nextCursor: null }),
+    send: async p => { sent.push(p); return {}; },
+    ...overrides,
+  };
+  const owner = new MessagesCoordinator(port, () => `random-${++serial}`);
+  owner.setActor(dmActor);
+  return { owner, sent };
+}
+
+test('#522 NATIVE68: mayOpenDmInvitationChooser admits pending sender/recipient and accepted', async () => {
+  for (const [requestState, role] of [
+    ['pending', 'initiator'],
+    ['pending', 'recipient'],
+    ['accepted', 'recipient'],
+  ] as const) {
+    const { owner } = setupDm({ direct: async () => dmHeader({ requestState, role }) });
+    owner.focus(dmResource); await dmTick();
+    const view = owner.getSnapshot().viewGeneration;
+    const life = owner.foregroundLifecycle();
+    assert.equal(
+      owner.mayOpenDmInvitationChooser({ peerId: 'public-b', conversationId: 'thread-a' }, dmActor, view, life),
+      true,
+      `${requestState}/${role}`,
+    );
+  }
+});
+
+test('#522 NATIVE68: mayOpenDmInvitationChooser refuses declined/expired/closed and mismatched context', async () => {
+  for (const requestState of ['declined', 'expired', 'closed'] as const) {
+    const { owner } = setupDm({ direct: async () => dmHeader({ requestState }) });
+    owner.focus(dmResource); await dmTick();
+    const view = owner.getSnapshot().viewGeneration;
+    const life = owner.foregroundLifecycle();
+    assert.equal(
+      owner.mayOpenDmInvitationChooser({ peerId: 'public-b', conversationId: 'thread-a' }, dmActor, view, life),
+      false,
+      requestState,
+    );
+  }
+  const { owner } = setupDm();
+  owner.focus(dmResource); await dmTick();
+  const view = owner.getSnapshot().viewGeneration;
+  const life = owner.foregroundLifecycle();
+  const ctx = { peerId: 'public-b', conversationId: 'thread-a' };
+  assert.equal(owner.mayOpenDmInvitationChooser({ ...ctx, peerId: 'other' }, dmActor, view, life), false);
+  assert.equal(owner.mayOpenDmInvitationChooser({ ...ctx, conversationId: 'other' }, dmActor, view, life), false);
+  assert.equal(owner.mayOpenDmInvitationChooser(ctx, { ...dmActor, generation: 2 }, view, life), false);
+  assert.equal(owner.mayOpenDmInvitationChooser(ctx, dmActor, view + 1, life), false);
+});
+
+test('#522 NATIVE68: blur/background retire invite permit; live safety + message pending refuse open path', async () => {
+  const { owner } = setupDm({
+    send: async () => { throw new Error('network'); },
+  });
+  owner.focus(dmResource); await dmTick();
+  const ctx = { peerId: 'public-b', conversationId: 'thread-a' };
+  const view = owner.getSnapshot().viewGeneration;
+  const life = owner.foregroundLifecycle();
+  assert.equal(owner.mayOpenDmInvitationChooser(ctx, dmActor, view, life), true);
+
+  owner.setForeground(false);
+  assert.equal(owner.mayOpenDmInvitationChooser(ctx, dmActor, view, life), false);
+  owner.setForeground(true); await dmTick();
+  assert.equal(owner.mayOpenDmInvitationChooser(ctx, dmActor, view, life), false);
+  const resumedLife = owner.foregroundLifecycle();
+  assert.equal(owner.mayOpenDmInvitationChooser(ctx, dmActor, view, resumedLife), true);
+
+  const beforeBlur = { view: owner.getSnapshot().viewGeneration, life: owner.foregroundLifecycle() };
+  owner.focus(null);
+  assert.equal(owner.mayOpenDmInvitationChooser(ctx, dmActor, beforeBlur.view, beforeBlur.life), false);
+  owner.focus(dmResource); await dmTick();
+  assert.equal(owner.mayOpenDmInvitationChooser(ctx, dmActor, beforeBlur.view, beforeBlur.life), false);
+  assert.equal(
+    owner.mayOpenDmInvitationChooser(ctx, dmActor, owner.getSnapshot().viewGeneration, owner.foregroundLifecycle()),
+    true,
+  );
+
+  // Live safety-held peer: surface refuses open; captured permit also retires via view bump.
+  const openView = owner.getSnapshot().viewGeneration;
+  const openLife = owner.foregroundLifecycle();
+  assert.equal(owner.mayOpenDmInvitationChooser(ctx, dmActor, openView, openLife), true);
+  owner.setPeerSafety('public-b', true, 'thread-a');
+  assert.equal(owner.isPeerSafetyHeld('public-b'), true);
+  assert.equal(owner.mayOpenDmInvitationChooser(ctx, dmActor, openView, openLife), false);
+  owner.setPeerSafety('public-b', false, 'thread-a');
+  assert.equal(owner.isPeerSafetyHeld('public-b'), false);
+
+  // Message pending/UNKNOWN: coordinator permit may still hold; live snapshot.pending is what press refuses.
+  owner.focus(dmResource); await dmTick();
+  const afterSafetyView = owner.getSnapshot().viewGeneration;
+  const afterSafetyLife = owner.foregroundLifecycle();
+  owner.draft(dmResource, 'keep-draft');
+  await owner.act(dmResource, 'send');
+  assert.equal(owner.getSnapshot().pending['direct:thread-a']?.state, 'unknown');
+  assert.equal(
+    owner.mayOpenDmInvitationChooser(ctx, dmActor, afterSafetyView, afterSafetyLife)
+      || owner.mayOpenDmInvitationChooser(
+        ctx, dmActor, owner.getSnapshot().viewGeneration, owner.foregroundLifecycle(),
+      ),
+    true,
+  );
+  assert.ok(owner.getSnapshot().pending['direct:thread-a']);
 });
