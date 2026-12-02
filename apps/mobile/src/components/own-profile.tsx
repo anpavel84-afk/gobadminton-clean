@@ -9,10 +9,50 @@ import { playerLevelLabel } from '../presentation.ts';
 import { trainerActive } from '../trainer-profile.ts';
 import { colors } from '../theme.ts';
 import { CoverEditor } from './cover-editor.tsx';
+import { DiscoveryIcon } from './discovery-icon.tsx';
 import { LookingForGameCard } from './looking-for-game.tsx';
 import { PlayerAvatar } from './player-card.tsx';
 import { PlayerProfileHero } from './player-hero.tsx';
 import { Label, Loading, PrimaryButton, TextButton, styles } from './ui.tsx';
+
+/** Accepted-web op-04 entry: navigate only to existing `/players` catalog/Radar — no enable/consent/GPS/mutation. */
+export function OwnPlayersNearYouEntry() {
+  const router = useRouter();
+  const openPlayers = () => { router.push('/players'); };
+  return <View
+    style={[styles.card, { backgroundColor: colors.ink, borderColor: colors.ink }]}
+    accessibilityLabel="Игроки рядом с вами"
+  >
+    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 14 }}>
+      <View
+        accessible={false}
+        style={{
+          width: 44, height: 44, borderRadius: 12, backgroundColor: '#26362d',
+          alignItems: 'center', justifyContent: 'center',
+        }}
+      >
+        <DiscoveryIcon name="map" color={colors.lime} />
+      </View>
+      <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+        <Label style={{ color: colors.lime, fontSize: 12, lineHeight: 17, fontWeight: '600' }}>Поиск поблизости</Label>
+        <Label accessibilityRole="header" style={[styles.subtitle, { color: colors.card }]}>Игроки рядом с вами</Label>
+        <Label style={{ color: '#bdc8bc', fontSize: 12, lineHeight: 17 }}>Временный поиск по приблизительной близости</Label>
+      </View>
+    </View>
+    <PrimaryButton title="Открыть Radar" onPress={openPlayers} />
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Перейти к игрокам"
+      onPress={openPlayers}
+      style={({ pressed }) => [{
+        alignSelf: 'flex-start', minHeight: 44, minWidth: 44, justifyContent: 'center',
+        paddingVertical: 10, paddingHorizontal: 4, opacity: pressed ? 0.7 : 1,
+      }]}
+    >
+      <Label style={{ color: colors.lime, fontSize: 14, lineHeight: 20, fontWeight: '600' }}>Перейти к игрокам →</Label>
+    </Pressable>
+  </View>;
+}
 
 export function OwnProfileCard({ onEdit, onSettings, settingsOpen }: {
   onEdit: () => void; onSettings: () => void; settingsOpen: boolean;
@@ -176,6 +216,10 @@ export function OwnProfileCard({ onEdit, onSettings, settingsOpen }: {
         pendingLooking={lookingPending}
         pendingStatus={lookingPending ? state.command?.status : undefined}
       />
+    </>}
+    {/* op-04: outside social-profile body — visible on social error/unavailable; guest never mounts OwnProfileCard. */}
+    <OwnPlayersNearYouEntry />
+    {profile && player && <>
       <View style={styles.card} accessibilityLabel="Видимость профиля">
         <Label style={{ color: colors.secondary, fontSize: 12, lineHeight: 17, fontWeight: '600' }}>Что увидят другие игроки</Label>
         <Label accessibilityRole="header" style={styles.subtitle}>Видимость профиля</Label>

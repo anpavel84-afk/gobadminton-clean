@@ -608,6 +608,19 @@ Status labels: **VERIFIED_SOURCE** (inspected code/docs), **GAP** (confirmed mis
 | Evidence | Mobile unit `profile-return.test.ts`; wiring `messages.tsx` / `messages-coordinator.ts` / `app/players/[publicPlayerId].tsx` / `profile-return.ts` |
 | Status | **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE** — #522 PARTIAL NATIVE67 source; UAT=NOT_TESTED; not READY/ACTIVE |
 
+## P-09 · Own profile «Игроки рядом с вами» op-04 → existing `/players` (#522 PARTIAL) · NATIVE68
+
+| Field | Content |
+| --- | --- |
+| Authority | Accepted web `ProfilePage.tsx` op-04 `own-radar-card` + `players.css`; Owner #522 NATIVE68 / OD-017 |
+| Entry | Authenticated non-editing `/profile` via `OwnProfileCard` → `OwnPlayersNearYouEntry` (guest branch never mounts) |
+| Trigger | Explicit «Открыть Radar» or «Перейти к игрокам →» only |
+| Expected | Block present even when social-profile load fails/unavailable (outside social-only body; after Looking when profile ready, before visibility); same Russian copy as web; both CTAs `router.push('/players')` only; **no** auto Radar enable, consent, location permission, mutation, proximity fake, or extra API; existing players catalog/Radar remains authority; native Back / profile editor / settings unchanged |
+| Accessibility | Named section; PrimaryButton + min-44dp secondary; existing tokens/`DiscoveryIcon`/card |
+| Non-scope | New Radar UX; GPS/consent wiring; backend/auth; PROD; versionCode bump (release agent owns 68); Mode B READY claim |
+| Evidence | Mobile unit `own-profile.test.ts` composition; wiring `own-profile.tsx` / `app/profile.tsx` |
+| Status | **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE** — #522 PARTIAL NATIVE68 source; UAT=NOT_TESTED; not READY/ACTIVE |
+
 ## Explicit non-claims
 
 - Candidate APK URL/SHA remain NULL until Root binds a future build — unit/export success is not UI PASS.

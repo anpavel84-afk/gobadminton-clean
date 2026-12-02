@@ -1,3 +1,11 @@
+## Current source checkpoint · NATIVE68 own-profile op-04 Players near you (source only; versionCode 67 preserved)
+
+Android versionCode **67** / native67 pins remain unchanged for this author step — release agent owns counter **68** after import. Cursor Auto NATIVE68 source adds accepted-web own-profile op-04 «Игроки рядом с вами» entry that only opens existing `/players`; awaits independent QA, Product CI, DEV smoke and partialAPK. Accepted DEV base `78cbf2a0d837cb77f6fce2981ec55063e96a24d2` and prior receipts unchanged until trusted importer/release agent bind them. Device/Owner UAT=NOT_TESTED; not READY/ACTIVE.
+
+## #522 native own-profile op-04 Players near you → `/players` (source only) · NATIVE68
+
+SOURCE ONLY (#522 Owner assignment `OWNER522_NATIVE_PROFILE_RADAR68`; revision `9e7aaf2f…`; **versionCode 67 unchanged** — release agent owns 68). Accepted-web ProfilePage op-04 on native authenticated non-editor own profile: `OwnPlayersNearYouEntry` outside social-profile-only body so the block stays visible when social-profile API errors; absent in guest branch; Russian copy matches web; «Открыть Radar» and «Перейти к игрокам →» both `push('/players')` only — no auto Radar enable, consent, location, mutation, or fake proximity; existing catalog/Radar authority; Back/editor/settings preserved. Focused composition check in `own-profile.test.ts`. Behavior contract **P-09** **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE**. Device/OTA/iOS/UAT=NOT_TESTED; #522 remains PARTIAL; not READY/ACTIVE; author self-check ≠ independent QA.
+
 ## Current source checkpoint · NATIVE67 DM peer profile (source only; versionCode 66 preserved)
 
 Android versionCode **66** / native66 pins remain unchanged for this author step — release agent owns counter **67** after import. Cursor Auto NATIVE67 source adds accepted-web DM peer avatar/name → public profile with strict `/messages/direct/:id` return; awaits independent QA, Product CI, DEV smoke and partialAPK. Accepted DEV base `2838c588ecae26ab597d4bdde916dad263875e55` and prior receipts unchanged until trusted importer/release agent bind them. Device/Owner UAT=NOT_TESTED; not READY/ACTIVE.
