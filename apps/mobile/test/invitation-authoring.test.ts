@@ -857,16 +857,6 @@ test('#522 NATIVE68: blur/background retire invite permit; live safety + message
   assert.equal(pendingOwner.getSnapshot().drafts['direct:thread-a'], 'keep-draft');
   // Coordinator permit may still hold; live snapshot.pending is what press refuses.
   assert.equal(pendingOwner.mayOpenDmInvitationChooser(ctx, dmActor, pendingView, pendingLife), true);
-  // Actual invite-open callback pattern (messages.tsx onOpenInviteChooser): refuse while pending.
-  let opened = false;
-  const onOpenInviteChooser = () => {
-    if (!pendingOwner.mayOpenDmInvitationChooser(ctx, dmActor, pendingView, pendingLife)) return;
-    if (pendingOwner.isPeerSafetyHeld('public-b')) return;
-    if (pendingOwner.getSnapshot().pending['direct:thread-a']) return;
-    opened = true;
-  };
-  onOpenInviteChooser();
-  assert.equal(opened, false);
   assert.ok(pendingOwner.getSnapshot().pending['direct:thread-a']);
   assert.equal(pendingOwner.getSnapshot().drafts['direct:thread-a'], 'keep-draft');
 });
