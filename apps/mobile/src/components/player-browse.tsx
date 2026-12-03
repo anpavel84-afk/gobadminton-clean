@@ -183,7 +183,7 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
     if(!current() || flying.current || token && motion.current!==token)return;
     flying.current=true;
     const nowReduced=reducedRef.current;
-    const x=browseExitTranslationPx({dir,width:size.width,height:size.height,rotationDeg:browseDragRotationDeg(dx,size.width,nowReduced),currentX:dx});
+    const x=browseExitTranslationPx({dir,width:size.width,height:size.height,rotationDeg:browseDragRotationDeg(token ? dir*size.width : dx,size.width,nowReduced),currentX:dx});
     Animated.timing(pose,{toValue:{x:nowReduced?0:x,y:0},duration:nowReduced?0:browseExitDurationMs(x-dx,velocity),useNativeDriver:true}).start(({finished})=>{
       if(token && motion.current!==token)return;
       if(finished && current()){

@@ -426,7 +426,7 @@ test('#522 player-browse hooks warmup without retargeting gestures or match comm
   // Gestures / match path unchanged ownership
   assert.match(browse, /new BrowseGesture\(/);
   assert.match(browse, /owner\.act\(/);
-  assert.match(browse, /void owner\.act\(kind==='request'\?'send':'withdraw'/);
+  assert.match(browse, /const pending=owner\.act\(kind==='request'\?'send':'withdraw'/);
   // Warmup must not gate action/exit
   const action = browse.slice(browse.indexOf("const action = (kind:'skip'|'request'|'withdraw'"), browse.indexOf('const callbacks:PanResponderCallbacks'));
   assert.doesNotMatch(action, /mediaWarmup|prefetch|warmup/);

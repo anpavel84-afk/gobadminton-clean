@@ -3472,6 +3472,20 @@ test('qualified RIGHT holds its release pose until confirmed outgoing and comple
   ui.animations[0]!.done?.({finished:true});assert.equal(owner.getSnapshot().selected,'other');ui.render();assert.equal(ui.animations[1]?.duration,160,'next card enters smoothly');ui.cleanup();
 });
 
+test('confirmed RIGHT clears the fully rotated 320dp card before selection',async()=>{
+  const gate=deferred<unknown>();let sent=0;
+  const view={relationship:'none',interestId:null,version:null,capabilities:{canSend:true,canWithdraw:false}};
+  const owner=new PlayInterestCoordinator({read:async()=>({items:[view]}),send:async()=>{sent++;return gate.promise;},random:()=> 'motion-key'});
+  const peer={publicPlayerId:'peer',displayName:'Тест',cityId:null,areaKey:null,level:null,bio:null,trainer:false,lookingForGame:true};
+  owner.setActor({actorId:'motion',sessionId:'session',generation:1});owner.stage({cityId:null,name:'',looking:false,trainer:false},{items:[peer,{...peer,publicPlayerId:'other'}],nextCursor:null});owner.enter();
+  const ui=await mountBrowseEvents(owner,{queued:true});await new Promise(done=>setImmediate(done));ui.render().setSize({width:320,height:500});const card=ui.render();
+  card.handlers.onStartShouldSetPanResponder!({nativeEvent:{timestamp:1000}});card.handlers.onMoveShouldSetPanResponder!({nativeEvent:{timestamp:1080}},{dx:100,dy:0});card.handlers.onPanResponderMove!({nativeEvent:{timestamp:1080}},{dx:100,dy:0});card.handlers.onPanResponderRelease!({nativeEvent:{timestamp:1081}},{dx:100,dy:0});
+  assert.equal(sent,1);assert.equal(owner.getSnapshot().command?.status,'sending');assert.equal(ui.animations.length,0,'reserved RIGHT must not start return animation');assert.equal(owner.getSnapshot().selected,'peer');
+  gate.resolve({...interestReceipt,outcome:'outgoing'});await new Promise(done=>setImmediate(done));assert.equal(ui.animations.length,1);assert.equal(owner.getSnapshot().selected,'peer');
+  const target=(ui.animations[0]!.toValue as {x:number}).x;const radians=12*Math.PI/180;const leftmost=160+target-(160*Math.cos(radians)+250*Math.sin(radians));assert.ok(leftmost>=320,'the rotated card must fully clear before advancing');
+  ui.animations[0]!.done?.({finished:true});assert.equal(owner.getSnapshot().selected,'other');ui.render();assert.equal(ui.animations[1]?.duration,160,'next card enters smoothly');ui.cleanup();
+});
+
 test('reduced motion changed while RIGHT is pending advances without an entry animation',async()=>{
   const gate=deferred<unknown>();let sent=0;
   const view={relationship:'none',interestId:null,version:null,capabilities:{canSend:true,canWithdraw:false}};
