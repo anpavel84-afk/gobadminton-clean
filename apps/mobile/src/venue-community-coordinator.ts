@@ -147,7 +147,7 @@ export class VenueCommunityCoordinator {
   }
   private editable(commentId: string) {
     return this.state.actor && this.state.scope && this.state.roots.phase === 'ready' && this.state.roots.pages[0]?.page.canCreate
-      ? this.rows().find(c => c.id === commentId && c.mine && !c.deleted && c.parentCommentId === null && c.body !== null) : undefined;
+      ? this.rows().find(c => c.id === commentId && c.mine && !c.deleted && c.parentCommentId === null) : undefined;
   }
   private compatibleEdit(commentId: string) {
     const saved = this.edits.get(commentId), c = this.editable(commentId);
@@ -175,7 +175,7 @@ export class VenueCommunityCoordinator {
     if (!c || !actor || !scope) return false;
     if (!this.compatibleEdit(commentId)) {
       this.edits.set(commentId, {actor, scope, revision:this.editRevision(c)});
-      this.show({drafts:{...this.state.drafts,[`edit:${commentId}`]:c.body!}});
+      this.show({drafts:{...this.state.drafts,[`edit:${commentId}`]:c.body ?? ''}});
     }
     return true;
   };
@@ -199,7 +199,7 @@ export class VenueCommunityCoordinator {
     if (action.kind === 'create') return !!((!action.parentCommentId || this.getThread(action.parentCommentId).phase === 'ready' && this.getThread(action.parentCommentId).pages[0]?.page.canCreate) && s.roots.phase === 'ready' && s.roots.pages[0]?.page.canCreate && (action.parentCommentId === null
       ? action.parentEntityId === s.scope.canonicalVenueId
       : this.rows().some(c => c.id === action.parentCommentId && !c.parentCommentId && !c.deleted && c.entityId === action.parentEntityId)));
-    if (action.kind === 'edit' || action.kind === 'delete') return !!(s.roots.phase === 'ready' && s.roots.pages[0]?.page.canCreate && this.rows().some(c => c.id === action.comment.id && c.version === action.comment.version && c.mine && !c.deleted && !c.parentCommentId && JSON.stringify(c) === JSON.stringify(action.comment)));
+    if (action.kind === 'edit' || action.kind === 'delete') return !!(s.roots.phase === 'ready' && s.roots.pages[0]?.page.canCreate && (action.kind !== 'edit' || action.photoIds === undefined || this.compatibleEdit(action.comment.id)) && this.rows().some(c => c.id === action.comment.id && c.version === action.comment.version && c.mine && !c.deleted && !c.parentCommentId && JSON.stringify(c) === JSON.stringify(action.comment)));
     const r = action.report;
     return r.venueId === s.venueId && (r.subjectKind === 'aggregate' ? s.summaryPhase === 'ready' && s.summary?.state !== 'unavailable'
       : r.subjectKind === 'own_vote' ? s.ownPhase === 'ready' && !!own && own.version === r.expectedVersion && !own.withdrawn

@@ -447,7 +447,7 @@ test('#522 APK45 source wiring: DM chooser, create opt-in (create retained; revo
   assert.match(revokeBlock, /requirePrincipalMutation\(request\)/);
   assert.doesNotMatch(revokeBlock, /requireCookieMutation\(request\)/);
 
-  assert.equal(JSON.parse(read('../app.json')).expo.android.versionCode, 75);
+  assert.equal(JSON.parse(read('../app.json')).expo.android.versionCode, 76);
 });
 
 test('#522 directory first-contact: open/load do not send; explicit invite fresh version; cancel keeps surface clear', async () => {
