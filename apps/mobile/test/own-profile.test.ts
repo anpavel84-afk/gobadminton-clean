@@ -66,6 +66,32 @@ test('#522 own-profile trainer card after personal messages', () => {
   assert.ok(visibilityCard >= 0 && messagesCard > visibilityCard && trainerCard > messagesCard);
 });
 
+test('#522 NATIVE68 P-09: op-04 OwnPlayersNearYouEntry outside social body; both CTAs /players only; guest route omits', () => {
+  // Composition / destination wiring — not a Russian copy-string mirror matrix.
+  const own = read('../src/components/own-profile.tsx');
+  const entryFn = own.indexOf('export function OwnPlayersNearYouEntry');
+  const looking = own.indexOf('<LookingForGameCard');
+  const mount = own.indexOf('<OwnPlayersNearYouEntry');
+  const visibility = own.indexOf('accessibilityLabel="Видимость профиля"');
+  assert.ok(entryFn >= 0 && looking >= 0 && mount > looking && visibility > mount);
+  // Mount sits after the first profile&&player fragment close (social-only body), not inside it.
+  const firstProfileBranch = own.indexOf('{profile && player &&');
+  const firstFragmentClose = own.indexOf('</>', looking);
+  assert.ok(firstProfileBranch >= 0 && firstFragmentClose > looking && mount > firstFragmentClose && mount < visibility);
+  const entryBody = own.slice(entryFn, own.indexOf('export function OwnProfileCard'));
+  assert.equal((entryBody.match(/router\.push\('\/players'\)/g) || []).length, 1);
+  assert.match(entryBody, /Открыть Radar/);
+  assert.match(entryBody, /Перейти к игрокам →/);
+  assert.doesNotMatch(entryBody, /setRadar|requestPermission|geolocation|radarConsent|enableRadar/i);
+  const route = read('../app/profile.tsx');
+  assert.match(route, /\{!editing && <OwnProfileCard/);
+  assert.doesNotMatch(route, /OwnPlayersNearYouEntry/);
+  // Guest/unverifiable card precedes authenticated fragment that mounts OwnProfileCard.
+  const guestCard = route.indexOf("(auth.status === 'guest' || auth.status === 'unverifiable') && <View style={styles.card}>");
+  const authFrag = route.indexOf("{auth.status === 'authenticated' && auth.me && <>");
+  const ownMount = route.indexOf('{!editing && <OwnProfileCard');
+  assert.ok(guestCard >= 0 && authFrag > guestCard && ownMount > authFrag);
+});
 test('#522 P2: trainer card stale exposes reachable authoritative refresh CTA', () => {
   const source = read('../src/components/own-profile.tsx');
   const pendingStart = source.indexOf('const pendingTrainerStatus');
