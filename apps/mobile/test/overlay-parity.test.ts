@@ -52,8 +52,8 @@ test('Owner #522 Players floating Swipe shares its zone with the optional active
   assert.match(players, /pointerEvents="box-none"/);
   assert.match(players, /floatingEntryHeight\+32/);
   assert.match(players, /accessibilityLabel="Свайп — просмотр игроков карточками"/);
-  assert.match(players, /radarState\.activation\?\.state === 'active' && <Pressable/);
-  assert.match(players, />На карте</);
+  assert.match(players, /radarState\.activation\?\.state === 'active' && <NativeMapButton/);
+  assert.match(read('../components/NativeMapButton.tsx'), />На карте</);
   assert.match(players, />Свайп</);
   assert.doesNotMatch(players, /showFloatingSwipe|inlineSwipeBottom/);
 });

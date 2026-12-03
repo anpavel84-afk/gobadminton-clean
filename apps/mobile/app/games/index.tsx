@@ -13,6 +13,7 @@ import { usePreferences } from '../../src/state.tsx';
 import { cityDate, discoveryCityHeading, discoveryDateLabel, discoveryDayBounds, discoveryListPresentation, levelGuideSkillFor, levelGuideSkills, nextCalendarDay, LEVEL_GUIDE_DISCLAIMER, LEVEL_GUIDE_DISCOVERY_SCOPE_NOTE } from '../../src/presentation.ts';
 import { colors } from '../../src/theme.ts';
 import { GameCard } from '../../src/components/game-card.tsx';
+import { NativeMapButton } from '../../components/NativeMapButton.tsx';
 import { DiscoveryIcon } from '../../src/components/discovery-icon.tsx';
 import { DiscoveryChip, DiscoveryCreateBanner, DiscoverySheet, ErrorState, Header, Label, Loading, PrimaryButton, ScreenFrame, TextButton, styles } from '../../src/components/ui.tsx';
 
@@ -81,16 +82,9 @@ export default function GuestGames() {
   const closeSheet = () => setSheet(null);
   const filterActive = activityKind !== 'all' || Boolean(trainer);
   const mapEntry = city ? (
-    <Pressable accessibilityRole="button" accessibilityLabel="Показать на карте" onPress={openMap}
+    <NativeMapButton accessibilityLabel="Показать на карте" onPress={openMap}
       onLayout={event => setMapEntryHeight(event.nativeEvent.layout.height)}
-      style={[
-      {position:'absolute',bottom:16,alignSelf:'center',maxWidth:'100%'},
-      {minHeight:48,borderRadius:999,paddingVertical:6,paddingLeft:6,paddingRight:16,
-        backgroundColor:colors.card,borderWidth:1,borderColor:colors.line,shadowColor:colors.ink,shadowOffset:{width:0,height:4},shadowOpacity:0.12,shadowRadius:12,elevation:4,
-        flexDirection:'row',alignItems:'center',justifyContent:'center',gap:10}]}>
-      <View style={{width:36,height:36,borderRadius:10,backgroundColor:colors.lime,alignItems:'center',justifyContent:'center'}}><DiscoveryIcon name="map" color={colors.purple} /></View>
-      <Label style={{fontWeight:'600',flexShrink:1}}>Показать на карте</Label>
-    </Pressable>
+      style={{position:'absolute',bottom:16,alignSelf:'center'}} />
   ) : null;
   return <ScreenFrame header={<Header />}>
     <FlatList ref={listRef} onScroll={event => {listOffset.current=event.nativeEvent.contentOffset.y;restoreOffset.current=null;}} scrollEventThrottle={100}
