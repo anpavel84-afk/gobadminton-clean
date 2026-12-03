@@ -437,7 +437,7 @@ test('#598B r3 pending file read blocks Send; uploadOne/read recheck locked (neg
   assert.match(composer, /pendingReads/);
   assert.match(composer, /setPendingReads/);
   assert.match(composer, /applyPendingReadDelta/);
-  assert.match(composer, /canSend: \(text: string\) => !reading && commentSendReady\(text, items\)/);
+  assert.match(composer, /canSend: \(text: string\) => !reading && commentSendReady\(text, itemsRef\.current\)/);
   assert.match(composer, /checking: hasCheckingPhoto\(items\) \|\| reading/);
   const uploadStart = composer.indexOf('const uploadOne = useCallback');
   const uploadEnd = composer.indexOf('const withdrawOne = useCallback');

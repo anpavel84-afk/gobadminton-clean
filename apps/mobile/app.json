@@ -50,7 +50,7 @@
           ]
         }
       ],
-      "versionCode": 73
+      "versionCode": 74
     },
     "plugins": [
       "expo-router",

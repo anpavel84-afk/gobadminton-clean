@@ -6,6 +6,7 @@ import { useVenueCommunity } from '../venue-community-runtime.tsx';
 import type { VenueCommunityCoordinator, Thread, Operation } from '../venue-community-coordinator.ts';
 import type { Comment, Action, CreateVenueCommunityReportRequest, Packet } from '../venue-community.ts';
 import { commentText } from '../venue-community.ts';
+import { sendVenuePhotoReply } from '../venue-reply-photo-send.ts';
 import {
   applyPublishOperationUpdates,
   evaluateCommentCreateAtPress,
@@ -308,11 +309,7 @@ function CommentRow({comment:c,owner,canCreate,locked,report,remove,commit,reply
     {!reply && <>
       {canCreate && s.actor && !c.deleted && <ActionButton title="Ответить" disabled={locked} expanded={replying} onPress={() => { setReplying(!replying); if (!s.replies[c.id]) void owner.loadThread(c.id); }} />}
       {replying && canCreate && s.actor && !c.deleted && <>
-        <Label>Ответ · {c.author?.displayName ?? 'Игрок'}</Label>
-        <Field label="Ответ" value={s.drafts[c.id] ?? ''} disabled={locked} onChange={text => owner.setDraft(c.id,text)} />
-        <PrimaryButton title="Отправить ответ" disabled={locked || replies?.phase !== 'ready' || !replies.pages[0]?.page.canCreate || !validText(s.drafts[c.id] ?? '')}
-          onPress={() => commit({kind:'create',text:s.drafts[c.id]!,parentCommentId:c.id,parentEntityId:c.entityId})} />
-        <ActionButton title="Отмена ответа" onPress={() => setReplying(false)} />
+        <ReplyPhotoComposer key={c.id} comment={c} locked={locked} ready={replies?.phase === 'ready' && !!replies.pages[0]?.page.canCreate} onCancel={() => setReplying(false)} />
       </>}
       {(c.replyCount > 0 || replies) && <ActionButton title={expanded ? 'Скрыть ответы' : `Показать ответы · ${replies?.pages[0]?.page.visibleCount ?? c.replyCount}`} expanded={expanded}
         onPress={() => {setExpanded(!expanded);if (!expanded && !replies?.pages.length) void owner.loadThread(c.id);}} />}
@@ -322,4 +319,34 @@ function CommentRow({comment:c,owner,canCreate,locked,report,remove,commit,reply
       </>}
     </>}
   </View>;
+}
+
+/** Each open reply owns its own staged media; unmount never withdraws a stage. */
+function ReplyPhotoComposer({comment, locked, ready, onCancel}: {comment: Comment; locked: boolean; ready: boolean; onCancel: () => void}) {
+  const {owner, state: s} = useVenueCommunity();
+  const photos = useVenueCommentPhotoComposer(s.scope?.canonicalVenueId ?? null, s.actor, locked);
+  const pending = useRef<PendingPublishMap>(new Map());
+  const live = useRef(true);
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  useEffect(() => {
+    const result = applyPublishOperationUpdates(pending.current, s.operations);
+    pending.current = result.pending;
+    if (result.retireIds.length) photos.retirePublished(result.retireIds);
+    if (result.refusedWithPhotos) photos.recheckExpiry();
+  }, [s.operations, photos]);
+  const draft = s.drafts[comment.id] ?? '';
+  const textValid = !draft.trim() || validText(draft);
+  const enabled = ready && !locked && textValid && photos.canSend(draft)
+    && evaluateCommentCreateAtPress(draft, photos.items, {textValid, checking: photos.checking}).submit;
+  return <>
+    <Label>Ответ · {comment.author?.displayName ?? 'Игрок'}</Label>
+    <Field label="Ответ" value={draft} disabled={locked} onChange={text => owner.setDraft(comment.id,text)} />
+    <VenueCommentPhotoComposer model={photos} disabled={locked} />
+    <PrimaryButton title="Отправить ответ" disabled={!enabled} onPress={() => {
+      if (!ready || !s.actor || !s.scope || !s.venueId) return;
+      sendVenuePhotoReply(owner, {actor:s.actor, venueId:s.venueId, canonicalVenueId:s.scope.canonicalVenueId, parentId:comment.id}, draft, photos,
+        (key, ids) => { pending.current = notePendingPublish(pending.current, key, ids); }, () => live.current);
+    }} />
+    <ActionButton title="Отмена ответа" disabled={locked} onPress={() => { live.current = false; onCancel(); }} />
+  </>;
 }
