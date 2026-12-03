@@ -150,7 +150,7 @@ function CommunityPanel({name}:{name:string}) {
         {s.ownPhase === 'error' && <><Label accessibilityRole="alert">Не удалось загрузить вашу оценку</Label><ActionButton title="Обновить мою оценку" onPress={() => void owner.loadOwn()} /></>}
         {own && !own.withdrawn && own.value !== null && <Label>Ваша оценка · {own.value} из 5</Label>}
         {own?.moderationState === 'withheld' && <Label>Оценка снята с публичной сводки</Label>}
-        <View accessibilityRole="radiogroup" accessibilityLabel="Ваша оценка площадки" style={{flexDirection:'row',flexWrap:'wrap',gap:6}}>
+        <View accessibilityRole="radiogroup" accessibilityLabel="Ваша оценка площадки" style={{flexDirection:'row',flexWrap:'wrap',gap:2}}>
           {[1,2,3,4,5].map(value => <Pressable key={value} accessibilityRole="radio" accessibilityLabel={`${value} из 5`} accessibilityState={{checked:s.selected === value,disabled:locked || !owner.canRate()}}
             disabled={locked || !owner.canRate()} onPress={() => owner.select(value)} style={{minWidth:48,minHeight:48,padding:6,justifyContent:'center',alignItems:'center',borderRadius:12,backgroundColor:s.selected === value ? '#EEE6FF' : colors.paper,opacity:locked || !owner.canRate() ? 0.5 : 1}}>
             <Label accessible={false} style={{fontSize:28,lineHeight:36,color:colors.purple}}>{value <= (s.selected ?? 0) ? '★' : '☆'}</Label>

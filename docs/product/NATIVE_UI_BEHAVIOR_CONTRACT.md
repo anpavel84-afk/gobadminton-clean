@@ -652,3 +652,7 @@ Status labels: **VERIFIED_SOURCE** (inspected code/docs), **GAP** (confirmed mis
 ## V-04 · Venue discussion reply photos (#522 PARTIAL)
 
 Accepted web offers staged photos on replies. Native reply composers now use the existing rights, picker and staged-photo flow per parent; only explicit Send creates the reply with ready photo IDs. Actor, session, venue and parent remain bound to the reviewed packet; cancel or scope retirement never withdraws published or unresolved media. UNKNOWN retains the original packet for explicit reconciliation. Root comment photos and moderation remain unchanged. Source pending independent QA, CI, binary and device verification; #522 remains open.
+
+## V-05 · Compact venue rating row (#522 PARTIAL)
+
+The native rating group uses a 2 dp gap so five 48 dp minimum targets fit the observed 250 dp card content width. Each target remains a separate radio; selecting does not submit, and existing eligibility and explicit-submit checks remain. Wrapping stays available for larger content. Source checks cover the layout constraints; independent QA, a new binary and compact/large-font device rendering remain pending. Web comparison is source-based; no signed-in compact web capture is claimed.
