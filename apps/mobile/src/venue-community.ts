@@ -161,7 +161,7 @@ export type Action =
   | { kind: 'upsert'; value: number; expectedVersion: number }
   | { kind: 'withdraw'; expectedVersion: number }
   | { kind: 'create'; text: string; parentCommentId: string | null; parentEntityId: string; photoIds?: readonly string[] }
-  | { kind: 'edit'; comment: Comment; text: string }
+  | { kind: 'edit'; comment: Comment; text: string; photoIds?: readonly string[] }
   | { kind: 'delete'; comment: Comment }
   | { kind: 'report'; report: CreateVenueCommunityReportRequest };
 export type Packet = Readonly<{ actor: Readonly<Actor>; scope: Scope; action: Readonly<Action>; key: string; method: 'PUT' | 'POST' | 'DELETE'; path: string; body: Readonly<Record<string, unknown>> }>;
@@ -191,7 +191,15 @@ export function freezePacket(actor: Actor, scope: Scope, action: Action, key: st
   } else if (action.kind === 'edit' || action.kind === 'delete') {
     const c = action.comment; if (!c.mine || c.deleted || c.parentCommentId !== null) return invalid();
     path = `/comments/${id(c.id)}`; method = action.kind === 'edit' ? 'PUT' : 'DELETE'; body = { expectedVersion: version(c.version) };
-    if (action.kind === 'edit') { body.text = commentText(action.text); body.photoIds = Object.freeze(c.photos.map(p => id(p.id))); }
+    if (action.kind === 'edit') {
+      const original = c.photos.map(p => id(p.id));
+      const photos = action.photoIds === undefined ? original : action.photoIds.map(photoId => id(photoId));
+      if (new Set(photos).size !== photos.length || original.filter(photoId => photos.includes(photoId)).join() !== photos.join()) return invalid();
+      const trimmed = typeof action.text === 'string' ? action.text.trim() : '';
+      if (!trimmed && !photos.length) return invalid();
+      body.text = trimmed ? commentText(action.text) : '';
+      body.photoIds = Object.freeze(photos);
+    }
   } else {
     const r = action.report;
     if (r.targetKind !== 'venue_community' || r.venueId !== scope.venueId || !['harassment','spam','fake_profile','inappropriate','other'].includes(r.reasonCode)) return invalid();
@@ -218,10 +226,10 @@ export function parseReceipt(raw: unknown, p: Packet): CommunityOwnVoteResponse 
   const c = parseComment(raw);
   const entityId = a.kind === 'create' ? a.parentEntityId : a.comment.entityId;
   // Photo-only create may return a null body; text-required creates still reject a null body.
-  const allowNullBody = a.kind === 'delete' || (a.kind === 'create' && !!a.photoIds?.length);
+  const allowNullBody = a.kind === 'delete' || (a.kind === 'create' && !!a.photoIds?.length) || (a.kind === 'edit' && p.body.text === '' && !!(p.body.photoIds as readonly string[]).length);
   if ((!allowNullBody && c.body === null) || !c.mine || c.entityId !== entityId || c.parentCommentId !== (a.kind === 'create' ? a.parentCommentId : a.comment.parentCommentId)) return invalid();
   if (a.kind === 'create' ? c.version !== 1 || c.deleted : c.id !== a.comment.id || c.version !== a.comment.version + 1 || c.deleted !== (a.kind === 'delete')) return invalid();
-  if (a.kind === 'edit' && (c.photos.map(p => p.id).join() !== a.comment.photos.map(p => p.id).join())) return invalid();
+  if (a.kind === 'edit' && (c.photos.map(p => p.id).join() !== (p.body.photoIds as readonly string[]).join())) return invalid();
   // Public body masking is server presentation, not local approval or a raw-text equality check.
   return c;
 }

@@ -189,6 +189,40 @@ test('confirmed masked edit clears only its draft and retains authoritative phot
   assert.equal(owner.getSnapshot().drafts.root,'Unrelated root');assert.equal(owner.getSnapshot().drafts[replyId],'Unrelated reply');
   assert.equal(owner.getSnapshot().drafts[`edit:${replyId}`],'Unrelated edit');
 });
+test('removing a published venue photo is staged until explicit save and is bound to the exact edit revision',async()=>{
+  const {owner,ports}=await fixture();
+  const secondId='00000000-0000-4000-8000-000000000006';
+  const photo=(id:string,v=1)=>({id,width:400,height:300,url:`/v1/comments/${rootId}/revisions/${v}/photos/${id}`});
+  const original=row({body:null,photos:[photo(photoId),photo(secondId)]});
+  ports.comments=async q=>page(q,[original]);await owner.loadThread(null);
+  assert.equal(owner.beginEdit(rootId),true);assert.equal(owner.getSnapshot().drafts[`edit:${rootId}`],'');
+  const current=owner.rows()[0]!,selection=[secondId];
+  const action:Action={kind:'edit',comment:current,text:'',photoIds:selection};
+  let sends=0;ports.send=async()=>{sends++;return row({body:null,version:2,photos:[photo(secondId,2)]});};
+  const cancelled=owner.review(action)!;assert.ok(cancelled);owner.cancelReview(cancelled.key);
+  assert.equal(sends,0);assert.deepEqual(owner.rows()[0]!.photos.map(p=>p.id),[photoId,secondId]);
+  const packet=owner.review(action)!;assert.ok(packet);selection.length=0;
+  assert.deepEqual(packet.body,{expectedVersion:1,text:'',photoIds:[secondId]});
+  assert.throws(()=>freezePacket(actor,scope,{kind:'edit',comment:current,text:'',photoIds:[]},replyId));
+  assert.throws(()=>freezePacket(actor,scope,{kind:'edit',comment:current,text:'ok',photoIds:[replyId]},replyId));
+  assert.throws(()=>freezePacket(actor,scope,{kind:'edit',comment:current,text:'ok',photoIds:[secondId,secondId]},replyId));
+  await owner.commit(packet.key);assert.equal(sends,1);assert.equal(owner.getSnapshot().operations.at(-1)!.status,'confirmed');
+  assert.throws(()=>parseReceipt(row({version:2,body:null,photos:[photo(photoId,2)]}),packet));
+});
+test('photo edit UNKNOWN never auto-replays and actor or revision changes retire the edit authority',async()=>{
+  const {owner,ports}=await fixture();
+  const original=row({photos:[{id:photoId,width:400,height:300,url:`/v1/comments/${rootId}/revisions/1/photos/${photoId}`}]});
+  ports.comments=async q=>page(q,[original]);await owner.loadThread(null);assert.equal(owner.beginEdit(rootId),true);
+  const current=owner.rows()[0]!,action:Action={kind:'edit',comment:current,text:'Question',photoIds:[]};let calls=0;
+  ports.send=async()=>{calls++;throw new CommunityError('network');};
+  const packet=owner.review(action)!;await owner.commit(packet.key);assert.equal(calls,1);assert.equal(owner.unresolved()[0]!.status,'unknown');
+  await owner.refresh();assert.equal(calls,1);assert.equal(owner.unresolved()[0]!.packet,packet);
+  owner.setActor({...actor,sessionId:'new-session',generation:2});await owner.refresh();
+  assert.equal(owner.review(action),null);assert.equal(owner.unresolved().length,0);assert.equal(calls,1);
+  assert.equal(owner.beginEdit(rootId),true);
+  ports.comments=async q=>page(q,[row({version:2,body:'Changed',updatedAt:'2026-11-15T14:00:00Z'})]);await owner.loadThread(null);
+  assert.equal(owner.review(action),null);assert.equal(calls,1);
+});
 test('paginated UNKNOWN edit/delete/reply stays reachable with frozen context after venue return omits target; retry is exact and explicit',async()=>{
   for (const kind of ['edit','delete','reply'] as const) {
     const {owner,ports}=await fixture();let omit=false;

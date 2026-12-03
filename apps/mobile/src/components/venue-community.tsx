@@ -272,10 +272,13 @@ function ThreadNotice({thread,reload}:{thread:Thread;reload:()=>void}) {
 }
 function CommentRow({comment:c,owner,canCreate,locked,report,remove,commit,reply = false}:{comment:Comment;owner:VenueCommunityCoordinator;canCreate:boolean;locked:boolean;report:(c:Comment,source:RefObject<Trigger|null>)=>void;remove:(c:Comment,source:RefObject<Trigger|null>)=>void;commit:(a:Action)=>void;reply?:boolean}) {
   const [full,setFull] = useState(false), [menu,setMenu] = useState(false), [editing,setEditing] = useState(false), [replying,setReplying] = useState(false), [expanded,setExpanded] = useState(false);
+  const [removedPhotos,setRemovedPhotos] = useState<string[]>([]);
   const router = useRouter(), trigger = useRef<Trigger>(null), menuHeading = useRef<ComponentRef<typeof Label>>(null);
   const s = owner.getSnapshot(), replies = s.replies[c.id], draft = s.drafts[`edit:${c.id}`] ?? '';
+  const keptPhotos = c.photos.filter(photo => !removedPhotos.includes(photo.id));
   useEffect(() => { if (menu) { const node = findNodeHandle(menuHeading.current); if (node) AccessibilityInfo.setAccessibilityFocus(node); } }, [menu]);
   useEffect(() => { setEditing(false); }, [c.version]);
+  useEffect(() => { setEditing(false);setRemovedPhotos([]); }, [c.id,c.version,s.venueId,s.actor?.actorId,s.actor?.sessionId,s.actor?.generation]);
   useEffect(() => { if (!canCreate || !c.mine || c.deleted) setEditing(false); }, [canCreate,c.mine,c.deleted]);
   const body = c.body ?? 'Текст недоступен';
   const long = !!c.body && longComment(c.body);
@@ -295,15 +298,18 @@ function CommentRow({comment:c,owner,canCreate,locked,report,remove,commit,reply
       {c.photos.map(photo => <Image key={photo.id} source={{uri:`${API_ORIGIN}${photo.url}`}} accessibilityLabel="Фото в комментарии" resizeMode="contain" style={{width:'100%',aspectRatio:photo.width/photo.height,maxHeight:260,backgroundColor:colors.paper}} />)}
     </>}
     {menu && <View style={{gap:8}}><Label ref={menuHeading} accessibilityRole="header">Действия с комментарием</Label>
-      {!reply && c.mine && canCreate && !c.deleted && <><ActionButton title="Изменить" disabled={locked} onPress={() => {if (owner.beginEdit(c.id)) {setEditing(true);setMenu(false);}}} />
+      {!reply && c.mine && canCreate && !c.deleted && <><ActionButton title="Изменить" disabled={locked} onPress={() => {if (owner.beginEdit(c.id)) {setRemovedPhotos([]);setEditing(true);setMenu(false);}}} />
         <ActionButton title="Удалить" disabled={locked} onPress={() => {setMenu(false);remove(c,trigger);}} /></>}
       {!c.deleted && <ActionButton title="Пожаловаться на комментарий" disabled={locked} onPress={() => {setMenu(false);report(c,trigger);}} />}
       <ActionButton title="Закрыть действия" onPress={() => {setMenu(false);trigger.current?.focus();}} />
     </View>}
-    {editing && !reply && c.mine && !c.deleted && c.body !== null && canCreate && s.roots.phase === 'ready' && Object.hasOwn(s.drafts,`edit:${c.id}`) && <>
+    {editing && !reply && c.mine && !c.deleted && canCreate && s.roots.phase === 'ready' && Object.hasOwn(s.drafts,`edit:${c.id}`) && <>
       <Field label="Изменить комментарий" value={draft} disabled={locked} onChange={text => owner.setDraft(`edit:${c.id}`,text)} />
-      <PrimaryButton title="Сохранить изменение" disabled={locked || !validText(draft) || draft.trim() === c.body} onPress={() => commit({kind:'edit',comment:c,text:draft})} />
-      <ActionButton title="Отмена изменения" disabled={locked} onPress={() => setEditing(false)} />
+      {c.photos.map((photo,index) => <ActionButton key={photo.id} title={`${removedPhotos.includes(photo.id) ? 'Вернуть' : 'Убрать'} фото ${index+1}`} disabled={locked}
+        onPress={() => setRemovedPhotos(ids => ids.includes(photo.id) ? ids.filter(id => id !== photo.id) : [...ids,photo.id])} />)}
+      <PrimaryButton title="Сохранить изменение" disabled={locked || !(validText(draft) || !draft.trim() && keptPhotos.length > 0) || draft.trim() === (c.body ?? '') && removedPhotos.length === 0}
+        onPress={() => commit({kind:'edit',comment:c,text:draft,photoIds:keptPhotos.map(photo => photo.id)})} />
+      <ActionButton title="Отмена изменения" disabled={locked} onPress={() => {setRemovedPhotos([]);setEditing(false);}} />
     </>}
     <Outcomes owner={owner} match={o => (o.packet.action.kind === 'edit' || o.packet.action.kind === 'delete') && o.packet.action.comment.id === c.id || o.packet.action.kind === 'create' && o.packet.action.parentCommentId === c.id} />
     {!reply && <>
