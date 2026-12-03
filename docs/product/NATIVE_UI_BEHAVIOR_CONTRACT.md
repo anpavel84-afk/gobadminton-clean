@@ -663,3 +663,7 @@ An explicit thumbnail press opens the selected community photo in a local viewer
 
 - Players name and area controls use a single visible placeholder with their existing accessible names and 48 dp minimum inputs; the city control is unchanged. Device and large-text verification remain pending.
 - APK80 contains a temporary, source-pinned DEV-only RIGHT diagnostic switch. When the Android DEV manifest explicitly enables it, the focused browse surface may emit fixed categorical records through the existing native logging hook; no IDs, request contents, coordinates or profile text are recorded. The trace observes the existing gesture and request gates and does not change them. Hook availability and the Owner's reported RIGHT behavior remain NOT_TESTED/OPEN until the controlled fixture trace is captured.
+
+## V-07 · Community photo refresh and compact viewer (#522 PARTIAL)
+
+A confirmed same-actor, same-venue photo-bearing community publication refreshes the mounted gallery from its first page, retiring any older in-flight page. Confirmed photo-bearing edit or deletion also refreshes it; pending, refused and UNKNOWN operations do not. Viewer navigation uses compact accessible controls with 48 dp minimum targets; source and retry actions remain bounded. Source changes require independent QA and compact/large-font device verification; #522 remains open. The earlier device finding concerned inline creation; deletion was observed to refresh after returning.

@@ -10,7 +10,7 @@ export type Operation = { packet: Packet; context: ActionContext; status: 'revie
 export type CommunitySnapshot = {
   actor: Actor | null; venueId: string | null; scope: Scope | null; summary: CommunityRatingSummary | null; summaryPhase: Phase;
   own: CommunityOwnVoteResponse | null; ownPhase: Phase; order: 'asc' | 'desc'; roots: Thread; replies: Record<string, Thread>;
-  drafts: Record<string, string>; editNotice: string | null; selected: number | null; operations: Operation[];
+  photoRevision: number; drafts: Record<string, string>; editNotice: string | null; selected: number | null; operations: Operation[];
 };
 export type CommunityPorts = {
   summary: (venueId: string) => Promise<unknown>;
@@ -24,7 +24,7 @@ const thread = (): Thread => ({ phase: 'idle', pages: [], error: null });
 /** Stable root owner: no credentials, automatic mutation retries, or UI-lifetime packets. */
 export class VenueCommunityCoordinator {
   private state: CommunitySnapshot = { actor: null, venueId: null, scope: null, summary: null, summaryPhase: 'idle', own: null, ownPhase: 'idle',
-    order: 'asc', roots: thread(), replies: {}, drafts: {}, editNotice: null, selected: null, operations: [] };
+    order: 'asc', roots: thread(), replies: {}, photoRevision: 0, drafts: {}, editNotice: null, selected: null, operations: [] };
   private listeners = new Set<() => void>();
   private history = new Map<string, Operation>();
   private edits = new Map<string, { actor: Actor; scope: Scope; revision: string }>();
@@ -49,7 +49,7 @@ export class VenueCommunityCoordinator {
   private reset(actor: Actor | null, venueId: string | null) {
     this.epoch++; this.reads.clear(); this.edits.clear();
     this.retireAuthority(actor);
-    this.show({ editNotice: null, actor, venueId, scope: null, summary: null, summaryPhase: 'idle', own: null, ownPhase: 'idle', roots: thread(), replies: {}, drafts: {}, selected: null });
+    this.show({ editNotice: null, photoRevision: 0, actor, venueId, scope: null, summary: null, summaryPhase: 'idle', own: null, ownPhase: 'idle', roots: thread(), replies: {}, drafts: {}, selected: null });
   }
   setActor = (actor: Actor | null) => {
     if ((!actor && !this.state.actor) || sameActor(this.state.actor, actor)) return;
@@ -271,7 +271,10 @@ export class VenueCommunityCoordinator {
       if (draftKey) delete drafts[draftKey];
       if (p.action.kind === 'edit') this.edits.delete(p.action.comment.id);
       // Receipt is historical. Fresh reads establish current permissions and moderation.
-      this.show({drafts, selected:null, own:null, ownPhase:'idle'}); await this.refresh();
+      const changesPhotos = p.action.kind === 'create' ? !!p.action.photoIds?.length
+        : p.action.kind === 'edit' ? !!(p.action.comment.photos.length || (p.body.photoIds as readonly string[] | undefined)?.length)
+        : p.action.kind === 'delete' ? !!p.action.comment.photos.length : false;
+      this.show({drafts, selected:null, own:null, ownPhase:'idle', photoRevision:this.state.photoRevision + (changesPhotos ? 1 : 0)}); await this.refresh();
     } catch (error) {
       if (this.history.get(p.key)?.packet !== p || !sameActor(this.state.actor, p.actor)) return;
       const refused = error instanceof CommunityError && ['refused','private'].includes(error.kind);

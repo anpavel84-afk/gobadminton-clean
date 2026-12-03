@@ -466,3 +466,68 @@ test('rating controls fit compact card without reducing touch targets and can wr
   assert.match(source, /disabled=\{locked \|\| !owner\.canRate\(\)\} onPress=\{\(\) => owner\.select\(value\)\}/);
   assert.match(source, /<PrimaryButton title=\{own && own\.version > 0/);
 });
+
+test('confirmed photo creation invalidates the mounted gallery once, but UNKNOWN and actor retirement do not',async()=>{
+  const {owner,ports}=await fixture();
+  const revision=()=>Reflect.get(owner.getSnapshot(),'photoRevision');
+  const initial=revision();
+  const published=row({body:'With photo',photos:[{id:photoId,width:400,height:300,url:`/v1/comments/${rootId}/revisions/1/photos/${photoId}`}]});
+  const wait=deferred<unknown>();ports.send=()=>wait.promise;
+  const packet=owner.review({kind:'create',text:'With photo',parentCommentId:null,parentEntityId:canonical,photoIds:[photoId]})!;
+  const commit=owner.commit(packet.key);assert.equal(revision(),initial);
+  wait.resolve(published);await commit;
+  assert.equal(revision(),Number(initial ?? 0)+1,'confirmed photo creation must invalidate gallery');
+  await owner.refresh();assert.equal(revision(),Number(initial ?? 0)+1,'refresh must not repeat invalidation');
+  ports.send=async()=>{throw new CommunityError('network');};
+  const unknown=owner.review({kind:'create',text:'Again',parentCommentId:null,parentEntityId:canonical,photoIds:[photoId]})!;
+  await owner.commit(unknown.key);assert.equal(revision(),Number(initial ?? 0)+1,'UNKNOWN must not invalidate');
+  const later=await fixture(), late=deferred<unknown>();later.ports.send=()=>late.promise;
+  const pending=later.owner.review({kind:'create',text:'Late',parentCommentId:null,parentEntityId:canonical,photoIds:[photoId]})!;assert.ok(pending);
+  const running=later.owner.commit(pending.key);later.owner.setActor({...actor,generation:2});late.resolve(published);await running;assert.equal(Reflect.get(later.owner.getSnapshot(),'photoRevision'),0);
+});
+
+test('real community success refreshes mounted gallery and retires an in-flight old page',async()=>{
+  const ts=await import('typescript'), {runInNewContext}=await import('node:vm');
+  const {CommunityPhotoViewer,acceptsPhotoPage,readPhotoDetail,viewerScopeKey}=await import('../src/community-photo-viewer.ts');
+  const {PublicApiError}=await import('../src/public-api.ts');
+  const raw=readFileSync(new NodeURL('../src/components/venue-photos.tsx',import.meta.url),'utf8')
+    .replace(/^import .*;\n/gm,'').replace('export function VenueCommunityPhotosSection','function VenueCommunityPhotosSection')+'\nglobalThis.Root=VenueCommunityPhotosSection;globalThis.Thumb=CommunityPhotoThumb;';
+  const js=ts.transpileModule(raw,{compilerOptions:{jsx:ts.JsxEmit.React,target:ts.ScriptTarget.ES2022}}).outputText;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  type Elem={type:unknown;props:Record<string,any>};
+  const flush=()=>new Promise(resolve=>setImmediate(resolve));
+  for(const inflight of [false,true]) {
+    const {owner,ports}=await fixture(), old=deferred<unknown>();let requests=0,oldSignal:AbortSignal|undefined;
+    const viewPhoto={id:photoId,width:400,height:300,url:`/v1/comments/${rootId}/revisions/1/photos/${photoId}`,source:{commentId:rootId,parentCommentId:null,resourceVersion:1,path:`/v1/comments/${rootId}`}};
+    const published=row({body:'With photo',photos:[{id:photoId,width:400,height:300,url:viewPhoto.url}]});ports.send=async()=>published;
+    const slots:unknown[]=[];let cursor=0;const pending:(()=>void)[]=[];
+    const useState=(initial:unknown)=>{const i=cursor++;if(!(i in slots))slots[i]=typeof initial==='function'?(initial as ()=>unknown)():initial;return [slots[i],(v:unknown)=>{slots[i]=typeof v==='function'?(v as (o:unknown)=>unknown)(slots[i]):v;}];};
+    const useRef=(initial:unknown)=>{const i=cursor++;if(!(i in slots))slots[i]={current:initial};return slots[i];};
+    const same=(a:unknown[]|undefined,b:unknown[])=>!!a && a.length===b.length && a.every((v,i)=>Object.is(v,b[i]));
+    const useCallback=(fn:unknown,deps:unknown[])=>{const i=cursor++;const prev=slots[i] as {deps:unknown[];fn:unknown}|undefined;if(!prev || !same(prev.deps,deps)) slots[i]={deps,fn};return (slots[i] as {fn:unknown}).fn;};
+    const effect=(fn:()=>void|(()=>void),deps:unknown[])=>{const i=cursor++;const prev=slots[i] as {deps:unknown[];cleanup?:()=>void}|undefined;if(!prev || !same(prev.deps,deps))pending.push(()=>{prev?.cleanup?.();const cleanup=fn();slots[i]={deps,cleanup};});};
+    const nativeAuth={getSnapshot:()=>({status:'authenticated',me:{id:actor.actorId,session:{id:actor.sessionId}}}),subscribe:()=>()=>{},participation:{getSnapshot:()=>({actor})},communityDetail:async()=>published};
+    const env={AbortController,React:{createElement:(type:unknown,props:Record<string,unknown>|null,...children:unknown[]):Elem=>({type,props:{...props,children}}),Fragment:'Fragment'},useState,useRef,useCallback,useEffect:effect,useLayoutEffect:effect,useSyncExternalStore:(_s:unknown,get:()=>unknown)=>get(),
+      Image:'Image',Pressable:'Pressable',View:'View',DiscoverySheet:'DiscoverySheet',Label:'Label',OutlineButton:'OutlineButton',colors:{secondary:'s',paper:'p'},styles:{card:{},subtitle:{}},API_ORIGIN:'https://test',nativeAuth,CommunityPhotoViewer,acceptsPhotoPage,readPhotoDetail,viewerScopeKey,PublicApiError,useVenueCommunity:()=>({state:owner.getSnapshot()}),
+      publicApi:{communityPhotos:(_v:string,_c:string|undefined,signal:AbortSignal)=>{requests++;if(requests===1){oldSignal=signal;return inflight?old.promise:Promise.resolve({venueId:canonical,items:[],nextCursor:null});}return Promise.resolve({venueId:canonical,items:[viewPhoto],nextCursor:null});},communityDetail:async()=>published}};
+    runInNewContext(js,env);const Root=(env as typeof env & {Root:(props:unknown)=>Elem}).Root;const Thumb=(env as typeof env & {Thumb:unknown}).Thumb;
+    const render=()=>{cursor=0;const r=Root({venueId:venue});while(pending.length)pending.shift()!();return r;};
+    const walk=(n:unknown):Elem[]=>{if(Array.isArray(n))return n.flatMap(walk);if(!n || typeof n!=='object' || !('type' in n))return [];const e=n as Elem;return [e,...(e.props.children??[]).flatMap(walk)];};
+    render();await flush();if(!inflight)assert.equal(requests,1);
+    const packet=owner.review({kind:'create',text:'With photo',parentCommentId:null,parentEntityId:canonical,photoIds:[photoId]})!;await owner.commit(packet.key);
+    render();await flush();assert.equal(requests,2,'confirmed create reloads without remount');if(inflight)assert.equal(oldSignal?.aborted,true);
+    if(inflight){old.resolve({venueId:canonical,items:[],nextCursor:null});await flush();}
+    assert.equal(walk(render()).filter(e=>e.type===Thumb).length,1,'fresh page survives late old page');
+  }
+});
+
+test('photo edits and deletes invalidate only after confirmed receipt; refusal does not',async()=>{
+  const {owner,ports}=await fixture();
+  const original=row({photos:[{id:photoId,width:400,height:300,url:`/v1/comments/${rootId}/revisions/1/photos/${photoId}`}]});
+  ports.comments=async q=>page(q,[original]);await owner.refresh();assert.equal(owner.beginEdit(rootId),true);
+  const edited=row({version:2,body:'Changed',photos:[{...original.photos[0]!,url:`/v1/comments/${rootId}/revisions/2/photos/${photoId}`}]});
+  ports.send=async()=>edited;const edit=owner.review({kind:'edit',comment:owner.rows()[0]!,text:'Changed'})!;await owner.commit(edit.key);assert.equal(owner.getSnapshot().photoRevision,1);
+  ports.comments=async q=>page(q,[edited]);await owner.refresh();ports.send=async()=>{throw new CommunityError('refused',422,'PUBLIC_TEXT_CONTENT_REJECTED');};
+  const refused=owner.review({kind:'delete',comment:owner.rows()[0]!})!;await owner.commit(refused.key);assert.equal(owner.getSnapshot().photoRevision,1);
+  ports.send=async()=>row({version:3,deleted:true,body:null,photos:[]});const deletion=owner.review({kind:'delete',comment:owner.rows()[0]!})!;await owner.commit(deletion.key);assert.equal(owner.getSnapshot().photoRevision,2);
+});
