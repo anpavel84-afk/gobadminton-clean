@@ -3,6 +3,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, BackHandler, findNodeHandle, Image, Modal, PanResponder, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import type { GestureResponderEvent, PanResponderCallbacks, PanResponderGestureState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import Constants from 'expo-constants';
+import { API_ORIGIN } from '../public-api.ts';
+import { rightTrace, startRightTrace } from '../right-gesture-trace.ts';
 import { usePreventRemove, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { BrowseSnapshot, MatchIdentity, PlayInterestCoordinator } from '../play-interest-coordinator.ts';
@@ -40,6 +43,12 @@ type Props = {owner:PlayInterestCoordinator;state:BrowseSnapshot;self:MatchIdent
 /** Native touch and explicit controls share the same captured card/episode and root command owner. */
 export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],status,loadingMore,moreError,onRetry,onMore,onClose,onLogin,onProfileRetry,onDetail,detail}:Props) {
   const router = useRouter(), reduced = useReduceMotion(), insets = useSafeAreaInsets();
+  useEffect(() => {
+    try {
+      const config = Constants.expoConfig;
+      return startRightTrace({enabled:focused && config?.extra?.rightGestureTrace === true,platform:Platform.OS,origin:API_ORIGIN,packageName:config?.android?.package,slug:config?.slug});
+    } catch { return undefined; }
+  },[focused]);
   const viewport=useWindowDimensions();
   const [failedCover,setFailedCover]=useState<string|null>(null);
   const players = ordinaryBrowsePlayers(state.page?.items ?? [], self?.publicPlayerId);
@@ -187,16 +196,31 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
   const requestStatus=requestFeedback(state);
   const requestTitle=!state.actor?'Войти, чтобы сыграть':state.command?.status==='unknown'?'Результат неизвестен':state.command?'Отправляем…':!self?'Проверить свой профиль':state.reading?'Проверяем…':!view?'Нужна проверка':view.capabilities.canSend?'Давай сыграем':view.relationship==='mutual'?'Вы оба хотите сыграть':view.relationship==='outgoing'?'Предложение отправлено':'Сейчас недоступно';
   const action = (kind:'skip'|'request'|'withdraw',velocity=0,dx=0) => {
-    if(!current() || blocked || flying.current || !card)return;
+    if(!current()){rightTrace('action:stale');return;}
+    if(blocked){rightTrace('action:blocked');return;}
+    if(flying.current){rightTrace('action:flying');return;}
+    if(!card){rightTrace('action:no_card');return;}
     setActionNotice(null);
     if(kind==='request' || kind==='withdraw'){
       // Re-read the root owner: a second tap/swipe can arrive before React has rendered its reservation.
       const liveState=owner.getSnapshot(),reason=requestFeedback(liveState,kind);
-      if(reason){if(!liveState.command)setActionNotice(reason);AccessibilityInfo.announceForAccessibility(reason);}
+      if(reason){
+        if(kind==='request') {
+          if(!liveState.actor)rightTrace('action:no_actor');
+          else if(liveState.command?.status==='unknown')rightTrace('action:unknown');
+          else if(liveState.command)rightTrace('action:sending');
+          else if(!self)rightTrace('action:no_self');
+          else if(liveState.reading)rightTrace('action:reading');
+          else if(!liveState.states.get(card))rightTrace('action:no_view');
+          else rightTrace('action:unavailable');
+        }
+        if(!liveState.command)setActionNotice(reason);AccessibilityInfo.announceForAccessibility(reason);
+      }
       if(!liveState.actor){onLogin();return;}
       if(liveState.command)return;
       if(!self){onProfileRetry();return;}
       if(reason)return;
+      if(kind==='request')rightTrace('action:eligible');
       // act synchronously reserves the immutable packet before any token/network await.
       void owner.act(kind==='request'?'send':'withdraw',card,episode,self).then(receipt=>{
         if(!current())return;
@@ -232,8 +256,12 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
     },
     onPanResponderRelease:(event:GestureResponderEvent,g:PanResponderGestureState)=>{
       const touch=gesture.current;gesture.current=null;setIntent(null);
-      if(!touch || touch.peer!==card || touch.episode!==episode || !current())return;
+      if(!touch || touch.peer!==card || touch.episode!==episode || !current()){rightTrace('release:stale');return;}
       const {result,velocity}=touch.release(g.dx,g.dy,event.nativeEvent.timestamp,size.width,size.height);
+      if(result==='request')rightTrace('release:request');
+      else if(result==='skip')rightTrace('release:skip');
+      else if(result==='none')rightTrace('release:none');
+      else rightTrace('release:vertical');
       if(result==='skip')action('skip',velocity,g.dx);
       else {
         Animated.timing(pose,{toValue:{x:0,y:0},duration:reduced?0:PLAYER_BROWSE_RETURN_MS,useNativeDriver:true}).start();
@@ -242,7 +270,7 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
         else if(result==='vertical-down')vertical(false);
       }
     },
-    onPanResponderTerminate:()=>{setIntent(null);gesture.current?.cancel();gesture.current=null;pose.setValue({x:0,y:0});},
+    onPanResponderTerminate:()=>{rightTrace('release:terminate');setIntent(null);gesture.current?.cancel();gesture.current=null;pose.setValue({x:0,y:0});},
     onPanResponderTerminationRequest:()=>true,
   };
   // Keep RN's recognizer instance through reads/renders during a touch. Each callback

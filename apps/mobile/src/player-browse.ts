@@ -1,3 +1,4 @@
+import { rightTrace } from './right-gesture-trace.ts';
 /** Accepted WEB2a tuning. Native coordinates are dp and sample timestamps are milliseconds. */
 import type { PublicPlayer, PlayerFilters } from './players.ts';
 import { playerFilterKey } from './players.ts';
@@ -140,18 +141,20 @@ export function releaseCommitted(input: {
   velocity?: number;
   /** True when fresh velocity opposes travel (after reversal travel). */
   reverseVeto?: boolean;
+  traceReject?: (reason: 'reason:reverse' | 'reason:travel' | 'reason:velocity' | 'reason:projection') => void;
 }): boolean {
-  if (input.reverseVeto) return false;
+  if (input.reverseVeto) { input.traceReject?.('reason:reverse'); return false; }
   const travel = Math.abs(input.travel);
   const extent = Math.max(1, input.extent);
   const D = swipeThresholdPx(extent);
   const F = swipeMinTravelPx(extent);
   if (travel >= D) return true;
   const vx = input.velocity ?? 0;
-  if (travel < F) return false;
-  if (Math.abs(vx) < PLAYER_BROWSE_FLICK_VELOCITY) return false;
+  if (travel < F) { input.traceReject?.('reason:travel'); return false; }
+  if (Math.abs(vx) < PLAYER_BROWSE_FLICK_VELOCITY) { input.traceReject?.('reason:velocity'); return false; }
   // same-direction projected flick: p = travel_signed + vx*T must reach D
   const projected = travel + Math.abs(vx) * PLAYER_BROWSE_PROJECT_MS;
+  if (projected < D) input.traceReject?.('reason:projection');
   return projected >= D;
 }
 
@@ -183,6 +186,7 @@ export function classifyPointerGesture(input: {
   /** Axis velocity in px/ms (sign follows dx for horizontal, dy for vertical). */
   velocity?: number;
   reverseVeto?: boolean;
+  traceReject?: (reason: 'reason:axis' | 'reason:reverse' | 'reason:travel' | 'reason:velocity' | 'reason:projection') => void;
 }): PlayerBrowseGestureResult {
   const locked = input.lockedAxis ?? "none";
   const axis = axisFromDelta(input.dx, input.dy, locked);
@@ -192,7 +196,7 @@ export function classifyPointerGesture(input: {
     return "none";
   }
   if (axis === "horizontal") {
-    if (Math.abs(input.dx) < PLAYER_BROWSE_RELEASE_AXIS_RATIO * Math.abs(input.dy)) return "none";
+    if (Math.abs(input.dx) < PLAYER_BROWSE_RELEASE_AXIS_RATIO * Math.abs(input.dy)) { input.traceReject?.('reason:axis'); return "none"; }
     const reverse = input.reverseVeto
       ?? browseReleaseReverseVeto(input.dx, input.velocity);
     if (!releaseCommitted({
@@ -200,12 +204,13 @@ export function classifyPointerGesture(input: {
       extent: input.width,
       velocity: input.velocity,
       reverseVeto: reverse,
+      traceReject: input.traceReject,
     })) return "none";
     return input.dx < 0 ? "skip" : "request";
   }
   if (axis === "vertical") {
     const extent = input.height ?? input.width;
-    if (Math.abs(input.dy) < PLAYER_BROWSE_RELEASE_AXIS_RATIO * Math.abs(input.dx)) return "none";
+    if (Math.abs(input.dy) < PLAYER_BROWSE_RELEASE_AXIS_RATIO * Math.abs(input.dx)) { input.traceReject?.('reason:axis'); return "none"; }
     const reverse = input.reverseVeto
       ?? browseReleaseReverseVeto(input.dy, input.velocity);
     if (!releaseCommitted({
@@ -213,9 +218,11 @@ export function classifyPointerGesture(input: {
       extent,
       velocity: input.velocity,
       reverseVeto: reverse,
+      traceReject: input.traceReject,
     })) return "none";
     return input.dy < 0 ? "vertical-up" : "vertical-down";
   }
+  input.traceReject?.('reason:axis');
   return "none";
 }
 
@@ -276,7 +283,8 @@ export class BrowseGesture {
   release(x: number, y: number, t: number, width: number, height: number) {
     this.move(x,y,t);
     const velocity = sampleBrowseVelocity(this.samples,this.axis,t);
-    return { result: this.cancelled ? 'none' as const : classifyPointerGesture({dx:x,dy:y,width,height,phase:'release',lockedAxis:this.axis,velocity}), velocity };
+    if (this.cancelled) { rightTrace('reason:cancelled'); return {result:'none' as const,velocity}; }
+    return { result: classifyPointerGesture({dx:x,dy:y,width,height,phase:'release',lockedAxis:this.axis,velocity,traceReject:rightTrace}), velocity };
   }
   cancel() { this.cancelled = true; this.dragged = true; }
 }

@@ -1,3 +1,4 @@
+import { rightTrace } from './right-gesture-trace.ts';
 import { sameActor } from './participation.ts';
 import type { Actor } from './participation.ts';
 import type { PlayerFilters, PublicPlayer, PlayerPage } from './players.ts';
@@ -74,14 +75,24 @@ export class PlayInterestCoordinator {
   };
   act = async (kind:'send'|'withdraw',target:string,episode:number,self:MatchIdentity) => {
     const s=this.state,peer=s.page?.items.find(p=>p.publicPlayerId===target),view=s.states.get(target);
-    if(!s.actor || !s.active || !s.foreground || s.command || s.match || episode!==s.episode || target!==s.selected || !peer || !view || !self.publicPlayerId || !self.displayName)return;
+    if(!s.actor){if(kind==='send')rightTrace('reserve:actor');return;}
+    if(!s.active){if(kind==='send')rightTrace('reserve:inactive');return;}
+    if(!s.foreground){if(kind==='send')rightTrace('reserve:background');return;}
+    if(s.command){if(kind==='send')rightTrace('reserve:command');return;}
+    if(s.match){if(kind==='send')rightTrace('reserve:match');return;}
+    if(episode!==s.episode){if(kind==='send')rightTrace('reserve:episode');return;}
+    if(target!==s.selected){if(kind==='send')rightTrace('reserve:selection');return;}
+    if(!peer){if(kind==='send')rightTrace('reserve:peer');return;}
+    if(!view){if(kind==='send')rightTrace('reserve:view');return;}
+    if(!self.publicPlayerId || !self.displayName){if(kind==='send')rightTrace('reserve:self');return;}
     if(this.quarantine.some(c=>c.packet.actor.actorId===s.actor!.actorId)){
+      if(kind==='send')rightTrace('reserve:quarantine');
       this.show({notice:'Предыдущий запрос сохранён в прежнем сеансе с неизвестным результатом. Новый запрос не отправлен.'});return;
     }
-    const wire=interestCommand(view,target,kind);if(!wire)return;
+    const wire=interestCommand(view,target,kind);if(!wire){if(kind==='send')rightTrace('reserve:wire');return;}
     const packet=Object.freeze({...wire,actor:Object.freeze({...s.actor}),target,key:this.port.random(),body:Object.freeze({...wire.body})}) as PlayInterestPacket;
     const command:Command={packet,status:'sending',episode,self:identity(self),peer:identity(peer)};
-    this.show({command,notice:null});return await this.dispatch(command);
+    this.show({command,notice:null});if(kind==='send')rightTrace('reserve:reserved');return await this.dispatch(command);
   };
   reconcile = async () => {
     const c=this.state.command;
@@ -97,9 +108,11 @@ export class PlayInterestCoordinator {
     try {
       const receipt=parsePlayInterestReceipt(await this.port.send(packet,()=>valid() && authority===this.authority),packet.kind);
       if(!valid()){
+        if(packet.kind==='send')rightTrace('terminal:retired');
         this.quarantine=this.quarantine.filter(c=>c.packet!==packet);
         return;
       }
+      if(packet.kind==='send')rightTrace(receipt.outcome==='outgoing'?'terminal:outgoing':'terminal:mutual');
       const states=new Map(this.state.states);states.delete(packet.target);
       const key=JSON.stringify([packet.actor.actorId,packet.actor.sessionId,packet.actor.generation,receipt.interestId,receipt.version,packet.target]);
       const unseen=!this.seen.has(key);this.seen.add(key); // Suppressed events are consumed as well.
@@ -108,9 +121,10 @@ export class PlayInterestCoordinator {
       this.show({command:null,states,match,notice:receipt.outcome==='withdrawn' ? 'Предложение отозвано.' : 'Предложение отправлено.'});
       return receipt;
     } catch(error) {
-      if(!valid())return;
+      if(!valid()){if(packet.kind==='send')rightTrace('terminal:retired');return;}
       // Explicit business refusals prove no new intent was accepted. Key conflicts/ambiguous replies remain UNKNOWN.
       const refusal=error instanceof PlayInterestError && error.kind==='refused' && !['KEY_REUSED','IDEMPOTENCY_KEY_REUSED'].includes(error.code);
+      if(packet.kind==='send')rightTrace(refusal?'terminal:refused':'terminal:unknown');
       this.show({command:refusal ? null : {...command,status:'unknown'},states:new Map(),match:null,
         notice:refusal ? 'Предложение недоступно. Проверьте условия снова.' : 'Результат неизвестен. Сохранён исходный запрос; проверьте результат явно.'});
     }
