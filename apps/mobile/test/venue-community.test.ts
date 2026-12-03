@@ -447,3 +447,22 @@ test('late photo edit ACK cannot resurrect the former actor edit',async()=>{
   reply.resolve(row({version:2,photos:[{id:added,width:200,height:200,url:`/v1/comments/${rootId}/revisions/2/photos/${added}`}]}));
   await new Promise(resolve=>setImmediate(resolve));assert.equal(owner.getSnapshot().operations.length,0);assert.equal(calls,1);
 });
+
+test('rating controls fit compact card without reducing touch targets and can wrap at larger intrinsic sizes', () => {
+  const source = readFileSync(new NodeURL('../src/components/venue-community.tsx', import.meta.url), 'utf8');
+  const group = source.match(/accessibilityRole="radiogroup" accessibilityLabel="Ваша оценка площадки" style=\{\{([^}]+)\}\}/);
+  assert.ok(group);
+  assert.match(group[1]!, /flexDirection:'row'/);
+  assert.match(group[1]!, /flexWrap:'wrap'/);
+  const gap = Number(group[1]!.match(/gap:(\d+)/)?.[1]);
+  const radio = source.match(/accessibilityRole="radio" accessibilityLabel=\{`\$\{value\} из 5`\}[\s\S]*?style=\{\{([^}]+)\}\}/);
+  assert.ok(radio);
+  const width = Number(radio[1]!.match(/minWidth:(\d+)/)?.[1]);
+  const height = Number(radio[1]!.match(/minHeight:(\d+)/)?.[1]);
+  assert.ok(width >= 48 && height >= 48);
+  assert.ok(5 * width + 4 * gap <= 250); // observed 320dp card content width
+  assert.ok(5 * width + 4 * gap <= 320); // normal wider content
+  assert.ok(5 * (width + 12) + 4 * gap > 250); // larger intrinsic glyphs may wrap safely
+  assert.match(source, /disabled=\{locked \|\| !owner\.canRate\(\)\} onPress=\{\(\) => owner\.select\(value\)\}/);
+  assert.match(source, /<PrimaryButton title=\{own && own\.version > 0/);
+});
