@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ComponentRef } from 'react';
 import { Image, Pressable, View } from 'react-native';
-import { API_ORIGIN, publicApi } from '../public-api.ts';
+import { API_ORIGIN, PublicApiError, publicApi } from '../public-api.ts';
 import { nativeAuth } from '../auth-runtime.ts';
 import { CommunityPhotoViewer, acceptsPhotoPage, readPhotoDetail, viewerScopeKey, type ViewerScope } from '../community-photo-viewer.ts';
 import type { CommunityPhoto } from '../venue-community.ts';
@@ -9,7 +9,14 @@ import { useVenueCommunity } from '../venue-community-runtime.tsx';
 import { colors } from '../theme.ts';
 import { DiscoverySheet, Label, OutlineButton, styles } from './ui.tsx';
 
-type Phase = 'loading' | 'ready' | 'error';
+type Phase = 'loading' | 'ready' | 'error' | 'restart';
+class PageContinuityError extends Error {}
+function sameLiveActor(scope: ViewerScope): boolean {
+  const auth = nativeAuth.getSnapshot();
+  if (!scope.actor) return auth.status === 'guest';
+  const actor = nativeAuth.participation.getSnapshot().actor;
+  return auth.status === 'authenticated' && auth.me?.id === scope.actor.actorId && auth.me.session.id === scope.actor.sessionId && !!actor && actor.actorId === scope.actor.actorId && actor.sessionId === scope.actor.sessionId && actor.generation === scope.actor.generation;
+}
 /** Public page membership and actor-bound detail are separate authorities. */
 export function VenueCommunityPhotosSection({ venueId }: { venueId: string }) {
   const {state:community} = useVenueCommunity();
@@ -34,21 +41,31 @@ export function VenueCommunityPhotosSection({ venueId }: { venueId: string }) {
   const [failedUrl,setFailedUrl] = useState<string | null>(null);
   const scope: ViewerScope | null = canonical && authorisedContext ? {venueId,canonicalVenueId:canonical,actor} : null;
   const scopeKey = scope ? viewerScopeKey(scope) : null;
+  const currentContext = useRef({actorKey,venueId});currentContext.current={actorKey,venueId};
   const visible = !!scopeKey && shown.scopeKey === scopeKey && shown.photo !== null;
-  const load = useCallback((reset: boolean, signal?: AbortSignal) => {
+  const load = useCallback((reset: boolean, signal?: AbortSignal, advance?: { snapshot: ReturnType<CommunityPhotoViewer['snapshot']>; scope: ViewerScope; actorKey: string }) => {
     if (busy.current) return;
     const cursor = reset ? undefined : cursorRef.current ?? undefined;
     if (!reset && (cursor === undefined || usedCursors.current.has(cursor))) return;
     const request = ++epoch.current;busy.current=true;setPhase('loading');
+    const current = () => request === epoch.current && currentContext.current.actorKey === actorKey && currentContext.current.venueId === venueId && sameLiveActor({venueId,canonicalVenueId:'',actor});
     if (reset) {viewer.close();origin.current=null;itemsRef.current=[];setItems([]);canonicalRef.current=null;setCanonical(null);cursorRef.current=null;usedCursors.current.clear();setHasMore(false);}
     void publicApi.communityPhotos(venueId,cursor,signal).then(page => {
-      if (request !== epoch.current) return;
-      if (!acceptsPhotoPage(page,itemsRef.current,canonicalRef.current,cursor,usedCursors.current)) throw new Error('inconsistent page');
+      if (!current()) return;
+      if (!acceptsPhotoPage(page,itemsRef.current,canonicalRef.current,cursor,usedCursors.current)) throw new PageContinuityError();
       if (cursor) usedCursors.current.add(cursor);
       canonicalRef.current=page.venueId;setCanonical(page.venueId);
       itemsRef.current=reset ? [...page.items] : [...itemsRef.current,...page.items];setItems(itemsRef.current);
       cursorRef.current=page.nextCursor;setHasMore(page.nextCursor !== null);busy.current=false;setPhase('ready');
-    }).catch(() => {if (request !== epoch.current)return;busy.current=false;setPhase('error');});
+      if (advance && page.items.length && viewer.snapshot() === advance.snapshot && currentContext.current.actorKey === advance.actorKey && currentContext.current.venueId === advance.scope.venueId && sameLiveActor(advance.scope)) {
+        setFailedUrl(null);void viewer.open(page.items[0]!,advance.scope);
+      }
+    }).catch(error => {
+      if (!current())return;busy.current=false;
+      if (error instanceof PageContinuityError || error instanceof PublicApiError && error.status === 409) {
+        viewer.close();origin.current=null;itemsRef.current=[];setItems([]);canonicalRef.current=null;setCanonical(null);cursorRef.current=null;usedCursors.current.clear();setHasMore(false);setFailedUrl(null);setPhase('restart');
+      } else setPhase('error');
+    });
   },[venueId,viewer,actorKey]);
   useEffect(() => {
     const controller = new AbortController();load(true,controller.signal);
@@ -61,10 +78,10 @@ export function VenueCommunityPhotosSection({ venueId }: { venueId: string }) {
   };
   const index = shown.photo ? items.findIndex(item => item.id === shown.photo?.id && item.url === shown.photo?.url) : -1;
   const move = (delta: number) => {
-    if (!scope || index < 0)return;
+    if (!scope || index < 0 || viewer.snapshot() !== shown)return;
     const next = items[index+delta];
     if (next) {setFailedUrl(null);void viewer.open(next,scope);}
-    else if (delta > 0 && hasMore && phase !== 'loading') load(false);
+    else if (delta > 0 && hasMore && phase !== 'loading') load(false,undefined,{snapshot:viewer.snapshot(),scope,actorKey});
   };
   return <View style={styles.card} accessibilityLabel="Фотографии сообщества">
     <Label accessibilityRole="header" style={styles.subtitle}>Фотографии сообщества</Label>
@@ -74,6 +91,7 @@ export function VenueCommunityPhotosSection({ venueId }: { venueId: string }) {
     </View>}
     {phase === 'loading' && <Label accessibilityLiveRegion="polite">Загружаем фотографии…</Label>}
     {phase === 'ready' && items.length === 0 && <Label>Пока нет фотографий сообщества.</Label>}
+    {phase === 'restart' && <><Label accessibilityRole="alert">Фотографии обновились. Загрузите их заново.</Label><OutlineButton title="Обновить фотографии" onPress={() => load(true)} /></>}
     {phase === 'error' && <><Label accessibilityRole="alert">Не удалось загрузить фотографии.</Label><OutlineButton title="Повторить" onPress={() => load(items.length === 0)} /></>}
     {hasMore && phase !== 'error' && <OutlineButton title="Ещё фотографии" disabled={phase === 'loading'} onPress={() => load(false)} />}
     <DiscoverySheet visible={visible} title="Фотографии сообщества" onClose={close} returnFocusRef={origin}>
