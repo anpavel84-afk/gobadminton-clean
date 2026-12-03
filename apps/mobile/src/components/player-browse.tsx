@@ -65,6 +65,7 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
   const [bodySize,setBodySize]=useState({width:0,height:0});
   const [bioMeasure,setBioMeasure]=useState<{key:string;lines:{text:string;height:number}[]}|null>(null);
   const [intent,setIntent]=useState<'skip'|'request'|null>(null);
+  const [actionNotice,setActionNotice]=useState<string|null>(null);
   const detailOverflow=useRef(false);
   const [detailContentHeight,setDetailContentHeight]=useState(0);
   detailOverflow.current=detailContentHeight>bodySize.height+1;
@@ -98,7 +99,7 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
   }, [owner, players, card, episode, focused, state.foreground, state.filters, state.actor?.actorId, state.actor?.sessionId, state.actor?.generation]);
   useEffect(() => () => { mediaWarmup.current?.retire(); }, []);
   useLayoutEffect(() => {
-    gesture.current?.cancel(); flying.current=false;pose.stopAnimation();pose.setValue({x:0,y:0});setInfo(null);setIntent(null);
+    gesture.current?.cancel(); flying.current=false;pose.stopAnimation();pose.setValue({x:0,y:0});setInfo(null);setIntent(null);setActionNotice(null);
     if(card) AccessibilityInfo.announceForAccessibility(`Игрок: ${peer!.displayName}`);
     return () => {gesture.current?.cancel();pose.stopAnimation();};
   }, [card,episode,pose]);
@@ -168,15 +169,37 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
       if(current())pose.setValue({x:0,y:0});
     });
   };
+  const requestFeedback = (snapshot:BrowseSnapshot,kind:'request'|'withdraw'='request'):string|null => {
+    if(!snapshot.actor)return 'Войдите, чтобы предложить игру.';
+    if(snapshot.command?.status==='unknown')return 'Результат неизвестен. Проверьте результат исходного запроса.';
+    if(snapshot.command)return 'Отправляем предложение. Дождитесь результата.';
+    if(!self)return 'Нужен свой игровой профиль. Проверьте профиль.';
+    if(snapshot.reading)return 'Проверяем доступность предложения…';
+    const availability=card ? snapshot.states.get(card) : undefined;
+    if(!availability)return 'Доступность предложения не подтверждена. Повторите проверку.';
+    if(kind==='withdraw')return availability.capabilities.canWithdraw ? null : 'Отозвать предложение сейчас нельзя.';
+    if(availability.capabilities.canSend)return null;
+    if(availability.relationship==='outgoing')return 'Предложение уже отправлено.';
+    if(availability.relationship==='mutual')return 'Вы оба хотите сыграть.';
+    return 'Предложение сейчас недоступно.';
+  };
+  const requestStatus=requestFeedback(state);
+  const requestTitle=!state.actor?'Войти, чтобы сыграть':state.command?.status==='unknown'?'Результат неизвестен':state.command?'Отправляем…':!self?'Проверить свой профиль':state.reading?'Проверяем…':!view?'Нужна проверка':view.capabilities.canSend?'Давай сыграем':view.relationship==='mutual'?'Вы оба хотите сыграть':view.relationship==='outgoing'?'Предложение отправлено':'Сейчас недоступно';
   const action = (kind:'skip'|'request'|'withdraw',velocity=0,dx=0) => {
     if(!current() || blocked || flying.current || !card)return;
+    setActionNotice(null);
     if(kind==='request' || kind==='withdraw'){
-      if(!state.actor){onLogin();return;}
+      // Re-read the root owner: a second tap/swipe can arrive before React has rendered its reservation.
+      const liveState=owner.getSnapshot(),reason=requestFeedback(liveState,kind);
+      if(reason)AccessibilityInfo.announceForAccessibility(reason);
+      if(!liveState.actor){onLogin();return;}
+      if(liveState.command)return;
       if(!self){onProfileRetry();return;}
-      if(state.command || state.reading || !(kind==='request'?view?.capabilities.canSend:view?.capabilities.canWithdraw))return;
+      if(reason)return;
       // act synchronously reserves the immutable packet before any token/network await.
       void owner.act(kind==='request'?'send':'withdraw',card,episode,self).then(receipt=>{
         if(receipt?.outcome==='outgoing' && current())exit(1);
+        else if(!receipt && current())setActionNotice(owner.getSnapshot().notice ?? 'Предложение не отправлено. Проверьте доступность снова.');
       });
       return;
     }
@@ -304,9 +327,10 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
             </Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel="Пропустить игрока" accessibilityState={{disabled:blocked}} disabled={blocked} onPress={()=>action('skip')}
               style={{flex:1,minHeight:48,alignItems:'center',justifyContent:'center',paddingHorizontal:6}}><Label style={{color:colors.card,textAlign:'center'}}>Пропустить</Label></Pressable>
-            <View style={{flex:1.35}}><PrimaryButton title={!state.actor?'Войти, чтобы сыграть':state.command?.status==='unknown'?'Результат неизвестен':state.command?'Отправляем…':view?.relationship==='mutual'?'Вы оба хотите сыграть':view?.relationship==='outgoing'?'Предложение отправлено':'Давай сыграем'}
-              disabled={blocked || !!state.command || !!state.actor && (state.reading || !view?.capabilities.canSend)} onPress={()=>action('request')} /></View>
+            <View style={{flex:1.35}}><PrimaryButton title={requestTitle}
+              disabled={blocked || !!state.command || !!state.actor && !!self && (state.reading || !view?.capabilities.canSend)} onPress={()=>action('request')} /></View>
           </View>
+          {(requestStatus || actionNotice) && <Label accessibilityLiveRegion="polite" style={{color:colors.card}}>{requestStatus ?? actionNotice}</Label>}
           {info!==null && detail.id===card && detail.status==='loading' && <Label style={{color:colors.card}}>Загружаем подробности…</Label>}
           {info!==null && detail.id===card && detail.status==='error' && <TextButton light title="Повторить загрузку профиля" onPress={()=>onDetail(card!)} />}
           {view?.capabilities.canWithdraw && <TextButton light title="Отозвать предложение" onPress={()=>action('withdraw')} />}

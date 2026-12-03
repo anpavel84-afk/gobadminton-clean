@@ -93,8 +93,6 @@ export default function Players() {
   const personTrigger = useRef<ComponentRef<typeof Pressable>>(null);
   const [sheetMeasurement,setSheetMeasurement] = useState<SheetMeasurement | null>(null);
   const [controlsBottom,setControlsBottom] = useState<number | null>(null), [floatingEntryHeight,setFloatingEntryHeight] = useState(48);
-  const [scrollOffset,setScrollOffset] = useState(0), [inlineSwipeBottom,setInlineSwipeBottom] = useState(0);
-  const showFloatingSwipe = scrollOffset > inlineSwipeBottom;
   const [now,setNow] = useState(Date.now());
   const [inspectionAttempt,setInspectionAttempt] = useState(0);
   const [inspection,setInspection] = useState<{row:UnifiedRow;context:RadarContactContext;preview:UnifiedPreview | null;failed:boolean} | null>(null);
@@ -317,8 +315,7 @@ export default function Players() {
     <DiscoverySheet visible={!mapOpen && !!person} title="Игрок Radar" onClose={() => setSelectedPerson(null)} returnFocusRef={personTrigger}>{personContent}</DiscoverySheet>
     <FlatList data={merged.ordinary} keyExtractor={p => p.publicPlayerId}
       keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentInsetAdjustmentBehavior="never"
-      onScroll={event => setScrollOffset(event.nativeEvent.contentOffset.y)} scrollEventThrottle={100}
-      contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 22, paddingBottom: Platform.OS === 'ios' ? floatingEntryHeight+48 : floatingEntryHeight+insets.bottom+48, gap: 16 }}
+      contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 22, paddingBottom: floatingEntryHeight+32, gap: 16 }}
       ListHeaderComponent={<View style={{ gap: 16 }}>
         <Label accessibilityRole="header" style={[styles.title, { fontSize: 32, lineHeight: Platform.OS === 'ios' ? 39 : 35 }]}>Игроки</Label>
         <Label style={{ color: colors.secondary, fontSize: 13, lineHeight: 19 }}>Найдите партнёров для хорошей игры.</Label>
@@ -329,7 +326,8 @@ export default function Players() {
             <Label style={{ fontSize: 14, lineHeight: 20, fontWeight: '600' }}>{cityFieldLabel({ hydrated, status: cities.state.status, city, savedCityId: cityId, emptyLabel: 'Все города' })}</Label></View><DiscoveryIcon name="chevron" />
         </Pressable>
         {cityPicker && <View style={styles.card}>
-          <TextInput accessibilityLabel="Поиск города" placeholder="Найти город" value={citySearch} onChangeText={setCitySearch}
+          <Label style={{ fontSize: 11, lineHeight: 16, color: colors.secondary }}>Поиск города</Label>
+          <TextInput accessibilityLabel="Поиск города" placeholder="Найти город" placeholderTextColor={colors.secondary} value={citySearch} onChangeText={setCitySearch}
             clearButtonMode={Platform.OS === 'ios' ? 'while-editing' : undefined}
             returnKeyType={Platform.OS === 'ios' ? 'search' : undefined}
             autoCorrect={Platform.OS === 'ios' ? false : undefined}
@@ -341,30 +339,28 @@ export default function Players() {
           {filterCities(cities.state.data ?? [], citySearch).map(c => <TextButton key={c.id} title={c.nameRu} onPress={() => { setCitySelection(c.id); setCityPicker(false); }} />)}
           {cities.state.status === 'ready' && !filterCities(cities.state.data ?? [], citySearch).length && <Label>Город не найден.</Label>}
         </View>}
-        <View style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 12, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, gap: 10 }}>
-          <DiscoveryIcon name="search" /><TextInput accessibilityLabel="Имя игрока" placeholder="Найти игрока" value={name} maxLength={80} onChangeText={setName}
-            clearButtonMode="while-editing" returnKeyType={Platform.OS === 'ios' ? 'search' : undefined}
-            style={{ flex: 1, minWidth: 0, minHeight: 58, fontFamily: 'Onest', fontSize: 14, color: colors.ink, paddingVertical: 12 }} />
+        <View style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 12, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 4, gap: 10 }}>
+          <DiscoveryIcon name="search" /><View style={{ flex: 1, minWidth: 0 }}>
+            <Label style={{ fontSize: 11, lineHeight: 16, color: colors.secondary }}>Поиск игрока</Label>
+            <TextInput accessibilityLabel="Имя игрока" placeholder="Найти игрока" placeholderTextColor={colors.secondary} value={name} maxLength={80} onChangeText={setName}
+              clearButtonMode="while-editing" returnKeyType={Platform.OS === 'ios' ? 'search' : undefined}
+              style={{ minHeight: 48, fontFamily: 'Onest', fontSize: 14, color: colors.ink, paddingVertical: 4 }} />
+          </View>
         </View>
-        <TextInput accessibilityLabel="Район / метро" placeholder="Район / метро" value={areaKey} maxLength={64} onChangeText={setAreaKey}
-          clearButtonMode={Platform.OS === 'ios' ? 'while-editing' : undefined}
-          returnKeyType={Platform.OS === 'ios' ? 'search' : undefined}
-          autoCorrect={Platform.OS === 'ios' ? false : undefined}
-          autoCapitalize={Platform.OS === 'ios' ? 'words' : undefined}
-          style={[styles.input, { fontSize: 14 }]} />
+        <View style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 4 }}>
+          <Label style={{ fontSize: 11, lineHeight: 16, color: colors.secondary }}>Район / метро</Label>
+          <TextInput accessibilityLabel="Район / метро" placeholder="Район / метро" placeholderTextColor={colors.secondary} value={areaKey} maxLength={64} onChangeText={setAreaKey}
+            clearButtonMode={Platform.OS === 'ios' ? 'while-editing' : undefined}
+            returnKeyType={Platform.OS === 'ios' ? 'search' : undefined}
+            autoCorrect={Platform.OS === 'ios' ? false : undefined}
+            autoCapitalize={Platform.OS === 'ios' ? 'words' : undefined}
+            style={{ minHeight: 48, fontFamily: 'Onest', fontSize: 14, color: colors.ink, paddingVertical: 4 }} />
+        </View>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           <DiscoveryChip title="Все" selected={!looking && !trainer} onPress={() => { setLooking(false); setTrainer(false); }} />
           <DiscoveryChip title="Ищу игру" selected={looking} onPress={() => setLooking(v => !v)} />
           <DiscoveryChip title="Тренер" selected={trainer} onPress={() => setTrainer(v => !v)} />
         </View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Свайп — просмотр игроков карточками"
-          accessibilityElementsHidden={showFloatingSwipe} importantForAccessibility={showFloatingSwipe ? 'no-hide-descendants' : 'yes'}
-          disabled={showFloatingSwipe} pointerEvents={showFloatingSwipe ? 'none' : 'auto'}
-          onPress={openSwipeBrowse}
-          onLayout={event => setInlineSwipeBottom(22 + event.nativeEvent.layout.y + event.nativeEvent.layout.height)}
-          style={{alignSelf:'center',width:Math.min(280,window.width-insets.left-insets.right-32),minHeight:48,borderRadius:999,paddingHorizontal:20,paddingVertical:12,backgroundColor:colors.ink,alignItems:'center',justifyContent:'center',opacity:showFloatingSwipe ? 0 : 1}}>
-          <Label style={{fontWeight:'600',color:colors.card}}>Свайп</Label>
-        </Pressable>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', gap: 8, marginTop: 12 }}>
           <View style={{ flexShrink: 1 }}><Label style={{ color: colors.purple, fontSize: 11, lineHeight: 16, letterSpacing: 0.8, textTransform: 'uppercase' }}>Игровое сообщество</Label>
             <Label accessibilityRole="header" style={[styles.subtitle, { fontSize: 24, lineHeight: 30 }]}>Все игроки</Label></View>
@@ -404,12 +400,12 @@ export default function Players() {
         {list?.data?.nextCursor && !list.moreError && <PrimaryButton title={list.loadingMore ? 'Загружаем…' : 'Показать ещё'} disabled={list.loadingMore} onPress={more} />}
       </View>} />
     <View pointerEvents="box-none" onLayout={event => setFloatingEntryHeight(event.nativeEvent.layout.height)}
-      style={{position:'absolute',bottom:Platform.OS === 'ios' ? 16 : insets.bottom+16,left:0,right:0,alignItems:'center',paddingHorizontal:16,gap:8}}>
-    {showFloatingSwipe && <Pressable accessibilityRole="button" accessibilityLabel="Свайп — просмотр игроков карточками"
+      style={{position:'absolute',bottom:16,left:0,right:0,alignItems:'center',paddingHorizontal:16,gap:8}}>
+    <Pressable accessibilityRole="button" accessibilityLabel="Свайп — просмотр игроков карточками"
       onPress={openSwipeBrowse}
       style={{width:Math.min(280,window.width-insets.left-insets.right-32),minHeight:48,borderRadius:999,paddingHorizontal:20,paddingVertical:12,backgroundColor:colors.ink,alignItems:'center',justifyContent:'center'}}>
       <Label style={{fontWeight:'600',color:colors.card}}>Свайп</Label>
-    </Pressable>}
+    </Pressable>
     {radarState.activation?.state === 'active' && <Pressable accessibilityRole="button" accessibilityLabel="Показать игроков и площадки на карте"
       onPress={() => {setSelectedPerson(null);setExpanded(false);router.setParams({view:'map',cityId:cityId ?? '',name:filters.name,areaKey:filters.areaKey ?? '',looking:looking?'1':'0',trainer:trainer?'1':'0'});}}
       style={{width:Math.min(280,window.width-insets.left-insets.right-32),minHeight:48,borderRadius:999,paddingVertical:6,paddingLeft:6,paddingRight:16,
