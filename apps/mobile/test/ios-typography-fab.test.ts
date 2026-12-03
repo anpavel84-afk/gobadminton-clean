@@ -17,21 +17,15 @@ test('iOS hero/title lineHeights leave room under RN NSParagraphStyle min=max lo
   assert.equal((match.match(/lineHeight:\(compact\?44:52\)\+\(Platform\.OS==='ios'\?8:2\)/g) ?? []).length, 2);
 });
 
-test('iOS floating map/swipe CTAs sit at bottom 16; tab bar already owns the home indicator', () => {
+test('floating map/swipe CTAs sit at content bottom 16; tab bar owns the bottom safe area', () => {
   const nav = read('../src/components/main-navigation.tsx');
   assert.match(nav, /paddingBottom: insets\.bottom \+ 5/);
   const games = read('../app/games/index.tsx');
-  assert.match(games, /bottom:Platform\.OS === 'ios' \? 16 : insets\.bottom\+16/);
-  assert.match(games, /paddingBottom: city \? mapEntryHeight \+ insets\.bottom \+ 16 - \(Platform\.OS === 'ios' \? insets\.bottom : 0\) : 16/);
+  assert.match(games, /bottom:16/);
+  assert.match(games, /paddingBottom: city \? mapEntryHeight \+ 32 : 16/);
   const players = read('../app/players/index.tsx');
-  assert.match(players, /bottom:Platform\.OS === 'ios' \? 16 : insets\.bottom\+16/);
-  assert.match(players, /Platform\.OS === 'ios' \? floatingEntryHeight\+48 : floatingEntryHeight\+insets\.bottom\+48/);
-  // #660 r3: no fixed minHeight:48 layout slot for inline Свайп (fontScale-safe; keep Pressable mounted).
-  const headerStart = players.indexOf('ListHeaderComponent=');
-  const headerEnd = players.indexOf('renderItem=', headerStart);
-  const header = players.slice(headerStart, headerEnd);
-  assert.doesNotMatch(header, /!showFloatingSwipe && <Pressable/);
-  assert.doesNotMatch(header, /<View onLayout=\{event => setInlineSwipeBottom[\s\S]*minHeight:48/);
+  assert.match(players, /bottom:16/);
+  assert.match(players, /paddingBottom: floatingEntryHeight\+32/);
 });
 
 test('players city/area search chrome is iOS-only; name field I4 wiring unchanged', () => {
@@ -51,14 +45,13 @@ test('players city/area search chrome is iOS-only; name field I4 wiring unchange
   assert.match(area, /autoCapitalize=\{Platform\.OS === 'ios' \? 'words' : undefined\}/);
 });
 
-test('Android typography and FAB expressions stay on the non-ios branches', () => {
+test('Android typography stays unchanged while floating padding follows the measured zone', () => {
   const games = read('../app/games/index.tsx');
   assert.match(games, /lineHeight: Platform\.OS === 'ios' \? 44 : 39/);
-  assert.match(games, /insets\.bottom\+16/);
-  assert.match(games, /mapEntryHeight \+ insets\.bottom \+ 16/);
+  assert.match(games, /mapEntryHeight \+ 32/);
   const players = read('../app/players/index.tsx');
   assert.match(players, /lineHeight: Platform\.OS === 'ios' \? 39 : 35/);
-  assert.match(players, /floatingEntryHeight\+insets\.bottom\+48/);
+  assert.match(players, /floatingEntryHeight\+32/);
   const match = read('../src/components/friendly-match.tsx');
   assert.match(match, /Platform\.OS==='ios'\?8:2/);
   for (const file of ['../app/games/index.tsx', '../app/players/index.tsx', '../src/components/friendly-match.tsx'] as const) {

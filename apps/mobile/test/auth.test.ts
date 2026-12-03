@@ -1069,7 +1069,7 @@ test('real AuthCoordinator preview port and ContactEditor composer wire keep Rad
   await s.auth.logout();assert.equal(s.auth.contact.getSnapshot().actor,null);
 });
 
-test('bare browse real login → durable pending → hydrate/callback → entry; cancel never writes interest or message',async()=>{
+test('bare browse login retains its callback destination; later ordinary entry opens Games without auto-writes',async()=>{
   const {hydratedEntryRoute,emptyPreferences}=await import('../src/entry.ts');
   assert.equal(canonicalReturnPath('/players/browse'),'/players/browse');
   const s=setup();await s.auth.hydrate();const login=await s.auth.beginLogin('/players/browse');assert.ok(login);
@@ -1077,7 +1077,8 @@ test('bare browse real login → durable pending → hydrate/callback → entry;
   const restart=setup(secure);await restart.auth.hydrate();
   const returned=await restart.auth.callback(`${NATIVE_REDIRECT}?code=${token('c')}&state=${secure.pending!.state}`);
   assert.equal(returned,'/players/browse');
-  assert.equal(hydratedEntryRoute(emptyPreferences,true,restart.auth.getSnapshot()),'/players/browse');
+  assert.equal(restart.auth.getActiveEntryReturnPath(),null);
+  assert.equal(hydratedEntryRoute(emptyPreferences,true,restart.auth.getSnapshot()),'/games');
   const cancelled=setup();await cancelled.auth.hydrate();await cancelled.auth.beginLogin('/players/browse');await cancelled.auth.cancelLogin();
   assert.equal(cancelled.auth.getSnapshot().status,'guest');
   for(const session of [s,restart,cancelled])assert.equal(session.calls.filter(c=>c.path.includes('play-interests')||c.path.includes('conversations')||c.path.includes('/messages')).length,0);
@@ -1092,7 +1093,8 @@ test('bare /friends login return never auto-submits friendship actions',async()=
   const restart=setup(secure);await restart.auth.hydrate();
   const returned=await restart.auth.callback(`${NATIVE_REDIRECT}?code=${token('c')}&state=${secure.pending!.state}`);
   assert.equal(returned,'/friends');
-  assert.equal(hydratedEntryRoute(emptyPreferences,true,restart.auth.getSnapshot()),'/friends');
+  assert.equal(restart.auth.getActiveEntryReturnPath(),null);
+  assert.equal(hydratedEntryRoute(emptyPreferences,true,restart.auth.getSnapshot()),'/games');
   for (const path of ['/friends/','/friends?tab=incoming','/friends#x','/friends\n','/friend','/%66riends','https://dev.gobadminton.ru/friends','//evil/friends']) {
     assert.equal(canonicalReturnPath(path),null,path);
   }
@@ -1195,14 +1197,15 @@ test('mounted interest runtime → real AuthCoordinator → native API; Close/ba
 
 // Execute the actual component's hook/event body. React Native layout/animation are host stubs;
 // auth, packet owner, closed ports, HTTP parsing and business results are the real source.
-async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:boolean;tutorial?:boolean}={}) {
+async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:boolean;tutorial?:boolean;profileMissing?:boolean}={}) {
   const pure=await import('../src/player-browse.ts');
   const source=readFileSync(new URL('../src/components/player-browse.tsx',import.meta.url),'utf8');
   const body=source.slice(source.indexOf('export function PlayerBrowse('),source.indexOf('  return <ScreenFrame>')).replace('export function','function')+
-    '  return {handlers,action,vertical,undo,finishTutorial,setSize,info,tutorial,blocked,card,intent,reopenTutorial};\n}';
+    '  return {handlers,action,vertical,undo,finishTutorial,setSize,info,tutorial,blocked,card,intent,reopenTutorial,requestStatus,requestTitle};\n}';
   const cells:unknown[]=[],effects:{deps:unknown[];cleanup?:()=>void}[]=[];
   const jobs:(()=>void)[]=[],writes:{key:string;value:string}[]=[],details:string[]=[];
-  let cursor=0,login=0,close=0,back:(()=>boolean)|undefined;
+  const announcements:string[]=[];
+  let cursor=0,login=0,close=0,profileRetries=0,back:(()=>boolean)|undefined;
   const useState=(init:unknown)=>{
     const n=cursor++;if(!(n in cells))cells[n]=typeof init==='function'?(init as ()=>unknown)():init;
     return [cells[n],(value:unknown)=>{cells[n]=typeof value==='function'?(value as (previous:unknown)=>unknown)(cells[n]):value;}];
@@ -1217,23 +1220,23 @@ async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:
   const renderBody=runInNewContext(`(${stripTypeScriptTypes(body)})`,{
     ...pure,useState,useRef,useEffect:effect,useLayoutEffect:effect,useRouter:()=>({push:()=>{throw Error('Unexpected navigation');}}),
     useReduceMotion:()=>false,useSafeAreaInsets:()=>({bottom:16}),useWindowDimensions:()=>({height:780,width:360,fontScale:1}),playerMediaUrl:()=>null,
-    findNodeHandle:()=>null,AccessibilityInfo:{announceForAccessibility:()=>{},setAccessibilityFocus:()=>{}},
+    findNodeHandle:()=>null,AccessibilityInfo:{announceForAccessibility:(line:string)=>announcements.push(line),setAccessibilityFocus:()=>{}},
     Animated:{ValueXY,timing:()=>({start:(done?:(result:{finished:boolean})=>void)=>done?.({finished:true})})},
     PanResponder:{create:(value:unknown)=>value},
     BackHandler:{addEventListener:(_name:string,fn:()=>boolean)=>{back=fn;return {remove:()=>{back=undefined;}};}},
     AsyncStorage:{getItem:async()=>options.tutorial?null:'complete',setItem:async(key:string,value:string)=>{writes.push({key,value});}},
   }) as (props:object)=>{handlers:Record<string,(event:unknown,gesture?:unknown)=>unknown>;action:(kind:string)=>void;
-    vertical:(up:boolean)=>void;undo:()=>void;finishTutorial:()=>void;setSize:(size:object)=>void;info:number|null;tutorial:number;blocked:boolean;card?:string;intent:string|null;reopenTutorial:()=>void};
+    vertical:(up:boolean)=>void;undo:()=>void;finishTutorial:()=>void;setSize:(size:object)=>void;info:number|null;tutorial:number;blocked:boolean;card?:string;intent:string|null;reopenTutorial:()=>void;requestStatus:string|null;requestTitle:string};
   const render=()=>{
     cursor=0;
-    const value=renderBody({owner,state:owner.getSnapshot(),self:options.guest?null:{publicPlayerId:'self',displayName:'Мой профиль'},focused:true,
+    const value=renderBody({owner,state:owner.getSnapshot(),self:options.guest || options.profileMissing?null:{publicPlayerId:'self',displayName:'Мой профиль'},focused:true,
       status:'ready',loadingMore:false,moreError:false,onMore:()=>{},onRetry:()=>{},onClose:()=>{close++;owner.exit();},
-      onLogin:()=>{login++;},onProfileRetry:()=>{},onDetail:(id:string)=>details.push(id),detail:{id:'',status:'idle',data:null,error:null}});
+      onLogin:()=>{login++;},onProfileRetry:()=>{profileRetries++;},onDetail:(id:string)=>details.push(id),detail:{id:'',status:'idle',data:null,error:null}});
     jobs.splice(0).forEach(fn=>fn());return value;
   };
   let value=render();await new Promise(done=>setImmediate(done));value=render();
   value.setSize({width:360,height:500});value=render();
-  return {render,writes,details,login:()=>login,close:()=>close,back:()=>back!(),
+  return {render,writes,details,announcements,profileRetries:()=>profileRetries,login:()=>login,close:()=>close,back:()=>back!(),
     cleanup:()=>effects.forEach(e=>e.cleanup?.())};
 }
 test('real component gesture and button → mounted root owner → closed auth ports → native API; stale card cannot send',async()=>{
@@ -1275,6 +1278,81 @@ test('actual guest component tutorial persists only after both steps for this ac
   ui.back();card=ui.render();assert.equal(card.tutorial,0);assert.equal(ui.writes.length,1);
   card.action('request');assert.equal(ui.login(),1);assert.equal(owner.getSnapshot().command,null);
   assert.equal(owner.getSnapshot().selected,'peer');ui.cleanup();
+});
+
+test('right swipe reports deferred checking/sending and outgoing receipt advances once through the real owner/API',async()=>{
+  const s=setup(sessionEnvelope());await s.auth.hydrate();
+  const none={relationship:'none',interestId:null,version:null,capabilities:{canSend:true,canWithdraw:false}};
+  const eligibility=deferred<unknown>(),send=deferred<unknown>();
+  s.setHandler(async path=>path.startsWith('/me/play-interest-states?')?eligibility.promise:path==='/play-interests'?send.promise:{ok:true});
+  const owner=new PlayInterestCoordinator({read:s.auth.playInterestStates,send:s.auth.playInterestMutation,random:()=> 'visible-admission-key'});
+  owner.setActor(s.auth.participation.getSnapshot().actor);
+  const peer={publicPlayerId:'peer',displayName:'Партнёр',cityId:null,areaKey:null,level:null,bio:null,trainer:false,lookingForGame:true};
+  owner.stage({cityId:null,name:'',looking:false,trainer:false},{items:[peer,{...peer,publicPlayerId:'other'}],nextCursor:null});owner.enter();
+  const ui=await mountBrowseEvents(owner);
+  const swipeRight=()=>{
+    const card=ui.render();
+    card.handlers.onStartShouldSetPanResponder!({nativeEvent:{timestamp:1000}});
+    card.handlers.onMoveShouldSetPanResponder!({nativeEvent:{timestamp:1080}},{dx:130,dy:0});
+    card.handlers.onPanResponderRelease!({nativeEvent:{timestamp:1081}},{dx:130,dy:0});
+  };
+  swipeRight();
+  assert.match(ui.render().requestStatus!,/Проверяем/);
+  assert.match(ui.announcements.at(-1)!,/Проверяем/);
+  assert.equal(s.calls.filter(c=>c.path==='/play-interests').length,0);
+  assert.equal(owner.getSnapshot().selected,'peer');
+  eligibility.resolve({items:[none]});await new Promise(done=>setImmediate(done));
+  swipeRight();await new Promise(done=>setImmediate(done));
+  assert.equal(ui.render().requestTitle,'Отправляем…');
+  swipeRight();
+  assert.match(ui.announcements.at(-1)!,/Дождитесь результата/);
+  assert.equal(s.calls.filter(c=>c.path==='/play-interests').length,1);
+  assert.equal(owner.getSnapshot().selected,'peer','no optimistic success before receipt');
+  send.resolve({...interestReceipt,outcome:'outgoing'});await new Promise(done=>setImmediate(done));
+  assert.equal(ui.render().card,'other');
+  await new Promise(done=>setImmediate(done));
+  assert.equal(ui.render().card,'other','late render cannot advance twice');
+  assert.equal(owner.getSnapshot().match,null);
+  ui.cleanup();
+});
+
+test('request feedback keeps unavailable/refused/UNKNOWN cards in place and preserves the original retry packet',async()=>{
+  for(const outcome of ['refused','unknown'] as const){
+    const s=setup(sessionEnvelope());await s.auth.hydrate();
+    let allowed=false,attempt=0;
+    const view=()=>({relationship:'none',interestId:null,version:null,capabilities:{canSend:allowed,canWithdraw:false}});
+    s.setHandler(async path=>path.startsWith('/me/play-interest-states?')?{items:[view()]}:path==='/play-interests'
+      ? ++attempt===1 ? outcome==='refused' ? new Response('{"code":"UNAVAILABLE"}',{status:403}) : new Response('{}',{status:503}) : {...interestReceipt,outcome:'outgoing'}
+      : {ok:true});
+    const owner=new PlayInterestCoordinator({read:s.auth.playInterestStates,send:s.auth.playInterestMutation,random:()=> 'preserved-admission-key'});
+    owner.setActor(s.auth.participation.getSnapshot().actor);
+    const peer={publicPlayerId:'peer',displayName:'Партнёр',cityId:null,areaKey:null,level:null,bio:null,trainer:false,lookingForGame:true};
+    owner.stage({cityId:null,name:'',looking:false,trainer:false},{items:[peer,{...peer,publicPlayerId:'other'}],nextCursor:null});owner.enter();
+    const ui=await mountBrowseEvents(owner);
+    ui.render().action('request');
+    assert.match(ui.render().requestStatus!,/недоступно/);
+    assert.equal(attempt,0);
+    const missing=await mountBrowseEvents(owner,{profileMissing:true});
+    missing.render().action('request');assert.equal(missing.profileRetries(),1);
+    assert.match(missing.render().requestStatus!,/свой игровой профиль/);assert.equal(attempt,0);missing.cleanup();
+    allowed=true;await owner.refresh(['peer']);ui.render().action('request');
+    await new Promise(done=>setImmediate(done));
+    assert.equal(ui.render().card,'peer');assert.equal(owner.getSnapshot().match,null);
+    assert.match(owner.getSnapshot().notice!,outcome==='refused'?/недоступно/:/неизвестен/);
+    if(outcome==='unknown'){
+      assert.equal(ui.render().requestTitle,'Результат неизвестен');
+      const packet=owner.getSnapshot().command!.packet;
+      ui.render().action('request');assert.equal(attempt,1);
+      await owner.reconcile();
+      assert.equal(attempt,2);assert.equal(owner.getSnapshot().command,null);
+      const writes=s.calls.filter(c=>c.path==='/play-interests');
+      assert.equal((writes[0]!.init.headers as Record<string,string>)['Idempotency-Key'],packet.key);
+      assert.equal((writes[1]!.init.headers as Record<string,string>)['Idempotency-Key'],packet.key);
+      assert.equal(writes[0]!.init.body,writes[1]!.init.body);
+      assert.equal(ui.render().card,'peer','explicit reconciliation does not fake a new gesture or auto-advance');
+    }
+    ui.cleanup();
+  }
 });
 
 test('actual friendly-match contact entry rechecks ordinary ContactState only on explicit CTA, with no message send or Radar proof',async()=>{
@@ -1340,7 +1418,7 @@ test('browse own hidden profile public-avatar 404 stays isolated from the authen
   assert.deepEqual(s.calls.filter(c=>c.path==='/players/own-hidden').map(c=>c.init.method),['GET']);
 });
 
-test('R3 guest hub/results login and pending restart retain exact Entry return and never auto-write postgame',async()=>{
+test('R3 hub/results login retains exact callback return; ordinary entry opens Games and never auto-writes postgame',async()=>{
   const {hydratedEntryRoute,emptyPreferences}=await import('../src/entry.ts');
   for(const path of ['/my-games','/my-games/selected-game_A/results']) {
     const normal=setup();await normal.auth.hydrate();assert.ok(await normal.auth.beginLogin(path));
@@ -1348,7 +1426,8 @@ test('R3 guest hub/results login and pending restart retain exact Entry return a
     const pending=parseSecureEnvelope(normal.stored(),now)!.pending!;
     assert.equal(pending.returnPath,path);
     assert.equal(await normal.auth.callback(`${NATIVE_REDIRECT}?code=${token('c')}&state=${pending.state}`),path);
-    assert.equal(hydratedEntryRoute(emptyPreferences,true,normal.auth.getSnapshot()),path);
+    assert.equal(normal.auth.getActiveEntryReturnPath(),null);
+    assert.equal(hydratedEntryRoute(emptyPreferences,true,normal.auth.getSnapshot()),'/games');
     assert.equal(normal.auth.postgame.getSnapshot().actor?.actorId,me.id);
     assert.equal(normal.calls.filter(c=>/outcome|attendance|postgame-reminders/.test(c.path)).length,0);
     const first=setup();await first.auth.hydrate();await first.auth.beginLogin(path);
@@ -1356,7 +1435,8 @@ test('R3 guest hub/results login and pending restart retain exact Entry return a
     assert.equal(cold.auth.getSnapshot().status,'signing-in');assert.equal(hydratedEntryRoute(emptyPreferences,true,cold.auth.getSnapshot()),'/profile');
     const recovered=parseSecureEnvelope(cold.stored(),now)!.pending!;
     assert.equal(await cold.auth.callback(`${NATIVE_REDIRECT}?code=${token('c')}&state=${recovered.state}`),path);
-    assert.equal(hydratedEntryRoute(emptyPreferences,true,cold.auth.getSnapshot()),path);
+    assert.equal(cold.auth.getActiveEntryReturnPath(),null);
+    assert.equal(hydratedEntryRoute(emptyPreferences,true,cold.auth.getSnapshot()),'/games');
     assert.equal(cold.calls.filter(c=>c.init.method !== 'GET' && !c.path.startsWith('/auth/')).length,0);
     assert.equal(cold.auth.postgame.getSnapshot().command,null);
   }
@@ -1453,6 +1533,18 @@ const profileReaderGoal: PublicRoleLocalGoal = {
   mode: 'reader', role: 'training', roleHandle, origin: { kind: 'profile', publicPlayerId: 'public-peer-a' },
 };
 
+test('ordinary icon entry ignores a historical browse login after a real session refresh', async () => {
+  const { hydratedEntryRoute } = await import('../src/entry.ts');
+  const s = setup({ ...sessionEnvelope(), returnPath: '/players/browse' });
+  await s.auth.hydrate();
+  assert.equal(s.auth.getSnapshot().status, 'authenticated');
+  assert.equal(s.auth.getSnapshot().returnPath, '/players/browse');
+  const activeReturnPath = s.auth.getActiveEntryReturnPath();
+  assert.equal(activeReturnPath, null);
+  assert.equal(hydratedEntryRoute({ storyCompleted: true, cityId: 'city-a' }, true,
+    { ...s.auth.getSnapshot(), activeReturnPath }), '/games');
+});
+
 test('#522 family1: cold game-author goal survives stored-bytes restart; duplicate callback exchanges once; blank claim; zero business writes', async () => {
   const path = publicRoleGoalPath(gameAuthorGoal)!;
   assert.equal(path, '/games/same-game');
@@ -1465,6 +1557,7 @@ test('#522 family1: cold game-author goal survives stored-bytes restart; duplica
   // Reconstruct coordinator from durable bytes (process death before callback).
   const cold = setup(JSON.parse(first.stored()!)); await cold.auth.hydrate();
   assert.equal(cold.auth.getSnapshot().status, 'signing-in');
+  assert.equal(cold.auth.getActiveEntryReturnPath(), path);
   assert.deepEqual(parseSecureEnvelope(cold.stored(), now)!.pending!.goal, gameAuthorGoal);
   const verified = deferred<typeof me>();
   cold.setHandler(async path => path === '/me' ? verified.promise : credentials);
@@ -1485,6 +1578,7 @@ test('#522 family1: cold game-author goal survives stored-bytes restart; duplica
   }, gameAuthorGoal);
   const claimed = await cold.auth.claimPublicRoleGoal();
   assert.deepEqual(claimed, gameAuthorGoal);
+  assert.equal(cold.auth.getActiveEntryReturnPath(), null);
   assert.equal(parseSecureEnvelope(cold.stored(), now)!.unclaimedPublicRoleGoal, undefined);
   assert.equal(await cold.auth.claimPublicRoleGoal(), null);
   assert.equal(cold.calls.filter(c => c.init.method && c.init.method !== 'GET' && !c.path.startsWith('/auth/')).length, 0);
@@ -1525,12 +1619,16 @@ test('#522 family3: post-commit pre-claim restart reopens once; second restart a
   // Death after session commit, before host claim.
   const resumed = setup(mid); await resumed.auth.hydrate();
   assert.equal(resumed.auth.getSnapshot().status, 'authenticated');
+  const beforeProjection = resumed.stored();
+  assert.equal(resumed.auth.getActiveEntryReturnPath(), path);
+  assert.equal(resumed.stored(), beforeProjection, 'entry projection never claims or writes the goal');
   const once = await resumed.auth.claimPublicRoleGoal();
   assert.deepEqual(once, gameAuthorGoal);
   assert.equal(parseSecureEnvelope(resumed.stored(), now)!.unclaimedPublicRoleGoal, undefined);
   // Second restart after successful claim — nothing left to open.
   const again = setup(JSON.parse(resumed.stored()!)); await again.auth.hydrate();
   assert.equal(await again.auth.claimPublicRoleGoal(), null);
+  assert.equal(again.auth.getActiveEntryReturnPath(), null, 'the remaining historical returnPath is not a new intent');
   // Failed durable clear write must not hand a goal to the host.
   const blocked = setup(mid); await blocked.auth.hydrate();
   const realSet = blocked.store.setItem.bind(blocked.store);
@@ -1562,6 +1660,7 @@ test('#522 family4: cancel/expiry/unavailable then generic login; obsolete cance
   const past = { ...stalePending, pending: { ...stalePending.pending!, expiresAt: now - 1 } };
   const coldExpired = setup(past); await coldExpired.auth.hydrate();
   assert.equal(coldExpired.auth.getSnapshot().status, 'guest');
+  assert.equal(coldExpired.auth.getActiveEntryReturnPath(), null);
   assert.equal(parseSecureEnvelope(coldExpired.stored(), now)?.pending, undefined);
 
   const unavailable = setup(); await unavailable.auth.hydrate();

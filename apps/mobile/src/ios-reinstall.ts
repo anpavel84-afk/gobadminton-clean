@@ -1,4 +1,5 @@
 import type * as ExpoFileSystemModule from 'expo-file-system';
+import type { AuthDependencies } from './auth-coordinator.ts';
 
 /** Lives in the app Documents container, which iOS wipes on uninstall while Keychain items survive. */
 export const IOS_INSTALL_MARKER = 'gobadminton.install-marker.v1';
@@ -10,10 +11,13 @@ export type ReinstallGuardDeps = {
   deleteSession: () => Promise<void>;
 };
 
-/** Memoised once-per-process run; never rejects, and is a no-op off iOS. */
+/** Share in-flight/successful runs; reject unconfirmed deletion and allow a later retry. No-op off iOS. */
 export function createReinstallGuard(deps: ReinstallGuardDeps): () => Promise<void> {
   let run: Promise<void> | undefined;
-  return () => (run ??= deps.os === 'ios' ? clearSessionOnFreshInstall(deps) : Promise.resolve());
+  return () => (run ??= (deps.os === 'ios' ? clearSessionOnFreshInstall(deps) : Promise.resolve()).catch(error => {
+    run = undefined;
+    throw error;
+  }));
 }
 
 async function clearSessionOnFreshInstall(deps: ReinstallGuardDeps): Promise<void> {
@@ -21,9 +25,17 @@ async function clearSessionOnFreshInstall(deps: ReinstallGuardDeps): Promise<voi
   // An unreadable marker counts as a fresh install: a lost session is recoverable, a restored stale one is not.
   try { present = await deps.markerExists(); } catch { present = false; }
   if (present) return;
-  // Without a confirmed delete the marker stays absent so the next launch retries.
-  try { await deps.deleteSession(); } catch { return; }
+  // Without a confirmed delete, reject before any session access and leave the marker absent for retry.
+  await deps.deleteSession();
   try { await deps.writeMarker(); } catch { /* Unwritable marker: the next launch clears again instead of crashing. */ }
+}
+
+/** The production store boundary must await the same guard before either Keychain operation. */
+export function guardSessionStore(guard: () => Promise<void>, store: AuthDependencies['store']): AuthDependencies['store'] {
+  return {
+    getItem: async key => { await guard(); return store.getItem(key); },
+    setItem: async (key, value) => { await guard(); return store.setItem(key, value); },
+  };
 }
 
 /** Live iOS adapter; expo-file-system is required lazily so it is only loaded when the guard actually runs. */

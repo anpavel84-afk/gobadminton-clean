@@ -44,15 +44,16 @@ export function cityFieldLabel(opts: {
 
 /** Only the icon entry resolves onboarding. Deep routes and callback retain their own owners. */
 export function hydratedEntryRoute(preferences: Preferences, preferencesHydrated: boolean,
-  auth: { status: string; returnPath: string | null }, pathname = '/'): string | null {
+  auth: { status: string; returnPath: string | null; activeReturnPath?: string | null }, pathname = '/'): string | null {
   if (pathname !== '/' || !preferencesHydrated || auth.status === 'hydrating') return null;
   if (auth.status === 'signing-in') return '/profile';
-  // Exact bare intents only — reserved `/players/browse` stays distinct from player-detail.
-  const returnPath = canonicalVenuePath(auth.returnPath)
-    ?? canonicalPostgamePath(auth.returnPath)
-    ?? (auth.returnPath === '/players/browse' || auth.returnPath === '/friends' ? auth.returnPath : null)
-    ?? canonicalPlayerPath(auth.returnPath)
-    ?? canonicalGamePath(auth.returnPath);
+  // The coordinator projects only current auth intent; a persisted historical path never owns icon entry.
+  const active = auth.activeReturnPath;
+  const returnPath = canonicalVenuePath(active)
+    ?? canonicalPostgamePath(active)
+    ?? (active === '/players/browse' || active === '/friends' ? active : null)
+    ?? canonicalPlayerPath(active)
+    ?? canonicalGamePath(active);
   if (returnPath) return returnPath;
   if (auth.status === 'authenticated') return '/games';
   return entryRoute(preferences);

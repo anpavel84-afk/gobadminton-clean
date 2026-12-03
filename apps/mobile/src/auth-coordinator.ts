@@ -620,6 +620,16 @@ export class AuthCoordinator {
     return actor.generation === this.epoch && sameActor(actor, this.participation.getSnapshot().actor);
   }
   getSnapshot = (): AuthSnapshot => this.snapshot;
+  /** Root entry may recover live auth intent; historical returnPath alone is not launch intent. No claim/write. */
+  getActiveEntryReturnPath = (): string | null => {
+    const envelope = this.envelope, pending = envelope?.pending;
+    if (this.snapshot.status === 'signing-in' && pending && pending.expiresAt > this.now()) return pending.returnPath;
+    const goal = envelope?.unclaimedPublicRoleGoal, session = envelope?.session, me = this.snapshot.me;
+    if (this.snapshot.status !== 'authenticated' || !envelope || !goal || !session || !me || goal.expiresAt <= this.now()
+      || goal.generation !== envelope.generation || goal.actorId !== session.actorId || goal.sessionId !== session.sessionId
+      || goal.actorId !== me.id || goal.sessionId !== me.session.id) return null;
+    return publicRoleGoalPath(goal) === envelope.returnPath ? envelope.returnPath : null;
+  };
   refreshDelay = () => Math.max(1, (this.access?.expiresAt ?? this.now()) - this.now() + 1);
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   /** FriendshipsProvider registers setActor/forget; unmount clears the binding. */

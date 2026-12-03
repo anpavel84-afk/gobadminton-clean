@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ComponentRef } from 'react';
 import { FlatList, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { gamesContext, gamesRoute, retainedGamesOffset } from '../../src/maps.ts';
 import type { GamesListBookmark } from '../../src/maps.ts';
 import { cityFieldLabel, selectedCity } from '../../src/entry.ts';
@@ -22,7 +21,6 @@ const activities = [{ kind: 'all', label: 'Все' }, { kind: 'regular', label: 
 export default function GuestGames() {
   const { preferences, hydrated, storageError } = usePreferences();
   const router = useRouter(), params = useLocalSearchParams(), context = gamesContext(params);
-  const insets = useSafeAreaInsets();
   const [mapEntryHeight, setMapEntryHeight] = useState(48);
   const routeKey = JSON.stringify(params);
   const listRef = useRef<FlatList<PublicGame>>(null), listOffset = useRef(0);
@@ -82,18 +80,16 @@ export default function GuestGames() {
   const skill = levelGuideSkillFor(level);
   const closeSheet = () => setSheet(null);
   const filterActive = activityKind !== 'all' || Boolean(trainer);
-  const emptySettled = !!city && state.status === 'ready' && !items.length;
-  const mapEntry = (placement: 'inline' | 'floating') => city ? (
-    <Pressable accessibilityRole="button" accessibilityLabel="Все игры на карте" onPress={openMap}
-      onLayout={placement === 'floating' ? event => setMapEntryHeight(event.nativeEvent.layout.height) : undefined}
-      style={[placement === 'floating'
-        ? {position:'absolute',bottom:Platform.OS === 'ios' ? 16 : insets.bottom+16,alignSelf:'center'}
-        : {alignSelf:'flex-start'},
+  const mapEntry = city ? (
+    <Pressable accessibilityRole="button" accessibilityLabel="Показать на карте" onPress={openMap}
+      onLayout={event => setMapEntryHeight(event.nativeEvent.layout.height)}
+      style={[
+      {position:'absolute',bottom:16,alignSelf:'center',maxWidth:'100%'},
       {minHeight:48,borderRadius:999,paddingVertical:6,paddingLeft:6,paddingRight:16,
         backgroundColor:colors.card,borderWidth:1,borderColor:colors.line,shadowColor:colors.ink,shadowOffset:{width:0,height:4},shadowOpacity:0.12,shadowRadius:12,elevation:4,
         flexDirection:'row',alignItems:'center',justifyContent:'center',gap:10}]}>
       <View style={{width:36,height:36,borderRadius:10,backgroundColor:colors.lime,alignItems:'center',justifyContent:'center'}}><DiscoveryIcon name="map" color={colors.purple} /></View>
-      <Label style={{fontWeight:'600'}}>На карте</Label>
+      <Label style={{fontWeight:'600',flexShrink:1}}>Показать на карте</Label>
     </Pressable>
   ) : null;
   return <ScreenFrame header={<Header />}>
@@ -101,7 +97,7 @@ export default function GuestGames() {
       onContentSizeChange={(_width,height) => {const offset=restoreOffset.current;if (offset !== null && state.data && height >= offset) {listRef.current?.scrollToOffset({offset,animated:false});restoreOffset.current=null;}}}
       data={city ? list.visible : noGames} keyExtractor={game => game.id}
       keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentInsetAdjustmentBehavior="never"
-      contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 22, paddingBottom: city ? mapEntryHeight + insets.bottom + 16 - (Platform.OS === 'ios' ? insets.bottom : 0) : 16, gap: 16 }}
+      contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 22, paddingBottom: city ? mapEntryHeight + 32 : 16, gap: 16 }}
       ListHeaderComponent={<View style={feed.header}>
         <View style={feed.copy}>
           <Label style={feed.eyebrow}>Игры рядом{city ? ` · ${city.nameRu}` : ''}</Label>
@@ -142,8 +138,11 @@ export default function GuestGames() {
           {level && <Label accessibilityLiveRegion="polite" style={feed.body}>Уровень {skill?.label} · только загруженные игры (ntrp v1)</Label>}
           {state.status === 'loading' && <Loading />}
           {state.status === 'error' && <ErrorState error={state.error} retry={state.data?.nextCursor ? more : retry} />}
-          {state.status === 'ready' && !items.length && <View style={{ gap: 12, alignItems: 'flex-start' }} accessibilityLiveRegion="polite">
-            <Label accessible={false} style={{ fontSize: 28, lineHeight: 32, fontWeight: '700', color: colors.purple }}>↗</Label>
+          {state.status === 'ready' && !items.length && <View style={{ gap: 12, alignItems: 'flex-start', paddingHorizontal: 24, paddingVertical: 36,
+            borderWidth: 1, borderColor: colors.line, borderRadius: 18, backgroundColor: colors.card }} accessibilityLiveRegion="polite">
+            <View accessible={false} style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: colors.limeSoft, alignItems: 'center', justifyContent: 'center' }}>
+              <Label accessible={false} style={{ fontSize: 28, lineHeight: 34, color: colors.ink }}>↗</Label>
+            </View>
             <Label accessibilityRole="header" style={styles.subtitle}>{filterActive ? 'По этим условиям игр пока нет' : 'Пока нет игр'}</Label>
             <Label style={feed.body}>{day ? 'Выберите другую дату или вернитесь ко всем ближайшим играм.' : filterActive ? 'Сбросьте фильтр активности или соберите свою игру.' : 'Соберите своих на площадке — создайте игру.'}</Label>
             {trainer
@@ -151,7 +150,6 @@ export default function GuestGames() {
               : activityKind !== 'all'
                 ? <TextButton title="Сбросить фильтр" onPress={() => setActivityKind('all')} />
                 : <PrimaryButton title="Создать игру" onPress={() => router.push('/games/create')} />}
-            {mapEntry('inline')}
           </View>}
           {list.levelEmpty && <View style={styles.card} accessibilityLiveRegion="polite">
             <Label style={styles.subtitle}>Среди загруженных игр нет подходящих</Label>
@@ -166,7 +164,7 @@ export default function GuestGames() {
         {city && list.canLoadMore && state.status !== 'error'
           ? <PrimaryButton title="Показать ещё" disabled={state.status === 'loading'} onPress={more} /> : null}
       </View>} />
-    {!emptySettled && mapEntry('floating')}
+    {mapEntry}
     <DiscoverySheet visible={sheet === 'day'} title="Когда играем" onClose={closeSheet} returnFocusRef={dayTrigger}>
       <DiscoveryChip title="Все ближайшие" selected={!day} onPress={() => { setSelectedDay(''); closeSheet(); }} />
       {today && Array.from({ length: 7 }, (_, i) => nextCalendarDay(today, i)).map(value => <DiscoveryChip key={value} title={discoveryDateLabel(value)} selected={day === value} onPress={() => { setSelectedDay(value); closeSheet(); }} />)}

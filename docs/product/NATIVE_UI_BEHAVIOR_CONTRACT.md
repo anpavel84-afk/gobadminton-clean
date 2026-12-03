@@ -621,6 +621,17 @@ Status labels: **VERIFIED_SOURCE** (inspected code/docs), **GAP** (confirmed mis
 | Evidence | Mobile unit `own-profile.test.ts` composition; wiring `own-profile.tsx` / `app/profile.tsx` |
 | Status | **SOURCE_PENDING_FRESH_OWNING_QA_BINARY_DEVICE** — #522 PARTIAL NATIVE68 source; UAT=NOT_TESTED; not READY/ACTIVE |
 
+## H-02 · Owner catalog entry/actions (#522) · source candidate 69
+
+| Field | Content |
+| --- | --- |
+| Authority | Owner findings 2026-12-03; accepted mobile web PlayersDirectoryPage finder zone / GamesDiscoveryPage map action / PlayerBrowseDeck admission feedback |
+| Entry | Completed ordinary icon/root entry → Games; historical auth returnPath alone cannot restore Swipe. Current pending login stays with Profile/callback; live unclaimed goal projects only its safe origin and remains claimed by PublicRoleReviewHost. Explicit native intents/deep routes keep their owners |
+| Catalog actions | Players has one floating Swipe from initial scroll, with optional active Radar map in the same measured zone; Games has one floating «Показать на карте» for every valid-city list state, including empty/filter-empty. Empty Games uses the accepted web outlined card and lime-soft arrow circle. Separate create action and existing map filters/bookmark/Back are retained. The sibling main nav owns bottom safe-area; list padding reserves measured action height + clearance |
+| Inputs | Keep city/name/area filtering; search controls use explicit readable placeholder color and compact persistent field identification, preserving native focus/clear/search behavior |
+| Right action | Button/right swipe shows checking, sending, unavailable or profile requirement; guest only opens login. Root coordinator alone reserves/sends the immutable command; no advance before outgoing receipt, mutual uses the existing pair sheet, refusal/UNKNOWN do not claim success. Explicit UNKNOWN retry keeps original body/key; no auto resend or tutorial action |
+| Evidence / limits | Existing entry/auth mounted-event regressions plus catalog structure checks; no gesture recognizer change. **SOURCE_PENDING_QA_BINARY_DEVICE**. Owner photo build remains **UNBOUND**; native responder, keyboard, large-text and actual placement still require version-bound device checks |
+
 ## Explicit non-claims
 
 - Candidate APK URL/SHA remain NULL until Root binds a future build — unit/export success is not UI PASS.
