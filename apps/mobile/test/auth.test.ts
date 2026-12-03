@@ -1,5 +1,5 @@
 import { RadarCoordinator } from '../src/radar-coordinator.ts';
-import { PlayInterestCoordinator } from '../src/play-interest-coordinator.ts';
+import { finderAdmission, PlayInterestCoordinator } from '../src/play-interest-coordinator.ts';
 import type { PlayInterestPacket } from '../src/play-interests.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -1197,14 +1197,14 @@ test('mounted interest runtime → real AuthCoordinator → native API; Close/ba
 
 // Execute the actual component's hook/event body. React Native layout/animation are host stubs;
 // auth, packet owner, closed ports, HTTP parsing and business results are the real source.
-async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:boolean;tutorial?:boolean;profileMissing?:boolean}={}) {
+async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:boolean;tutorial?:boolean;profileMissing?:boolean;delayedAnimation?:boolean}={}) {
   const pure=await import('../src/player-browse.ts');
   const source=readFileSync(new URL('../src/components/player-browse.tsx',import.meta.url),'utf8');
   const body=source.slice(source.indexOf('export function PlayerBrowse('),source.indexOf('  return <ScreenFrame>')).replace('export function','function')+
-    '  return {handlers,action,vertical,undo,finishTutorial,setSize,info,tutorial,blocked,card,intent,reopenTutorial,requestStatus,requestTitle};\n}';
+    '  return {handlers,action,vertical,undo,finishTutorial,setSize,info,tutorial,blocked,card,peer,admission,intent,reopenTutorial,requestStatus,requestTitle};\n}';
   const cells:unknown[]=[],effects:{deps:unknown[];cleanup?:()=>void}[]=[];
   const jobs:(()=>void)[]=[],writes:{key:string;value:string}[]=[],details:string[]=[];
-  const announcements:string[]=[];
+  const announcements:string[]=[];const animations:((result:{finished:boolean})=>void)[]=[];
   let cursor=0,login=0,close=0,profileRetries=0,back:(()=>boolean)|undefined;
   const useState=(init:unknown)=>{
     const n=cursor++;if(!(n in cells))cells[n]=typeof init==='function'?(init as ()=>unknown)():init;
@@ -1218,25 +1218,25 @@ async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:
   };
   class ValueXY { x={interpolate:()=>0};setValue(){}stopAnimation(){}getTranslateTransform(){return [];} }
   const renderBody=runInNewContext(`(${stripTypeScriptTypes(body)})`,{
-    ...pure,useState,useRef,useEffect:effect,useLayoutEffect:effect,useRouter:()=>({push:()=>{throw Error('Unexpected navigation');}}),
+    ...pure,finderAdmission,useState,useRef,useEffect:effect,useLayoutEffect:effect,useRouter:()=>({push:()=>{throw Error('Unexpected navigation');}}),
     useReduceMotion:()=>false,useSafeAreaInsets:()=>({bottom:16}),useWindowDimensions:()=>({height:780,width:360,fontScale:1}),playerMediaUrl:()=>null,
     findNodeHandle:()=>null,AccessibilityInfo:{announceForAccessibility:(line:string)=>announcements.push(line),setAccessibilityFocus:()=>{}},
-    Animated:{ValueXY,timing:()=>({start:(done?:(result:{finished:boolean})=>void)=>done?.({finished:true})})},
+    Animated:{ValueXY,timing:()=>({start:(done?:(result:{finished:boolean})=>void)=>{if(done){if(options.delayedAnimation)animations.push(done);else done({finished:true});}}})},
     PanResponder:{create:(value:unknown)=>value},
     BackHandler:{addEventListener:(_name:string,fn:()=>boolean)=>{back=fn;return {remove:()=>{back=undefined;}};}},
     AsyncStorage:{getItem:async()=>options.tutorial?null:'complete',setItem:async(key:string,value:string)=>{writes.push({key,value});}},
   }) as (props:object)=>{handlers:Record<string,(event:unknown,gesture?:unknown)=>unknown>;action:(kind:string)=>void;
-    vertical:(up:boolean)=>void;undo:()=>void;finishTutorial:()=>void;setSize:(size:object)=>void;info:number|null;tutorial:number;blocked:boolean;card?:string;intent:string|null;reopenTutorial:()=>void;requestStatus:string|null;requestTitle:string};
+    vertical:(up:boolean)=>void;undo:()=>void;finishTutorial:()=>void;setSize:(size:object)=>void;info:number|null;tutorial:number;blocked:boolean;card?:string;peer?:unknown;admission:string;intent:string|null;reopenTutorial:()=>void;requestStatus:string|null;requestTitle:string};
   const render=()=>{
     cursor=0;
-    const value=renderBody({owner,state:owner.getSnapshot(),self:options.guest || options.profileMissing?null:{publicPlayerId:'self',displayName:'Мой профиль'},focused:true,
+    const value=renderBody({owner,state:owner.getSnapshot(),guest:!!options.guest,self:options.guest || options.profileMissing?null:{publicPlayerId:'self',displayName:'Мой профиль'},focused:true,
       status:'ready',loadingMore:false,moreError:false,onMore:()=>{},onRetry:()=>{},onClose:()=>{close++;owner.exit();},
       onLogin:()=>{login++;},onProfileRetry:()=>{profileRetries++;},onDetail:(id:string)=>details.push(id),detail:{id:'',status:'idle',data:null,error:null}});
     jobs.splice(0).forEach(fn=>fn());return value;
   };
   let value=render();await new Promise(done=>setImmediate(done));value=render();
   value.setSize({width:360,height:500});value=render();
-  return {render,writes,details,announcements,profileRetries:()=>profileRetries,login:()=>login,close:()=>close,back:()=>back!(),
+  return {render,writes,details,announcements,finishAnimations:()=>{animations.splice(0).forEach(done=>done({finished:true}));},profileRetries:()=>profileRetries,login:()=>login,close:()=>close,back:()=>back!(),
     cleanup:()=>effects.forEach(e=>e.cleanup?.())};
 }
 test('real component gesture and button → mounted root owner → closed auth ports → native API; stale card cannot send',async()=>{
@@ -1260,9 +1260,9 @@ test('real component gesture and button → mounted root owner → closed auth p
   gate.resolve(interestReceipt);await new Promise(done=>setImmediate(done));assert.equal(owner.getSnapshot().match?.peer.publicPlayerId,'peer');
   owner.dismiss();owner.select('other');ui.render();card.action('request');
   assert.equal(s.calls.filter(c=>c.path==='/play-interests').length,1,'retired peer callback cannot send to the new card');
-  card=ui.render();card.vertical(true);card=ui.render();assert.equal(card.info,0);assert.deepEqual(ui.details,['other']);
+  await owner.refresh(['other']);card=ui.render();card.vertical(true);card=ui.render();assert.equal(card.info,0);assert.deepEqual(ui.details,['other']);
   ui.back();card=ui.render();assert.equal(card.info,null);
-  card.action('skip');card=ui.render();assert.equal(card.card,undefined);card.undo();card=ui.render();assert.equal(card.card,'other');
+  card.action('skip');card=ui.render();assert.equal(card.peer,undefined);card.undo();card=ui.render();assert.equal(card.card,'other');
   ui.back();assert.equal(ui.close(),1);
   ui.cleanup();
 });
@@ -1298,7 +1298,7 @@ test('right swipe reports deferred checking/sending and outgoing receipt advance
   };
   swipeRight();
   assert.match(ui.render().requestStatus!,/Проверяем/);
-  assert.match(ui.announcements.at(-1)!,/Проверяем/);
+  assert.equal(ui.render().blocked,true);
   assert.equal(s.calls.filter(c=>c.path==='/play-interests').length,0);
   assert.equal(owner.getSnapshot().selected,'peer');
   eligibility.resolve({items:[none]});await new Promise(done=>setImmediate(done));
@@ -1319,7 +1319,7 @@ test('right swipe reports deferred checking/sending and outgoing receipt advance
 test('request feedback keeps unavailable/refused/UNKNOWN cards in place and preserves the original retry packet',async()=>{
   for(const outcome of ['refused','unknown'] as const){
     const s=setup(sessionEnvelope());await s.auth.hydrate();
-    let allowed=false,attempt=0;
+    let allowed=true,attempt=0;
     const view=()=>({relationship:'none',interestId:null,version:null,capabilities:{canSend:allowed,canWithdraw:false}});
     s.setHandler(async path=>path.startsWith('/me/play-interest-states?')?{items:[view()]}:path==='/play-interests'
       ? ++attempt===1 ? outcome==='refused' ? new Response('{"code":"UNAVAILABLE"}',{status:403}) : new Response('{}',{status:503}) : {...interestReceipt,outcome:'outgoing'}
@@ -1329,8 +1329,6 @@ test('request feedback keeps unavailable/refused/UNKNOWN cards in place and pres
     const peer={publicPlayerId:'peer',displayName:'Партнёр',cityId:null,areaKey:null,level:null,bio:null,trainer:false,lookingForGame:true};
     owner.stage({cityId:null,name:'',looking:false,trainer:false},{items:[peer,{...peer,publicPlayerId:'other'}],nextCursor:null});owner.enter();
     const ui=await mountBrowseEvents(owner);
-    ui.render().action('request');
-    assert.match(ui.render().requestStatus!,/недоступно/);
     assert.equal(attempt,0);
     const missing=await mountBrowseEvents(owner,{profileMissing:true});
     missing.render().action('request');assert.equal(missing.profileRetries(),1);
@@ -1353,6 +1351,68 @@ test('request feedback keeps unavailable/refused/UNKNOWN cards in place and pres
     }
     ui.cleanup();
   }
+});
+
+test('Finder excludes confirmed outgoing and mutual, admits only a confirmed new peer and checks appended pages',async()=>{
+  const actor={actorId:'finder-actor',sessionId:'finder-session',generation:1};
+  const none={relationship:'none',interestId:null,version:null,capabilities:{canSend:true,canWithdraw:false}};
+  const sent={relationship:'outgoing',interestId:'10000000-0000-4000-8000-000000000001',version:'1',capabilities:{canSend:false,canWithdraw:true}};
+  const mutual={...sent,relationship:'mutual'};
+  const views:Record<string,unknown>={old:sent,paired:mutual,new:none,later:none};const reads:string[]=[];let sends=0;
+  const owner=new PlayInterestCoordinator({read:async ids=>{reads.push(ids[0]!);return {items:ids.map(id=>views[id])};},send:async()=>{sends++;throw Error('unexpected');},random:()=> 'key'});
+  const player=(publicPlayerId:string)=>({publicPlayerId,displayName:publicPlayerId,cityId:null,areaKey:null,level:null,bio:null,trainer:false,lookingForGame:true});
+  const filters={cityId:null,name:'',looking:false,trainer:false};
+  owner.setActor(actor);owner.stage(filters,{items:[player('old'),player('paired'),player('new')],nextCursor:'more'});owner.enter();
+  const ui=await mountBrowseEvents(owner);
+  for(let i=0;i<8;i++){ui.render();await new Promise(done=>setImmediate(done));}
+  let card=ui.render();assert.equal(card.card,'new');assert.ok(card.peer);assert.equal(card.admission,'eligible');assert.deepEqual(reads.slice(0,3),['old','paired','new']);assert.equal(sends,0);
+  card.action('skip');card=ui.render();assert.equal(card.peer,undefined);
+  owner.catalog({items:[player('old'),player('paired'),player('new'),player('later')],nextCursor:null});
+  for(let i=0;i<4;i++){ui.render();await new Promise(done=>setImmediate(done));}
+  card=ui.render();assert.equal(card.card,'later');assert.equal(card.admission,'eligible');assert.equal(sends,0);ui.cleanup();
+});
+
+test('Finder preserves skip across an excluded next peer and explicit undo restores it',async()=>{
+  const actor={actorId:'finder-actor',sessionId:'finder-session',generation:1};
+  const none={relationship:'none',interestId:null,version:null,capabilities:{canSend:true,canWithdraw:false}};
+  const sent={relationship:'outgoing',interestId:'10000000-0000-4000-8000-000000000001',version:'1',capabilities:{canSend:false,canWithdraw:true}};
+  const views:Record<string,unknown>={first:none,excluded:sent,next:none};const reads:string[]=[];let sends=0;
+  const owner=new PlayInterestCoordinator({read:async ids=>{reads.push(ids[0]!);return {items:ids.map(id=>views[id])};},send:async()=>{sends++;throw Error('unexpected');},random:()=> 'key'});
+  const player=(publicPlayerId:string)=>({publicPlayerId,displayName:publicPlayerId,cityId:null,areaKey:null,level:null,bio:null,trainer:false,lookingForGame:true});
+  owner.setActor(actor);owner.stage({cityId:null,name:'',looking:false,trainer:false},{items:[player('first'),player('excluded'),player('next')],nextCursor:null});owner.enter();
+  const ui=await mountBrowseEvents(owner);for(let i=0;i<4;i++){ui.render();await new Promise(done=>setImmediate(done));}
+  assert.equal(ui.render().card,'first');ui.render().action('skip');
+  for(let i=0;i<8;i++){ui.render();await new Promise(done=>setImmediate(done));}
+  assert.equal(ui.render().card,'next');assert.deepEqual(reads.slice(0,3),['first','excluded','next']);assert.equal(sends,0);
+  ui.render().undo();for(let i=0;i<3;i++){ui.render();await new Promise(done=>setImmediate(done));}
+  assert.equal(ui.render().card,'first');assert.equal(sends,0);ui.cleanup();
+});
+
+test('Finder keeps a successful card through exit when its outgoing refresh arrives during animation',async()=>{
+  const actor={actorId:'finder-actor',sessionId:'finder-session',generation:1};
+  const none={relationship:'none',interestId:null,version:null,capabilities:{canSend:true,canWithdraw:false}};
+  const sent={relationship:'outgoing',interestId:'10000000-0000-4000-8000-000000000001',version:'1',capabilities:{canSend:false,canWithdraw:true}};
+  let settled=false,sends=0;const gate=deferred<unknown>();
+  const owner=new PlayInterestCoordinator({read:async ids=>({items:ids.map(id=>id==='first' && settled?sent:none)}),send:async()=>{sends++;return gate.promise;},random:()=> 'key'});
+  const player=(publicPlayerId:string)=>({publicPlayerId,displayName:publicPlayerId,cityId:null,areaKey:null,level:null,bio:null,trainer:false,lookingForGame:true});
+  owner.setActor(actor);owner.stage({cityId:null,name:'',looking:false,trainer:false},{items:[player('first'),player('next')],nextCursor:null});owner.enter();
+  const ui=await mountBrowseEvents(owner,{delayedAnimation:true});for(let i=0;i<4;i++){ui.render();await new Promise(done=>setImmediate(done));}
+  ui.render().action('request');ui.render();assert.equal(owner.getSnapshot().command?.status,'sending');assert.equal(ui.render().card,'first');
+  settled=true;gate.resolve({...interestReceipt,outcome:'outgoing'});await new Promise(done=>setImmediate(done));ui.render();await new Promise(done=>setImmediate(done));
+  assert.ok(ui.render().peer,'card remains mounted until successful exit settles');ui.finishAnimations();
+  for(let i=0;i<4;i++){ui.render();await new Promise(done=>setImmediate(done));}
+  assert.equal(ui.render().card,'next');assert.equal(sends,1);ui.cleanup();
+});
+
+test('Finder read failure keeps candidate hidden and explicit retry checks the same candidate without sending',async()=>{
+  const actor={actorId:'finder-actor',sessionId:'finder-session',generation:1};
+  const none={relationship:'none',interestId:null,version:null,capabilities:{canSend:true,canWithdraw:false}};
+  let reads=0,sends=0;
+  const owner=new PlayInterestCoordinator({read:async()=>{if(++reads===1)throw Error('offline');return {items:[none]};},send:async()=>{sends++;throw Error('unexpected');},random:()=> 'key'});
+  const peer={publicPlayerId:'peer',displayName:'Тест',cityId:null,areaKey:null,level:null,bio:null,trainer:false,lookingForGame:true};
+  owner.setActor(actor);owner.stage({cityId:null,name:'',looking:false,trainer:false},{items:[peer],nextCursor:null});owner.enter();
+  const ui=await mountBrowseEvents(owner);let card=ui.render();assert.equal(card.peer,undefined);assert.equal(card.blocked,true);assert.match(owner.getSnapshot().notice!,/Не удалось/);assert.equal(sends,0);
+  await owner.refresh(['peer']);card=ui.render();assert.ok(card.peer);assert.equal(card.admission,'eligible');assert.equal(reads,2);assert.equal(sends,0);ui.cleanup();
 });
 
 test('actual friendly-match contact entry rechecks ordinary ContactState only on explicit CTA, with no message send or Radar proof',async()=>{
