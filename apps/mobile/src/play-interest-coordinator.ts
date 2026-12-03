@@ -11,10 +11,6 @@ export type BrowseSnapshot = {actor:Actor|null;episode:number;active:boolean;for
   page:PlayerPage|null;selected:string|null;states:ReadonlyMap<string,PlayInterestView>;reading:boolean;
   command:Command|null;match:FriendlyMatch|null;notice:string|null};
 export type PlayInterestPort = {read:(ids:readonly string[],actor:Actor)=>Promise<unknown>;send:(packet:PlayInterestPacket,permit:()=>boolean)=>Promise<unknown>;random:()=>string};
-export function finderAdmission(view:PlayInterestView | undefined): 'checking'|'eligible'|'excluded' {
-  if (!view) return 'checking';
-  return view.relationship==='none' && view.capabilities.canSend ? 'eligible' : 'excluded';
-}
 const identity = (p:MatchIdentity):MatchIdentity => ({publicPlayerId:p.publicPlayerId,displayName:p.displayName,...(p.avatar ? {avatar:{...p.avatar}} : {})});
 /** Root owner outlives a card and its route. Only explicit commands dispatch, never mount/login/foreground. */
 export class PlayInterestCoordinator {
