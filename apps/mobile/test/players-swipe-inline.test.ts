@@ -12,7 +12,7 @@ test('Owner #522: Swipe is a persistent floating list action from initial layout
   assert.doesNotMatch(header, /openSwipeBrowse/);
   assert.doesNotMatch(players, /showFloatingSwipe|inlineSwipeBottom|scrollOffset/);
   assert.match(floating, /onPress=\{openSwipeBrowse\}/);
-  assert.match(floating, /radarState\.activation\?\.state === 'active' && <Pressable/);
+  assert.match(floating, /radarState\.activation\?\.state === 'active' && <NativeMapButton/);
   assert.match(players, /paddingBottom: floatingEntryHeight\+32/);
   assert.match(players, /const openSwipeBrowse = \(\) => \{ browse\.stage\(filters, list\?\.data \?\? null\); router\.push\('\/players\/browse'\); \};/);
 });
