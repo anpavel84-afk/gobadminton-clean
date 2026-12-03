@@ -2,6 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { URL, fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
+import { stripTypeScriptTypes } from 'node:module';
+import { LatestResource } from '../src/resource.ts';
+import { publicCoverPath } from '../src/media.ts';
+import { createPublicApi } from '../src/public-api.ts';
 import {
   clampCapacity,
   createGameDateChoice,
@@ -263,4 +268,42 @@ test('#522 FIX8: create-view rebinds after auth/actor generation; crop boundary 
   assert.equal(step(0, -0.1), 0);
   assert.equal(step(1, 0.1), 1);
   assert.equal(step(0.5, -0.1), 0.4);
+});
+
+// Mount the actual selected-venue source with the real public API and resource owner.
+test('selected create venue cover follows ordinary, contextual and late changing selections', async () => {
+  const source=read('../src/components/create-game.tsx');
+  const start=source.indexOf('  const sheetVenue =');const end=source.indexOf('  const timezone =',start);
+  assert.ok(start>=0 && end>start);
+  const code=`(function(state,venueId,venueState) { const f=state.form; ${source.slice(start,end)}; return coverUrl; })`;
+  type Cover={id:string;cityId:string;mainImage:string|null};
+  const resource=new LatestResource<Cover|null>();
+  const pending=new Map<string,{resolve:(value:Response)=>void;reject:(reason:Error)=>void}>();
+  const requested:string[]=[];const signals:AbortSignal[]=[];let lastKey='';
+  const ids={a:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',b:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',c:'cccccccc-cccc-4ccc-8ccc-cccccccccccc',route:'dddddddd-dddd-4ddd-8ddd-dddddddddddd',city:'11111111-1111-4111-8111-111111111111',city2:'22222222-2222-4222-8222-222222222222'};
+  const api=createPublicApi(async (url,init)=>{
+    const id=String(url).split('/').at(-1)!;requested.push(id);signals.push(init!.signal as AbortSignal);
+    assert.equal(init?.method,'GET');assert.equal(init?.credentials,'omit');
+    return new Promise<Response>((resolve,reject)=>pending.set(id,{resolve,reject}));
+  });
+  const useResource=(key:string, task:(signal:AbortSignal)=>Promise<Cover|null>)=>{
+    if(key!==lastKey){lastKey=key;void resource.load(key,task);}
+    return {state:resource.state.key===key ? resource.state : {key,status:'loading'}};
+  };
+  const render=runInNewContext(stripTypeScriptTypes(code),{useCallback:(f:unknown)=>f,useResource,publicApi:api,publicCoverPath,API_ORIGIN:'https://dev.gobadminton.ru'}) as (state:{cityId:string;form:{venueId:string};venues:unknown[]},venueId:string|undefined,venueState:{data?:Cover})=>string|null;
+  const state=(id:string,city=ids.city)=>({cityId:city,form:{venueId:id},venues:[{id,cityId:city}]});
+  const image=(id:string)=>'/v1/media/venue-covers/'+id[0]!.repeat(64)+'.png';
+  const dto=(id:string,city=ids.city)=>({id,cityId:city,name:'Зал',address:'Адрес',timezone:'Europe/Moscow',latitude:55,longitude:37,cover:{uploadedUrl:image(id)}});
+  const a=state(ids.a),before=JSON.stringify(a);assert.equal(render(a,undefined,{}),null);assert.deepEqual(requested,[ids.a]);
+  pending.get(ids.a)!.resolve(Response.json(dto(ids.a)));await new Promise(done=>setImmediate(done));
+  assert.equal(render(a,undefined,{}),'https://dev.gobadminton.ru'+image(ids.a));assert.equal(JSON.stringify(a),before,'display read does not mutate form');
+  assert.equal(render(state(ids.b),undefined,{}),null);assert.equal(render(state(ids.c),undefined,{}),null);assert.equal(signals[1]!.aborted,true);
+  pending.get(ids.c)!.resolve(Response.json(dto(ids.c)));await new Promise(done=>setImmediate(done));
+  pending.get(ids.b)!.resolve(Response.json(dto(ids.b)));await new Promise(done=>setImmediate(done));
+  assert.equal(render(state(ids.c),undefined,{}),'https://dev.gobadminton.ru'+image(ids.c));
+  assert.equal(render(state(ids.c,ids.city2),undefined,{}),null);
+  pending.get(ids.c)!.resolve(Response.json(dto(ids.c)));await new Promise(done=>setImmediate(done));assert.equal(render(state(ids.c,ids.city2),undefined,{}),null,'different-city detail is rejected');
+  assert.equal(render(state(ids.b,ids.city2),undefined,{}),null);pending.get(ids.b)!.reject(new Error('offline'));await new Promise(done=>setImmediate(done));assert.equal(render(state(ids.b,ids.city2),undefined,{}),null,'network failure keeps the no-image fallback');
+  const route={id:ids.route,cityId:ids.city,mainImage:image(ids.route)};assert.equal(render(state(ids.route),ids.route,{data:route}),'https://dev.gobadminton.ru'+route.mainImage);
+  pending.get(ids.route)!.resolve(Response.json(dto(ids.route)));await new Promise(done=>setImmediate(done));resource.cancel();
 });
