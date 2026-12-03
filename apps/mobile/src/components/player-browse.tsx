@@ -192,18 +192,16 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
     if(kind==='request' || kind==='withdraw'){
       // Re-read the root owner: a second tap/swipe can arrive before React has rendered its reservation.
       const liveState=owner.getSnapshot(),reason=requestFeedback(liveState,kind);
-      if(reason){setActionNotice(reason);AccessibilityInfo.announceForAccessibility(reason);}
+      if(reason){if(!liveState.command)setActionNotice(reason);AccessibilityInfo.announceForAccessibility(reason);}
       if(!liveState.actor){onLogin();return;}
       if(liveState.command)return;
       if(!self){onProfileRetry();return;}
       if(reason)return;
       // act synchronously reserves the immutable packet before any token/network await.
-      const request=owner.act(kind==='request'?'send':'withdraw',card,episode,self);
-      const reserved=owner.getSnapshot().command;
-      if(reserved?.status==='sending' && reserved.packet.target===card)setActionNotice(kind==='request'?'Отправляем предложение…':'Отзываем предложение…');
-      void request.then(receipt=>{
+      void owner.act(kind==='request'?'send':'withdraw',card,episode,self).then(receipt=>{
         if(!current())return;
-        setActionNotice(receipt ? null : owner.getSnapshot().notice ?? 'Предложение не отправлено. Проверьте доступность снова.');
+        const latest=owner.getSnapshot();
+        setActionNotice(receipt || latest.command ? null : latest.notice ?? 'Предложение не отправлено. Проверьте доступность снова.');
         if(receipt?.outcome==='outgoing')exit(1);
       });
       return;

@@ -1412,7 +1412,9 @@ test('request feedback keeps unavailable/refused/UNKNOWN cards in place and pres
     await new Promise(done=>setImmediate(done));
     assert.equal(ui.render().card,'peer');assert.equal(owner.getSnapshot().match,null);
     assert.match(owner.getSnapshot().notice!,outcome==='refused'?/недоступно/:/неизвестен/);
-    ui.render();assert.equal(ui.render().actionNotice,owner.getSnapshot().notice,'terminal feedback survives flushed effects');
+    ui.render();
+    if(outcome==='refused')assert.equal(ui.render().actionNotice,owner.getSnapshot().notice,'terminal feedback survives flushed effects');
+    else assert.equal(ui.render().actionNotice,null,'UNKNOWN remains canonical command state');
     if(outcome==='refused'){
       await new Promise(done=>setImmediate(done));ui.render();await new Promise(done=>setImmediate(done));
       assert.match(ui.render().actionNotice!,/недоступно/,'automatic availability refresh does not erase the refusal');
@@ -1421,13 +1423,14 @@ test('request feedback keeps unavailable/refused/UNKNOWN cards in place and pres
     if(outcome==='unknown'){
       assert.equal(ui.render().requestTitle,'Результат неизвестен');
       const packet=owner.getSnapshot().command!.packet;
-      swipeRight();assert.equal(attempt,1);
+      swipeRight();assert.equal(attempt,1);assert.equal(ui.render().actionNotice,null);
       await owner.reconcile();
       assert.equal(attempt,2);assert.equal(owner.getSnapshot().command,null);
       const writes=s.calls.filter(c=>c.path==='/play-interests');
       assert.equal((writes[0]!.init.headers as Record<string,string>)['Idempotency-Key'],packet.key);
       assert.equal((writes[1]!.init.headers as Record<string,string>)['Idempotency-Key'],packet.key);
       assert.equal(writes[0]!.init.body,writes[1]!.init.body);
+      assert.equal(ui.render().actionNotice,null,'resolved UNKNOWN is not retained as local feedback');
       assert.equal(ui.render().card,'peer','explicit reconciliation does not fake a new gesture or auto-advance');
     }
     ui.cleanup();
