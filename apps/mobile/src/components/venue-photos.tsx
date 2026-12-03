@@ -34,7 +34,7 @@ export function VenueCommunityPhotosSection({ venueId }: { venueId: string }) {
   const [hasMore,setHasMore] = useState(false);
   const cursorRef = useRef<string | null>(null), canonicalRef = useRef<string | null>(null);
   const itemsRef = useRef<CommunityPhoto[]>([]), usedCursors = useRef(new Set<string>());
-  const epoch = useRef(0), busy = useRef(false);
+  const epoch = useRef(0), busy = useRef(false), activePage = useRef<AbortController | null>(null);
   const origin = useRef<ComponentRef<typeof Pressable> | null>(null);
   const [viewer] = useState(() => new CommunityPhotoViewer((photo,scope,signal) => readPhotoDetail(photo,scope,signal,{signed:nativeAuth.communityDetail,guest:publicApi.communityDetail})));
   const shown = useSyncExternalStore(viewer.subscribe,viewer.snapshot,viewer.snapshot);
@@ -48,9 +48,11 @@ export function VenueCommunityPhotosSection({ venueId }: { venueId: string }) {
     const cursor = reset ? undefined : cursorRef.current ?? undefined;
     if (!reset && (cursor === undefined || usedCursors.current.has(cursor))) return;
     const request = ++epoch.current;busy.current=true;setPhase('loading');
+    const controller = new AbortController();activePage.current=controller;
+    if (signal?.aborted) controller.abort(); else signal?.addEventListener('abort', () => controller.abort(), {once:true});
     const current = () => request === epoch.current && currentContext.current.actorKey === actorKey && currentContext.current.venueId === venueId && sameLiveActor({venueId,canonicalVenueId:'',actor});
     if (reset) {viewer.close();origin.current=null;itemsRef.current=[];setItems([]);canonicalRef.current=null;setCanonical(null);cursorRef.current=null;usedCursors.current.clear();setHasMore(false);}
-    void publicApi.communityPhotos(venueId,cursor,signal).then(page => {
+    void publicApi.communityPhotos(venueId,cursor,controller.signal).then(page => {
       if (!current()) return;
       if (!acceptsPhotoPage(page,itemsRef.current,canonicalRef.current,cursor,usedCursors.current)) throw new PageContinuityError();
       if (cursor) usedCursors.current.add(cursor);
@@ -69,10 +71,10 @@ export function VenueCommunityPhotosSection({ venueId }: { venueId: string }) {
   },[venueId,viewer,actorKey]);
   useEffect(() => {
     const controller = new AbortController();load(true,controller.signal);
-    return () => {controller.abort();epoch.current++;busy.current=false;viewer.close();origin.current=null;};
-  },[load]);
+    return () => {controller.abort();activePage.current?.abort();activePage.current=null;epoch.current++;busy.current=false;viewer.close();origin.current=null;};
+  },[load,community.photoRevision]);
   useLayoutEffect(() => {viewer.close();origin.current=null;},[actorKey,venueId,viewer]);
-  const close = () => {if (busy.current) {epoch.current++;busy.current=false;setPhase('ready');} viewer.close();setFailedUrl(null);};
+  const close = () => {if (busy.current) {activePage.current?.abort();activePage.current=null;epoch.current++;busy.current=false;setPhase('ready');} viewer.close();setFailedUrl(null);};
   const open = (photo: CommunityPhoto, node: ComponentRef<typeof Pressable> | null) => {
     if (!scope)return;origin.current=node;setFailedUrl(null);void viewer.open(photo,scope);
   };
@@ -91,21 +93,24 @@ export function VenueCommunityPhotosSection({ venueId }: { venueId: string }) {
     </View>}
     {phase === 'loading' && <Label accessibilityLiveRegion="polite">Загружаем фотографии…</Label>}
     {phase === 'ready' && items.length === 0 && <Label>Пока нет фотографий сообщества.</Label>}
-    {phase === 'restart' && <><Label accessibilityRole="alert">Фотографии обновились. Загрузите их заново.</Label><OutlineButton title="Обновить фотографии" onPress={() => load(true)} /></>}
+    {phase === 'restart' && <><Label accessibilityRole="alert">Фотографии обновились. Загрузите их заново.</Label><View style={{maxWidth:'100%',alignSelf:'flex-start'}}><OutlineButton title="Обновить фотографии" onPress={() => load(true)} /></View></>}
     {phase === 'error' && <><Label accessibilityRole="alert">Не удалось загрузить фотографии.</Label><OutlineButton title="Повторить" onPress={() => load(items.length === 0)} /></>}
     {hasMore && phase !== 'error' && <OutlineButton title="Ещё фотографии" disabled={phase === 'loading'} onPress={() => load(false)} />}
     <DiscoverySheet visible={visible} title="Фотографии сообщества" onClose={close} returnFocusRef={origin}>
       {visible && shown.photo && <>
         <Label accessibilityLiveRegion="polite">Фото {index+1}{hasMore ? '' : ` из ${items.length}`}</Label>
         {shown.phase === 'loading' && <Label accessibilityLiveRegion="polite">Загружаем…</Label>}
-        {(shown.phase === 'unavailable' || failedUrl === shown.photo.url) && <><Label accessibilityRole="alert">Фото недоступно. Оно могло быть удалено или доступ изменился.</Label><OutlineButton title="Обновить фотографии" onPress={() => load(true)} /></>}
+        {(shown.phase === 'unavailable' || failedUrl === shown.photo.url) && <><Label accessibilityRole="alert">Фото недоступно. Оно могло быть удалено или доступ изменился.</Label><View style={{maxWidth:'100%',alignSelf:'flex-start'}}><OutlineButton title="Обновить фотографии" onPress={() => load(true)} /></View></>}
         {shown.phase === 'ready' && failedUrl !== shown.photo.url && <>
           <Image source={{uri:`${API_ORIGIN}${shown.photo.url}`}} accessibilityLabel={`Фото ${index+1}`} resizeMode="contain" onError={() => setFailedUrl(shown.photo!.url)} style={{width:'100%',height:300,backgroundColor:colors.paper}} />
           <Label>{shown.comment?.author?.displayName ? `Фото: ${shown.comment.author.displayName}` : 'Источник: публикация сообщества'}</Label>
-          <OutlineButton title="К публикации" onPress={() => {if (scope) void viewer.source(scope);}} />
+          <View style={{maxWidth:'100%',alignSelf:'flex-start'}}><OutlineButton title="К публикации" onPress={() => {if (scope) void viewer.source(scope);}} /></View>
           {shown.sourceOpen && shown.comment && <View accessibilityLabel="Исходная публикация"><Label accessibilityRole="header">{shown.comment.parentCommentId ? 'Ответ в обсуждении площадки' : 'Публикация в обсуждении площадки'}</Label><Label>{shown.comment.author?.displayName ?? 'Игрок'}</Label><Label>{shown.comment.body ?? ''}</Label></View>}
         </>}
-        <View style={{flexDirection:'row',gap:8}}><OutlineButton title="Предыдущее фото" disabled={index<=0 || shown.phase==='loading'} onPress={() => move(-1)} /><OutlineButton title={phase==='error' ? 'Повторить загрузку' : 'Следующее фото'} disabled={shown.phase==='loading' || phase==='loading' || index<0 || index===items.length-1 && !hasMore} onPress={() => move(1)} /></View>
+        <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Предыдущее фото" accessibilityState={{disabled:index<=0 || shown.phase==='loading'}} disabled={index<=0 || shown.phase==='loading'} onPress={() => move(-1)} style={{minWidth:48,minHeight:48,alignItems:'center',justifyContent:'center',borderWidth:1,borderRadius:12,borderColor:colors.lineDark,opacity:index<=0 || shown.phase==='loading' ? 0.5 : 1}}><Label>‹</Label></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel={phase==='error' ? 'Повторить загрузку' : 'Следующее фото'} accessibilityState={{disabled:shown.phase==='loading' || phase==='loading' || index<0 || index===items.length-1 && !hasMore}} disabled={shown.phase==='loading' || phase==='loading' || index<0 || index===items.length-1 && !hasMore} onPress={() => move(1)} style={{minWidth:48,minHeight:48,alignItems:'center',justifyContent:'center',borderWidth:1,borderRadius:12,borderColor:colors.lineDark,opacity:shown.phase==='loading' || phase==='loading' || index<0 || index===items.length-1 && !hasMore ? 0.5 : 1}}><Label>{phase==='error' ? '↻' : '›'}</Label></Pressable>
+        </View>
       </>}
     </DiscoverySheet>
   </View>;
