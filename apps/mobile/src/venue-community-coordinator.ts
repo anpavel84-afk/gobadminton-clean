@@ -1,3 +1,4 @@
+import { isPhotoReceipt } from './venue-comment-photos.ts';
 import { sameActor } from './participation.ts';
 import type { Actor } from './participation.ts';
 import { CommunityError, id, freezePacket, parseSummaries, parseOwn, parsePage, parseReceipt, notice, invalid } from './venue-community.ts';
@@ -199,7 +200,7 @@ export class VenueCommunityCoordinator {
     if (action.kind === 'create') return !!((!action.parentCommentId || this.getThread(action.parentCommentId).phase === 'ready' && this.getThread(action.parentCommentId).pages[0]?.page.canCreate) && s.roots.phase === 'ready' && s.roots.pages[0]?.page.canCreate && (action.parentCommentId === null
       ? action.parentEntityId === s.scope.canonicalVenueId
       : this.rows().some(c => c.id === action.parentCommentId && !c.parentCommentId && !c.deleted && c.entityId === action.parentEntityId)));
-    if (action.kind === 'edit' || action.kind === 'delete') return !!(s.roots.phase === 'ready' && s.roots.pages[0]?.page.canCreate && (action.kind !== 'edit' || action.photoIds === undefined || this.compatibleEdit(action.comment.id)) && this.rows().some(c => c.id === action.comment.id && c.version === action.comment.version && c.mine && !c.deleted && !c.parentCommentId && JSON.stringify(c) === JSON.stringify(action.comment)));
+    if (action.kind === 'edit' || action.kind === 'delete') return !!(s.roots.phase === 'ready' && s.roots.pages[0]?.page.canCreate && (action.kind !== 'edit' || (action.photoIds === undefined && action.stagedPhotos === undefined || this.compatibleEdit(action.comment.id)) && (action.stagedPhotos ?? []).every(receipt => isPhotoReceipt(receipt, s.scope!.canonicalVenueId, 'ready'))) && this.rows().some(c => c.id === action.comment.id && c.version === action.comment.version && c.mine && !c.deleted && !c.parentCommentId && JSON.stringify(c) === JSON.stringify(action.comment)));
     const r = action.report;
     return r.venueId === s.venueId && (r.subjectKind === 'aggregate' ? s.summaryPhase === 'ready' && s.summary?.state !== 'unavailable'
       : r.subjectKind === 'own_vote' ? s.ownPhase === 'ready' && !!own && own.version === r.expectedVersion && !own.withdrawn

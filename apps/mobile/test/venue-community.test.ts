@@ -6,6 +6,7 @@ import {URL as NodeURL} from 'node:url';
 import {CommunityError, parseOwn, parsePage, parseSummaries, freezePacket, parseReceipt, commentText} from '../src/venue-community.ts';
 import type {Comment, Query, Action, Packet} from '../src/venue-community.ts';
 import {VenueCommunityCoordinator} from '../src/venue-community-coordinator.ts';
+import {sendVenuePhotoEdit} from '../src/venue-edit-photo-send.ts';
 import type {CommunityPorts} from '../src/venue-community-coordinator.ts';
 import {createNativeApi} from '../src/native-api.ts';
 import {createPublicApi} from '../src/public-api.ts';
@@ -375,4 +376,74 @@ test('#522 reply photo preserves a canonical-family parent origin and rejects fo
   assert.equal((sends[0]!.action as {parentEntityId: string}).parentEntityId, venue);
   assert.deepEqual(sends[0]!.body, {text:'Reply',photoIds:[photoId],parentCommentId:rootId});
   assert.equal(owner.getSnapshot().operations[0]!.status, 'confirmed');
+});
+
+
+test('root edit stages a new photo without comment writes and explicit save binds retained and staged receipts',async()=>{
+  const {owner,ports}=await fixture(), added='00000000-0000-4000-8000-000000000006';
+  const photo=(id:string,v=1)=>({id,width:400,height:300,url:`/v1/comments/${rootId}/revisions/${v}/photos/${id}`});
+  ports.comments=async q=>page(q,[row({photos:[photo(photoId)]})]);await owner.loadThread(null);
+  assert.equal(owner.beginEdit(rootId),true);const current=owner.rows()[0]!;
+  const stage={id:added,venueId:canonical,status:'ready' as const,version:1,expiresAt:'2099-01-01T00:00:00Z',width:200,height:200,previewPath:`/v1/me/venue-photo-submissions/${added}/content`};
+  let calls=0;const observed:Packet[]=[];ports.send=async p=>{calls++;observed.push(p);return row({version:2,photos:[photo(photoId,2),photo(added,2)]});};
+  const model={takeReadyReceipts:()=>[stage]},context={actor,venueId:venue,canonicalVenueId:canonical,comment:current};
+  assert.equal(calls,0); // staging and cancellation do not send a comment command
+  assert.equal(sendVenuePhotoEdit(owner,context,'Question',[photoId],model),true);
+  await new Promise(resolve=>setImmediate(resolve));assert.equal(calls,1);
+  assert.deepEqual(observed[0]!.body,{expectedVersion:1,text:'Question',photoIds:[photoId,added]});
+  assert.equal(owner.getSnapshot().operations.at(-1)?.status,'confirmed');
+});
+
+test('root edit refuses stale, foreign and unavailable stages and retires actor-bound edits',async()=>{
+  const {owner,ports}=await fixture(), added='00000000-0000-4000-8000-000000000006';
+  assert.equal(owner.beginEdit(rootId),true);const current=owner.rows()[0]!;let sends=0;ports.send=async()=>{sends++;throw new Error('unexpected');};
+  const context={actor,venueId:venue,canonicalVenueId:canonical,comment:current};
+  const stage={id:added,venueId:canonical,status:'ready' as const,version:1,expiresAt:'2099-01-01T00:00:00Z',width:200,height:200,previewPath:`/v1/me/venue-photo-submissions/${added}/content`};
+  assert.equal(sendVenuePhotoEdit(owner,context,'Question',[],{takeReadyReceipts:()=>null}),false);
+  assert.equal(sendVenuePhotoEdit(owner,context,'Question',[],{takeReadyReceipts:()=>[{...stage,venueId:venue}]}),false);
+  assert.equal(sendVenuePhotoEdit(owner,context,'Question',[],{takeReadyReceipts:()=>[{...stage,expiresAt:'2000-01-01T00:00:00Z'}]}),false);
+  const five=Array.from({length:5},(_,i)=>({...stage,id:`00000000-0000-4000-8000-${String(i+20).padStart(12,'0')}`,previewPath:`/v1/me/venue-photo-submissions/00000000-0000-4000-8000-${String(i+20).padStart(12,'0')}/content`}));
+  assert.equal(sendVenuePhotoEdit(owner,context,'Question',[],{takeReadyReceipts:()=>five}),false);
+  owner.setActor({...actor,sessionId:'different',generation:2});await owner.refresh();
+  assert.equal(sendVenuePhotoEdit(owner,context,'Question',[],{takeReadyReceipts:()=>[stage]}),false);assert.equal(sends,0);
+  assert.equal(owner.beginEdit(rootId),true);
+  ports.comments=async q=>page(q,[row({version:2,updatedAt:'2026-11-15T14:00:00Z'})]);await owner.loadThread(null);
+  assert.equal(sendVenuePhotoEdit(owner,{...context,actor:{...actor,sessionId:'different',generation:2}},'Question',[],{takeReadyReceipts:()=>[stage]}),false);
+  assert.equal(sends,0);
+});
+
+test('actual root edit component wires cancel and explicit save to the bound coordinator',async()=>{
+  const ts=await import('typescript'), {runInNewContext}=await import('node:vm');
+  const source=readFileSync(new NodeURL('../src/components/venue-community.tsx',import.meta.url),'utf8');
+  const start=source.indexOf('function EditPhotoComposer('),end=source.indexOf('/** Each open reply',start);
+  assert.ok(start>=0 && end>start);
+  const js=ts.transpileModule(source.slice(start,end)+'\nglobalThis.renderEdit=EditPhotoComposer;',
+    {compilerOptions:{jsx:ts.JsxEmit.React,target:ts.ScriptTarget.ES2022}}).outputText;
+  const {owner,ports}=await fixture(), added='00000000-0000-4000-8000-000000000006';
+  assert.equal(owner.beginEdit(rootId),true);const current=owner.rows()[0]!;
+  const stage={id:added,venueId:canonical,status:'ready' as const,version:1,expiresAt:'2099-01-01T00:00:00Z',width:200,height:200,previewPath:`/v1/me/venue-photo-submissions/${added}/content`};
+  const photos={items:[{state:'ready',receipt:stage}],checking:false,takeReadyReceipts:()=>[stage]};
+  let calls=0,cancels=0;ports.send=async()=>{calls++;return row({version:2,photos:[{id:added,width:400,height:300,url:`/v1/comments/${rootId}/revisions/2/photos/${added}`}]});};
+  const createElement=(type:unknown,props:Record<string,unknown>|null,...children:unknown[])=>({type,props:{...props,children}});
+  const env={React:{createElement,Fragment:'Fragment'},Field:'Field',ActionButton:'ActionButton',PrimaryButton:'PrimaryButton',VenueCommentPhotoComposer:'VenueCommentPhotoComposer',
+    useVenueCommentPhotoComposer:()=>photos,validText:(text:string)=>{try{commentText(text);return true;}catch{return false;}},
+    isPhotoReceipt:(await import('../src/venue-comment-photos.ts')).isPhotoReceipt,sendVenuePhotoEdit};
+  runInNewContext(js,env);
+  const render=(env as typeof env & {renderEdit:(props:unknown)=>{props:{children:unknown[]}}}).renderEdit;
+  const props={comment:current,owner,actor,venueId:venue,canonicalVenueId:canonical,draft:'Question',locked:false,removedPhotos:[],keptIds:[],setRemovedPhotos:()=>{},cancel:()=>{cancels++;}};
+  const buttons=()=>render(props).props.children as {type:string;props:{title?:string;disabled?:boolean;onPress:()=>void}}[];
+  buttons().find(x=>x.type==='ActionButton'&&x.props.title==='Отмена изменения')!.props.onPress();assert.equal(cancels,1);assert.equal(calls,0);
+  const save=buttons().find(x=>x.type==='PrimaryButton')!;assert.equal(save.props.disabled,false);save.props.onPress();
+  await new Promise(resolve=>setImmediate(resolve));assert.equal(calls,1);assert.equal(owner.getSnapshot().operations.at(-1)?.status,'confirmed');
+});
+
+test('late photo edit ACK cannot resurrect the former actor edit',async()=>{
+  const {owner,ports}=await fixture(), added='00000000-0000-4000-8000-000000000006', reply=deferred<unknown>();
+  assert.equal(owner.beginEdit(rootId),true);const current=owner.rows()[0]!;
+  const stage={id:added,venueId:canonical,status:'ready' as const,version:1,expiresAt:'2099-01-01T00:00:00Z',width:200,height:200,previewPath:`/v1/me/venue-photo-submissions/${added}/content`};
+  let calls=0;ports.send=async()=>{calls++;return reply.promise;};
+  assert.equal(sendVenuePhotoEdit(owner,{actor,venueId:venue,canonicalVenueId:canonical,comment:current},'Question',[],{takeReadyReceipts:()=>[stage]}),true);
+  assert.equal(calls,1);owner.setActor({...actor,sessionId:'new-session',generation:2});await owner.refresh();
+  reply.resolve(row({version:2,photos:[{id:added,width:200,height:200,url:`/v1/comments/${rootId}/revisions/2/photos/${added}`}]}));
+  await new Promise(resolve=>setImmediate(resolve));assert.equal(owner.getSnapshot().operations.length,0);assert.equal(calls,1);
 });
