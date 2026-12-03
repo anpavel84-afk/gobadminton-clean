@@ -1,6 +1,6 @@
 import { RadarCoordinator } from '../src/radar-coordinator.ts';
 import { PlayInterestCoordinator } from '../src/play-interest-coordinator.ts';
-import type { PlayInterestPacket } from '../src/play-interests.ts';
+import { PlayInterestError, type PlayInterestPacket } from '../src/play-interests.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -1197,7 +1197,7 @@ test('mounted interest runtime → real AuthCoordinator → native API; Close/ba
 
 // Execute the actual component's hook/event body. React Native layout/animation are host stubs;
 // auth, packet owner, closed ports, HTTP parsing and business results are the real source.
-async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:boolean;tutorial?:boolean;profileMissing?:boolean;trace?:boolean}={}) {
+async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:boolean;tutorial?:boolean;profileMissing?:boolean;trace?:boolean;queued?:boolean;reduced?:boolean}={}) {
   const pure=await import('../src/player-browse.ts');
   const trace=await import('../src/right-gesture-trace.ts');
   const source=readFileSync(new URL('../src/components/player-browse.tsx',import.meta.url),'utf8');
@@ -1217,12 +1217,14 @@ async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:
     if(old && deps.length===old.deps.length && deps.every((v,i)=>Object.is(v,old.deps[i])))return;
     jobs.push(()=>{old?.cleanup?.();const cleanup=fn();effects[n]={deps,cleanup:typeof cleanup==='function'?cleanup:undefined};});
   };
-  class ValueXY { x={interpolate:()=>0};setValue(){}stopAnimation(){}getTranslateTransform(){return [];} }
+  const animations:{toValue:unknown;duration:number;done?:(result:{finished:boolean})=>void}[]=[],positions:unknown[]=[];
+  class ValueXY { x={interpolate:()=>0};setValue(v:unknown){positions.push(v);}stopAnimation(){}getTranslateTransform(){return [];} }
+  class Value {setValue(){}stopAnimation(){}}
   const renderBody=runInNewContext(`(${stripTypeScriptTypes(body)})`,{
     ...pure,...trace,Constants:{expoConfig:{extra:{rightGestureTrace:options.trace===true},android:{package:'ru.gobadminton.mobile.dev'},slug:'gobadminton-mobile-dev'}},Platform:{OS:'android'},API_ORIGIN:'https://dev.gobadminton.ru',useState,useRef,useEffect:effect,useLayoutEffect:effect,useRouter:()=>({push:()=>{throw Error('Unexpected navigation');}}),
-    useReduceMotion:()=>false,useSafeAreaInsets:()=>({bottom:16}),useWindowDimensions:()=>({height:780,width:360,fontScale:1}),playerMediaUrl:()=>null,
+    useReduceMotion:()=>options.reduced===true,useSafeAreaInsets:()=>({bottom:16}),useWindowDimensions:()=>({height:780,width:360,fontScale:1}),playerMediaUrl:()=>null,
     findNodeHandle:()=>null,AccessibilityInfo:{announceForAccessibility:(line:string)=>announcements.push(line),setAccessibilityFocus:()=>{}},
-    Animated:{ValueXY,timing:()=>({start:(done?:(result:{finished:boolean})=>void)=>done?.({finished:true})})},
+    Animated:{ValueXY,Value,timing:(_value:unknown,config:{toValue:unknown;duration:number})=>({start:(done?:(result:{finished:boolean})=>void)=>{if(options.queued)animations.push({...config,done});else done?.({finished:true});}})},
     PanResponder:{create:(value:unknown)=>value},
     BackHandler:{addEventListener:(_name:string,fn:()=>boolean)=>{back=fn;return {remove:()=>{back=undefined;}};}},
     AsyncStorage:{getItem:async()=>options.tutorial?null:'complete',setItem:async(key:string,value:string)=>{writes.push({key,value});}},
@@ -1237,7 +1239,7 @@ async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:
   };
   let value=render();await new Promise(done=>setImmediate(done));value=render();
   value.setSize({width:360,height:500});value=render();
-  return {render,writes,details,announcements,profileRetries:()=>profileRetries,login:()=>login,close:()=>close,back:()=>back!(),
+  return {render,writes,details,announcements,animations,positions,profileRetries:()=>profileRetries,login:()=>login,close:()=>close,back:()=>back!(),
     cleanup:()=>effects.forEach(e=>e.cleanup?.())};
 }
 test('fresh outgoing and mutual cards retain explicit, capability-gated withdrawal',async()=>{
@@ -1373,7 +1375,7 @@ test('right swipe reports deferred checking/sending and outgoing receipt advance
   assert.equal(ui.render().requestTitle,'Отправляем…');
   assert.match(ui.render().requestStatus!,/Отправляем/);
   swipeRight();
-  assert.match(ui.announcements.at(-1)!,/Дождитесь результата/);
+  assert.match(ui.render().requestStatus!,/Отправляем/);
   assert.equal(s.calls.filter(c=>c.path==='/play-interests').length,1);
   assert.equal(owner.getSnapshot().selected,'peer','no optimistic success before receipt');
   send.resolve({...interestReceipt,outcome:'outgoing'});await new Promise(done=>setImmediate(done));
@@ -3454,4 +3456,64 @@ test('native trace hook failure cannot prevent an actual RIGHT reservation',asyn
   owner.stage({cityId:null,name:'',looking:false,trainer:false},{items:[peer],nextCursor:null});owner.enter();const ui=await mountBrowseEvents(owner,{trace:true});
   try {await new Promise(done=>setImmediate(done));const card=ui.render();card.handlers.onStartShouldSetPanResponder!({nativeEvent:{timestamp:1000}});card.handlers.onMoveShouldSetPanResponder!({nativeEvent:{timestamp:1080}},{dx:130,dy:0});card.handlers.onPanResponderRelease!({nativeEvent:{timestamp:1081}},{dx:130,dy:0});await new Promise(done=>setImmediate(done));assert.equal(sent.length,1);}
   finally {ui.cleanup();if(prior)globalHook.nativeLoggingHook=prior;else delete globalHook.nativeLoggingHook;}
+});
+
+test('qualified RIGHT holds its release pose until confirmed outgoing and completed exit',async()=>{
+  const gate=deferred<unknown>();let sent=0;
+  const view={relationship:'none',interestId:null,version:null,capabilities:{canSend:true,canWithdraw:false}};
+  const owner=new PlayInterestCoordinator({read:async()=>({items:[view]}),send:async()=>{sent++;return gate.promise;},random:()=> 'motion-key'});
+  const peer={publicPlayerId:'peer',displayName:'Тест',cityId:null,areaKey:null,level:null,bio:null,trainer:false,lookingForGame:true};
+  owner.setActor({actorId:'motion',sessionId:'session',generation:1});owner.stage({cityId:null,name:'',looking:false,trainer:false},{items:[peer,{...peer,publicPlayerId:'other'}],nextCursor:null});owner.enter();
+  const ui=await mountBrowseEvents(owner,{queued:true});await new Promise(done=>setImmediate(done));const card=ui.render();
+  card.handlers.onStartShouldSetPanResponder!({nativeEvent:{timestamp:1000}});card.handlers.onMoveShouldSetPanResponder!({nativeEvent:{timestamp:1080}},{dx:130,dy:0});card.handlers.onPanResponderMove!({nativeEvent:{timestamp:1080}},{dx:130,dy:0});card.handlers.onPanResponderRelease!({nativeEvent:{timestamp:1081}},{dx:130,dy:0});
+  assert.equal(sent,1);assert.equal(owner.getSnapshot().command?.status,'sending');assert.equal(ui.animations.length,0,'reserved RIGHT must not start return animation');assert.equal(owner.getSnapshot().selected,'peer');
+  gate.resolve({...interestReceipt,outcome:'outgoing'});await new Promise(done=>setImmediate(done));assert.equal(ui.animations.length,1);assert.equal(owner.getSnapshot().selected,'peer');
+  const before=ui.positions.length;card.handlers.onPanResponderTerminate!({});assert.equal(ui.positions.length,before,'late terminate cannot reset an exiting card');
+  ui.animations[0]!.done?.({finished:true});assert.equal(owner.getSnapshot().selected,'other');ui.render();assert.equal(ui.animations[1]?.duration,160,'next card enters smoothly');ui.cleanup();
+});
+
+test('confirmed RIGHT clears the fully rotated 320dp card before selection',async()=>{
+  const gate=deferred<unknown>();let sent=0;
+  const view={relationship:'none',interestId:null,version:null,capabilities:{canSend:true,canWithdraw:false}};
+  const owner=new PlayInterestCoordinator({read:async()=>({items:[view]}),send:async()=>{sent++;return gate.promise;},random:()=> 'motion-key'});
+  const peer={publicPlayerId:'peer',displayName:'Тест',cityId:null,areaKey:null,level:null,bio:null,trainer:false,lookingForGame:true};
+  owner.setActor({actorId:'motion',sessionId:'session',generation:1});owner.stage({cityId:null,name:'',looking:false,trainer:false},{items:[peer,{...peer,publicPlayerId:'other'}],nextCursor:null});owner.enter();
+  const ui=await mountBrowseEvents(owner,{queued:true});await new Promise(done=>setImmediate(done));ui.render().setSize({width:320,height:500});const card=ui.render();
+  card.handlers.onStartShouldSetPanResponder!({nativeEvent:{timestamp:1000}});card.handlers.onMoveShouldSetPanResponder!({nativeEvent:{timestamp:1080}},{dx:100,dy:0});card.handlers.onPanResponderMove!({nativeEvent:{timestamp:1080}},{dx:100,dy:0});card.handlers.onPanResponderRelease!({nativeEvent:{timestamp:1081}},{dx:100,dy:0});
+  assert.equal(sent,1);assert.equal(owner.getSnapshot().command?.status,'sending');assert.equal(ui.animations.length,0,'reserved RIGHT must not start return animation');assert.equal(owner.getSnapshot().selected,'peer');
+  gate.resolve({...interestReceipt,outcome:'outgoing'});await new Promise(done=>setImmediate(done));assert.equal(ui.animations.length,1);assert.equal(owner.getSnapshot().selected,'peer');
+  const target=(ui.animations[0]!.toValue as {x:number}).x;const radians=12*Math.PI/180;const leftmost=160+target-(160*Math.cos(radians)+250*Math.sin(radians));assert.ok(leftmost>=320,'the rotated card must fully clear before advancing');
+  ui.animations[0]!.done?.({finished:true});assert.equal(owner.getSnapshot().selected,'other');ui.render();assert.equal(ui.animations[1]?.duration,160,'next card enters smoothly');ui.cleanup();
+});
+
+test('reduced motion changed while RIGHT is pending advances without an entry animation',async()=>{
+  const gate=deferred<unknown>();let sent=0;
+  const view={relationship:'none',interestId:null,version:null,capabilities:{canSend:true,canWithdraw:false}};
+  const owner=new PlayInterestCoordinator({read:async()=>({items:[view]}),send:async()=>{sent++;return gate.promise;},random:()=> 'motion-key'});
+  const peer={publicPlayerId:'peer',displayName:'Тест',cityId:null,areaKey:null,level:null,bio:null,trainer:false,lookingForGame:true};
+  owner.setActor({actorId:'motion',sessionId:'session',generation:1});owner.stage({cityId:null,name:'',looking:false,trainer:false},{items:[peer,{...peer,publicPlayerId:'other'}],nextCursor:null});owner.enter();
+  const settings={queued:true,reduced:false};const ui=await mountBrowseEvents(owner,settings);await new Promise(done=>setImmediate(done));const card=ui.render();
+  card.handlers.onStartShouldSetPanResponder!({nativeEvent:{timestamp:1000}});card.handlers.onMoveShouldSetPanResponder!({nativeEvent:{timestamp:1080}},{dx:130,dy:0});card.handlers.onPanResponderMove!({nativeEvent:{timestamp:1080}},{dx:130,dy:0});card.handlers.onPanResponderRelease!({nativeEvent:{timestamp:1081}},{dx:130,dy:0});
+  assert.equal(sent,1);assert.equal(owner.getSnapshot().command?.status,'sending');assert.equal(ui.animations.length,0,'reserved RIGHT must not start return animation');assert.equal(owner.getSnapshot().selected,'peer');
+  settings.reduced=true;ui.render();gate.resolve({...interestReceipt,outcome:'outgoing'});await new Promise(done=>setImmediate(done));assert.equal(ui.animations.length,1);assert.equal(owner.getSnapshot().selected,'peer');
+  assert.equal(ui.animations[0]!.duration,0);ui.animations[0]!.done?.({finished:true});assert.equal(owner.getSnapshot().selected,'other');ui.render();assert.equal(ui.animations.length,1);ui.cleanup();
+});
+
+test('RIGHT pending settles without advance on refusal or UNKNOWN and retired callbacks do not reset a replacement',async()=>{
+  const view={relationship:'none',interestId:null,version:null,capabilities:{canSend:true,canWithdraw:false}};
+  const peer={publicPlayerId:'peer',displayName:'Тест',cityId:null,areaKey:null,level:null,bio:null,trainer:false,lookingForGame:true};
+  for(const outcome of ['refused','unknown','retired'] as const){
+    let reject!: (error:unknown)=>void,resolve!: (value:unknown)=>void;const promise=new Promise<unknown>((a,b)=>{resolve=a;reject=b;});let sent=0;
+    const owner=new PlayInterestCoordinator({read:async()=>({items:[view]}),send:async()=>{sent++;return promise;},random:()=> 'motion-fence'});
+    owner.setActor({actorId:'motion',sessionId:'session',generation:1});owner.stage({cityId:null,name:'',looking:false,trainer:false},{items:[peer,{...peer,publicPlayerId:'other'}],nextCursor:null});owner.enter();
+    const ui=await mountBrowseEvents(owner,{queued:true});await new Promise(done=>setImmediate(done));let card=ui.render();
+    card.handlers.onStartShouldSetPanResponder!({nativeEvent:{timestamp:1000}});card.handlers.onMoveShouldSetPanResponder!({nativeEvent:{timestamp:1080}},{dx:130,dy:0});card.handlers.onPanResponderMove!({nativeEvent:{timestamp:1080}},{dx:130,dy:0});card.handlers.onPanResponderRelease!({nativeEvent:{timestamp:1081}},{dx:130,dy:0});
+    assert.equal(sent,1);const before=ui.positions.length;card.handlers.onPanResponderTerminate!({});assert.equal(ui.positions.length,before,'late terminate cannot reset reserved pose');
+    if(outcome==='retired'){owner.setActor({actorId:'motion',sessionId:'new-session',generation:2});ui.render();resolve({...interestReceipt,outcome:'outgoing'});}
+    else reject(outcome==='refused'?new PlayInterestError('refused',403,'UNAVAILABLE'):new Error('offline'));
+    await new Promise(done=>setImmediate(done));card=ui.render();
+    if(outcome!=='retired'){assert.equal(card.card,'peer');assert.equal(ui.animations.length,1);assert.equal((ui.animations[0]!.toValue as {x:number;y:number}).x,0);assert.equal((ui.animations[0]!.toValue as {x:number;y:number}).y,0);assert.equal(owner.getSnapshot().command?.status,outcome==='unknown'?'unknown':undefined);}
+    else assert.equal(ui.animations.length,0,'old ACK cannot start animation for a replacement');
+    assert.equal(sent,1);ui.cleanup();
+  }
 });

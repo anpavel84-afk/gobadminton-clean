@@ -25,7 +25,7 @@ test('#522 bounded swipe media warmup keeps entry and command ownership', () => 
   assert.match(browse, /mediaWarmup\.current\.sync\(/);
   assert.match(browse, /PanResponder\.create\(/);
   assert.match(browse, /new BrowseGesture\(/);
-  assert.match(browse, /void owner\.act\(kind==='request'\?'send':'withdraw'/);
+  assert.match(browse, /const pending=owner\.act\(kind==='request'\?'send':'withdraw'/);
   const action = browse.slice(browse.indexOf("const action = (kind:'skip'|'request'|'withdraw'"), browse.indexOf('const callbacks:PanResponderCallbacks'));
   assert.doesNotMatch(action, /mediaWarmup|prefetch|await.*warmup/i);
   assert.equal((browse.match(/<Animated\.View key=\{/g) ?? []).length, 1);

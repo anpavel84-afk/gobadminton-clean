@@ -667,3 +667,7 @@ An explicit thumbnail press opens the selected community photo in a local viewer
 ## V-07 · Community photo refresh and compact viewer (#522 PARTIAL)
 
 A confirmed same-actor, same-venue photo-bearing community publication refreshes the mounted gallery from its first page, retiring any older in-flight page. Confirmed photo-bearing edit or deletion also refreshes it; pending, refused and UNKNOWN operations do not. Viewer navigation uses compact accessible controls with 48 dp minimum targets; source and retry actions remain bounded. Source changes require independent QA and compact/large-font device verification; #522 remains open. The earlier device finding concerned inline creation; deletion was observed to refresh after returning.
+
+## P-08 · Confirmed RIGHT card motion (#522 PARTIAL)
+
+A qualified RIGHT holds the released card only after the current request is reserved. A confirmed outgoing receipt starts its exit, then the next card appears; refusal or an unknown outcome returns the card and retains the existing status and reconciliation rules. Reduced motion is respected. LEFT, explicit controls and request eligibility are unchanged. Independent QA and device verification remain pending; the Owner's separately reported intermittent RIGHT no-send remains open.
