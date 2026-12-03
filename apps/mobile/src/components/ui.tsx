@@ -169,8 +169,8 @@ export function DiscoveryChip({ title, selected, onPress }: { title: string; sel
   </Pressable>;
 }
 /** Native Modal consumes hardware Back before the route and isolates accessibility focus. */
-export function DiscoverySheet({ visible, title, onClose, returnFocusRef, children }: PropsWithChildren<{
-  visible: boolean; title: string; onClose: () => void; returnFocusRef: RefObject<ComponentRef<typeof Pressable> | null>;
+export function DiscoverySheet({ visible, title, onClose, returnFocusRef, children, keyboardAvoiding = false }: PropsWithChildren<{
+  visible: boolean; title: string; onClose: () => void; returnFocusRef: RefObject<ComponentRef<typeof Pressable> | null>; keyboardAvoiding?: boolean;
 }>) {
   const insets = useSafeAreaInsets();
   const heading = useRef<ComponentRef<typeof Text>>(null), wasOpen = useRef(false);
@@ -187,18 +187,19 @@ export function DiscoverySheet({ visible, title, onClose, returnFocusRef, childr
     wasOpen.current = visible;
   }, [visible, returnFocusRef]);
   if (!visible) return null;
+  const sheet = <View accessibilityViewIsModal onAccessibilityEscape={onClose} style={{ maxHeight: '100%', backgroundColor: colors.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingBottom: insets.bottom }}>
+    <View style={{ padding: 16, borderBottomWidth: 1, borderBottomColor: colors.line, gap: 8 }}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Закрыть: ${title}`} onPress={onClose} style={[styles.profileAction, { alignSelf: 'flex-end' }]}><DiscoveryIcon name="close" /></Pressable>
+      <Text ref={heading} accessibilityRole="header" allowFontScaling style={[styles.text, styles.subtitle]}>{title}</Text>
+    </View>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, gap: 16 }} style={{ flexShrink: 1 }}>
+      {children}
+    </ScrollView>
+  </View>;
   return <Modal transparent visible animationType="none" onRequestClose={onClose} supportedOrientations={iosModalOrientations}
     onShow={() => { const node = findNodeHandle(heading.current); if (node) AccessibilityInfo.setAccessibilityFocus(node); }}>
     <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: '#13221A8C', paddingTop: insets.top + 24, paddingLeft: insets.left, paddingRight: insets.right }}>
-      <View accessibilityViewIsModal onAccessibilityEscape={onClose} style={{ maxHeight: '100%', backgroundColor: colors.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingBottom: insets.bottom }}>
-        <View style={{ padding: 16, borderBottomWidth: 1, borderBottomColor: colors.line, gap: 8 }}>
-          <Pressable accessibilityRole="button" accessibilityLabel={`Закрыть: ${title}`} onPress={onClose} style={[styles.profileAction, { alignSelf: 'flex-end' }]}><DiscoveryIcon name="close" /></Pressable>
-          <Text ref={heading} accessibilityRole="header" allowFontScaling style={[styles.text, styles.subtitle]}>{title}</Text>
-        </View>
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, gap: 16 }} style={{ flexShrink: 1 }}>
-          {children}
-        </ScrollView>
-      </View>
+      {keyboardAvoiding ? <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1, justifyContent: 'flex-end' }}>{sheet}</KeyboardAvoidingView> : sheet}
     </View>
   </Modal>;
 }

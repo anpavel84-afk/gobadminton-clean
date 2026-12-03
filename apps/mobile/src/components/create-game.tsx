@@ -143,6 +143,16 @@ export function CreateGame({ venueId, continuationToken }: { venueId?: string; c
     ? publicCoverPath(selectedCover.mainImage, 'venue') : null;
   const coverUrl = coverPath ? `${API_ORIGIN}${coverPath}` : null;
   const timezone = state.venues.find(v => v.id === f.venueId)?.timezone ?? sheetVenue?.timezone ?? state.venues[0]?.timezone ?? null;
+  const captureDateTimeEdit = () => {
+    const lease = owner.captureCreationActionLease();
+    const original = owner.getSnapshot();
+    if (!lease || original.form !== f || original.context !== 'ready' || original.preview || original.created || original.creationReference || ['sending', 'unknown'].includes(original.command?.status ?? '')) return null;
+    return () => {
+      const current = owner.getSnapshot();
+      const currentZone = current.venues.find(v => v.id === current.form.venueId)?.timezone ?? sheetVenue?.timezone ?? current.venues[0]?.timezone ?? null;
+      return owner.creationActionLive(lease) && current.form === original.form && current.cityId === original.cityId && currentZone === timezone && current.context === 'ready' && !current.preview && !current.created && !current.creationReference && !['sending', 'unknown'].includes(current.command?.status ?? '');
+    };
+  };
   const cityTimezone = timezone
     ?? (state.cityId && citiesState.data
       ? citiesState.data.find(c => c.id === state.cityId)?.defaultTimezone ?? null
@@ -274,6 +284,7 @@ export function CreateGame({ venueId, continuationToken }: { venueId?: string; c
           venues={state.venues}
           trainer={Boolean(state.trainer)}
           timezone={timezone}
+          captureDateTimeEdit={captureDateTimeEdit}
           coverUrl={coverUrl}
           onUpdate={patch => owner.update(patch)}
           onOpenCity={() => router.push('/city')}

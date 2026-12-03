@@ -20,6 +20,27 @@ export function gameLocalToIso(value: string, timeZone: string): string {
   return ""; // Nonexistent local time at a DST transition.
 }
 
+/** Strict DD.MM.YYYY entry; reject impossible dates rather than normalizing them. */
+export function exactGameDate(raw: string): string | null {
+  const match = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(raw);
+  if (!match) return null;
+  const iso = `${match[3]}-${match[2]}-${match[1]}`;
+  return gameLocalToIso(`${iso}T12:00`, 'UTC') ? iso : null;
+}
+
+/** Exact local clock value; do not round a minute to a half-hour chip. */
+export function exactGameTime(hours: string, minutes: string): string | null {
+  if (!/^\d{1,2}$/.test(hours) || !/^\d{1,2}$/.test(minutes)) return null;
+  const h = Number(hours), m = Number(minutes);
+  if (h > 23 || m > 59) return null;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+/** If both fields are present, verify the local time exists in the selected city. */
+export function exactGameLocalValid(date: string, time: string, timeZone: string | null): boolean {
+  return !!timeZone && (!date || !time || !!gameLocalToIso(`${date}T${time}`, timeZone));
+}
+
 /** UI bound chosen for this slice, not an Owner duration policy or a wire-contract limit. */
 export const MAX_GAME_DURATION_MINUTES = 1440;
 export function gameDurationMinutes(raw: string): number | null {
