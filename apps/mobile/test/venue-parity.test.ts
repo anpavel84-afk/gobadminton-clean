@@ -57,7 +57,7 @@ test('#597–#602 source assertions for Group B1 parity defects', () => {
   assert.match(games, /Пока нет игр/);
   assert.doesNotMatch(games, /Игр пока нет/);
   assert.match(games, /Соберите своих на площадке — создайте игру/);
-  assert.match(games, /mapEntryHeight \+ insets\.bottom/);
+  assert.match(games, /mapEntryHeight \+ 32/);
 
   assert.match(players, /pointerEvents="box-none"/);
   assert.match(players, /useState<string \| null>\(routeContext\?\.filters\.cityId \?\? null\)/);

@@ -1069,7 +1069,7 @@ test('real AuthCoordinator preview port and ContactEditor composer wire keep Rad
   await s.auth.logout();assert.equal(s.auth.contact.getSnapshot().actor,null);
 });
 
-test('bare browse real login → durable pending → hydrate/callback → entry; cancel never writes interest or message',async()=>{
+test('bare browse login retains its callback destination; later ordinary entry opens Games without auto-writes',async()=>{
   const {hydratedEntryRoute,emptyPreferences}=await import('../src/entry.ts');
   assert.equal(canonicalReturnPath('/players/browse'),'/players/browse');
   const s=setup();await s.auth.hydrate();const login=await s.auth.beginLogin('/players/browse');assert.ok(login);
@@ -1077,7 +1077,8 @@ test('bare browse real login → durable pending → hydrate/callback → entry;
   const restart=setup(secure);await restart.auth.hydrate();
   const returned=await restart.auth.callback(`${NATIVE_REDIRECT}?code=${token('c')}&state=${secure.pending!.state}`);
   assert.equal(returned,'/players/browse');
-  assert.equal(hydratedEntryRoute(emptyPreferences,true,restart.auth.getSnapshot()),'/players/browse');
+  assert.equal(restart.auth.getActiveEntryReturnPath(),null);
+  assert.equal(hydratedEntryRoute(emptyPreferences,true,restart.auth.getSnapshot()),'/games');
   const cancelled=setup();await cancelled.auth.hydrate();await cancelled.auth.beginLogin('/players/browse');await cancelled.auth.cancelLogin();
   assert.equal(cancelled.auth.getSnapshot().status,'guest');
   for(const session of [s,restart,cancelled])assert.equal(session.calls.filter(c=>c.path.includes('play-interests')||c.path.includes('conversations')||c.path.includes('/messages')).length,0);
@@ -1092,7 +1093,8 @@ test('bare /friends login return never auto-submits friendship actions',async()=
   const restart=setup(secure);await restart.auth.hydrate();
   const returned=await restart.auth.callback(`${NATIVE_REDIRECT}?code=${token('c')}&state=${secure.pending!.state}`);
   assert.equal(returned,'/friends');
-  assert.equal(hydratedEntryRoute(emptyPreferences,true,restart.auth.getSnapshot()),'/friends');
+  assert.equal(restart.auth.getActiveEntryReturnPath(),null);
+  assert.equal(hydratedEntryRoute(emptyPreferences,true,restart.auth.getSnapshot()),'/games');
   for (const path of ['/friends/','/friends?tab=incoming','/friends#x','/friends\n','/friend','/%66riends','https://dev.gobadminton.ru/friends','//evil/friends']) {
     assert.equal(canonicalReturnPath(path),null,path);
   }
@@ -1416,7 +1418,7 @@ test('browse own hidden profile public-avatar 404 stays isolated from the authen
   assert.deepEqual(s.calls.filter(c=>c.path==='/players/own-hidden').map(c=>c.init.method),['GET']);
 });
 
-test('R3 guest hub/results login and pending restart retain exact Entry return and never auto-write postgame',async()=>{
+test('R3 hub/results login retains exact callback return; ordinary entry opens Games and never auto-writes postgame',async()=>{
   const {hydratedEntryRoute,emptyPreferences}=await import('../src/entry.ts');
   for(const path of ['/my-games','/my-games/selected-game_A/results']) {
     const normal=setup();await normal.auth.hydrate();assert.ok(await normal.auth.beginLogin(path));
@@ -1424,7 +1426,8 @@ test('R3 guest hub/results login and pending restart retain exact Entry return a
     const pending=parseSecureEnvelope(normal.stored(),now)!.pending!;
     assert.equal(pending.returnPath,path);
     assert.equal(await normal.auth.callback(`${NATIVE_REDIRECT}?code=${token('c')}&state=${pending.state}`),path);
-    assert.equal(hydratedEntryRoute(emptyPreferences,true,normal.auth.getSnapshot()),path);
+    assert.equal(normal.auth.getActiveEntryReturnPath(),null);
+    assert.equal(hydratedEntryRoute(emptyPreferences,true,normal.auth.getSnapshot()),'/games');
     assert.equal(normal.auth.postgame.getSnapshot().actor?.actorId,me.id);
     assert.equal(normal.calls.filter(c=>/outcome|attendance|postgame-reminders/.test(c.path)).length,0);
     const first=setup();await first.auth.hydrate();await first.auth.beginLogin(path);
@@ -1432,7 +1435,8 @@ test('R3 guest hub/results login and pending restart retain exact Entry return a
     assert.equal(cold.auth.getSnapshot().status,'signing-in');assert.equal(hydratedEntryRoute(emptyPreferences,true,cold.auth.getSnapshot()),'/profile');
     const recovered=parseSecureEnvelope(cold.stored(),now)!.pending!;
     assert.equal(await cold.auth.callback(`${NATIVE_REDIRECT}?code=${token('c')}&state=${recovered.state}`),path);
-    assert.equal(hydratedEntryRoute(emptyPreferences,true,cold.auth.getSnapshot()),path);
+    assert.equal(cold.auth.getActiveEntryReturnPath(),null);
+    assert.equal(hydratedEntryRoute(emptyPreferences,true,cold.auth.getSnapshot()),'/games');
     assert.equal(cold.calls.filter(c=>c.init.method !== 'GET' && !c.path.startsWith('/auth/')).length,0);
     assert.equal(cold.auth.postgame.getSnapshot().command,null);
   }

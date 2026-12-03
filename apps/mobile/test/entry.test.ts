@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
+import { URL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { completeStory, emptyPreferences, entryRoute, hydratedEntryRoute, filterCities, parsePreferences, selectedCity } from '../src/entry.ts';
 import { cities } from './fixtures.ts';

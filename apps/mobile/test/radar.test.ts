@@ -709,7 +709,7 @@ test('#522 live preview and manual open retire on expiry, player change and inva
   assert.match(players, /person && safeInspection\?\.preview && liveRadarPreview\(safeInspection\.preview, person\.publicPlayerId, now\)/);
   assert.match(players, /openRadarPreviewGame\(preview, person\.publicPlayerId, gameId, safeInspection\.context, Date\.now\(\)\)/);
   assert.match(players, /pathname: '\/games\/\[id\]'/);
-  assert.equal(appVersionCode(), 68);
+  assert.equal(appVersionCode(), 69);
 });
 
 test('#522 started game drops alone; remaining future games and tap stay live until radar/authority expiry', async () => {
