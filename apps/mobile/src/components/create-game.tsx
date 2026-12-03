@@ -12,6 +12,7 @@ import { colors } from '../theme.ts';
 import { ManagementCommand, ManagedTerms } from './game-management.tsx';
 import { API_ORIGIN, publicApi } from '../public-api.ts';
 import { useResource } from '../hooks.ts';
+import { publicCoverPath } from '../media.ts';
 import { venueCreatePath } from '../venues.ts';
 import { createGameInstant } from '../presentation.ts';
 import {
@@ -132,8 +133,15 @@ export function CreateGame({ venueId, continuationToken }: { venueId?: string; c
   const active = auth.status === 'authenticated' && state.actor?.actorId === auth.me?.id;
   const blocked = ['sending','unknown'].includes(state.command?.status ?? '');
   const sheetVenue = venueState.data ?? state.venues.find(v => v.id === (venueId || f.venueId));
-  const coverUrl = venueState.data && venueState.data.mainImage && (!f.venueId || f.venueId === venueState.data.id)
-    ? `${API_ORIGIN}${venueState.data.mainImage}` : null;
+  // Read only the current selection; a new city or venue retires the preceding detail response.
+  const selectedCoverTask = useCallback((signal: AbortSignal) =>
+    f.venueId && state.cityId ? publicApi.venue(f.venueId, signal) : Promise.resolve(null), [f.venueId, state.cityId]);
+  const { state: selectedCoverState } = useResource(`create-selected-cover:${state.cityId ?? ''}:${f.venueId}`, selectedCoverTask);
+  const routeCover = venueState.data?.id === f.venueId && venueState.data.cityId === state.cityId ? venueState.data : undefined;
+  const selectedCover = routeCover ?? selectedCoverState.data;
+  const coverPath = selectedCover?.id === f.venueId && selectedCover.cityId === state.cityId
+    ? publicCoverPath(selectedCover.mainImage, 'venue') : null;
+  const coverUrl = coverPath ? `${API_ORIGIN}${coverPath}` : null;
   const timezone = state.venues.find(v => v.id === f.venueId)?.timezone ?? sheetVenue?.timezone ?? state.venues[0]?.timezone ?? null;
   const cityTimezone = timezone
     ?? (state.cityId && citiesState.data
