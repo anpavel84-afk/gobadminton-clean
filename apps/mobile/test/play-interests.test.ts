@@ -92,3 +92,17 @@ test('catalog removal retires match/capabilities and token-wait permit, while ap
   assert.equal(o.getSnapshot().states.has('peer'),false);assert.equal(o.getSnapshot().selected,'new');
   gate.resolve(receipt);await work;assert.equal(o.getSnapshot().match,null);
 });
+
+test('withdrawal UNKNOWN preserves original packet and cannot replay across sessions',async()=>{
+  const view={interestId:id,version:'42',relationship:'outgoing',capabilities:{canSend:false,canWithdraw:true}};
+  for(const switchSession of [false,true]){
+    const calls:PlayInterestPacket[]=[];
+    const o=new PlayInterestCoordinator({random:()=> 'withdraw-key-0001',read:async()=>({items:[view]}),send:async packet=>{calls.push(packet);if(calls.length===1)throw Error('offline');return {...receipt,outcome:'withdrawn'};}});
+    o.setActor(actor);o.stage(filters,{items:[peer],nextCursor:null});o.enter();await o.refresh(['peer']);
+    await o.act('withdraw','peer',o.getSnapshot().episode,self);const packet=o.getSnapshot().command?.packet;
+    assert.equal(o.getSnapshot().command?.status,'unknown');assert.equal(calls.length,1);
+    if(switchSession)o.setActor({...actor,sessionId:'next'});
+    await o.reconcile();assert.equal(calls.length,switchSession?1:2);
+    if(!switchSession){assert.equal(calls[0],calls[1]);assert.equal(calls[0],packet);assert.equal(o.getSnapshot().notice,'Предложение отозвано.');}
+  }
+});

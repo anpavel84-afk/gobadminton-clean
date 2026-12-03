@@ -5,7 +5,6 @@ import type { GestureResponderEvent, PanResponderCallbacks, PanResponderGestureS
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { usePreventRemove, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { finderAdmission } from '../play-interest-coordinator.ts';
 import type { BrowseSnapshot, MatchIdentity, PlayInterestCoordinator } from '../play-interest-coordinator.ts';
 import type { PlayersSnapshot } from '../players.ts';
 import type { City } from '../public-api.ts';
@@ -33,41 +32,32 @@ function BrowseIosBack({open,onBack}:{open:boolean;onBack:()=>void}) {
 // Exact existing canonical/ce252.svg fallback, shared visually with PlayerProfile.
 const defaultCoverXml = "<svg preserveAspectRatio=\"none\" overflow=\"visible\" style=\"display: block;\" width=\"200\" height=\"200\" viewBox=\"0 0 200 200\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\">\n<g id=\"&#208;&#164;&#208;&#184;&#208;&#179;&#209;&#131;&#209;&#128;&#208;&#176; 3\">\n<circle id=\"Ellipse 63\" cx=\"25\" cy=\"125\" r=\"25\" fill=\"#AB3232\"/>\n<circle id=\"Ellipse 64\" cx=\"75\" cy=\"125\" r=\"25\" fill=\"#AB3232\"/>\n<circle id=\"Ellipse 65\" cx=\"125\" cy=\"125\" r=\"25\" fill=\"#AB3232\"/>\n<circle id=\"Ellipse 66\" cx=\"175\" cy=\"125\" r=\"25\" fill=\"#AB3232\"/>\n<circle id=\"Ellipse 67\" cx=\"25\" cy=\"175\" r=\"25\" fill=\"#AB3232\"/>\n<circle id=\"Ellipse 68\" cx=\"75\" cy=\"175\" r=\"25\" fill=\"#AB3232\"/>\n<circle id=\"Ellipse 69\" cx=\"125\" cy=\"175\" r=\"25\" fill=\"#AB3232\"/>\n<circle id=\"Ellipse 70\" cx=\"175\" cy=\"175\" r=\"25\" fill=\"#AB3232\"/>\n<circle id=\"Ellipse 71\" cx=\"25\" cy=\"25\" r=\"25\" fill=\"#AB3232\"/>\n<circle id=\"Ellipse 72\" cx=\"75\" cy=\"25\" r=\"25\" fill=\"#AB3232\"/>\n<circle id=\"Ellipse 73\" cx=\"125\" cy=\"25\" r=\"25\" fill=\"#AB3232\"/>\n<circle id=\"Ellipse 74\" cx=\"175\" cy=\"25\" r=\"25\" fill=\"#AB3232\"/>\n<circle id=\"Ellipse 75\" cx=\"25\" cy=\"75\" r=\"25\" fill=\"#AB3232\"/>\n<circle id=\"Ellipse 76\" cx=\"75\" cy=\"75\" r=\"25\" fill=\"#AB3232\"/>\n<circle id=\"Ellipse 77\" cx=\"125\" cy=\"75\" r=\"25\" fill=\"#AB3232\"/>\n<circle id=\"Ellipse 78\" cx=\"175\" cy=\"75\" r=\"25\" fill=\"#AB3232\"/>\n</g>\n</svg>\n";
 
-type Props = {owner:PlayInterestCoordinator;state:BrowseSnapshot;self:MatchIdentity|null;focused:boolean;guest:boolean;placeLabel:string;cities?:readonly City[];
+type Props = {owner:PlayInterestCoordinator;state:BrowseSnapshot;self:MatchIdentity|null;focused:boolean;placeLabel:string;cities?:readonly City[];
   status:'idle'|'loading'|'ready'|'error';loadingMore:boolean;moreError:boolean;
   onRetry:()=>void;onMore:()=>void;onClose:()=>void;onLogin:()=>void;onProfileRetry:()=>void;
   onDetail:(id:string)=>void;detail:PlayersSnapshot['detail']};
 
 /** Native touch and explicit controls share the same captured card/episode and root command owner. */
-export function PlayerBrowse({owner,state,self,focused,guest,placeLabel,cities=[],status,loadingMore,moreError,onRetry,onMore,onClose,onLogin,onProfileRetry,onDetail,detail}:Props) {
+export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],status,loadingMore,moreError,onRetry,onMore,onClose,onLogin,onProfileRetry,onDetail,detail}:Props) {
   const router = useRouter(), reduced = useReduceMotion(), insets = useSafeAreaInsets();
   const viewport=useWindowDimensions();
   const [failedCover,setFailedCover]=useState<string|null>(null);
-  const [excluded,setExcluded] = useState<string[]>([]);
-  const players = ordinaryBrowsePlayers(state.page?.items ?? [], self?.publicPlayerId).filter(p=>!excluded.includes(p.publicPlayerId));
+  const players = ordinaryBrowsePlayers(state.page?.items ?? [], self?.publicPlayerId);
   const [skipped,setSkipped] = useState<string[]>([]), [exhausted,setExhausted] = useState(false);
-  const availablePlayers = players.filter(p=>!skipped.includes(p.publicPlayerId));
-  const selected = availablePlayers.find(p=>p.publicPlayerId===state.selected) ?? availablePlayers[0];
-  const candidate = exhausted ? undefined : selected;
-  const admission = guest ? 'eligible' : finderAdmission(candidate ? state.states.get(candidate.publicPlayerId) : undefined);
-  const flying = useRef(false);
-  const confirmationKey = JSON.stringify([candidate?.publicPlayerId,state.actor?.actorId,state.actor?.sessionId,state.actor?.generation,state.episode]);
-  const confirmedCard = useRef<string|null>(null);
-  if (!guest && state.actor && candidate && admission==='eligible') confirmedCard.current=confirmationKey;
-  const peer = candidate && (guest || !!state.actor && (admission==='eligible' || confirmedCard.current===confirmationKey && (admission==='checking' || flying.current))) ? candidate : undefined;
+  const selected = players.find(p=>p.publicPlayerId===state.selected) ?? players[0];
+  const peer = exhausted ? undefined : selected;
   const [info,setInfo] = useState<number|null>(null), [tutorial,setTutorial] = useState<0|1|2>(0);
   const [tutorialReady,setTutorialReady] = useState<string|null>(null);
   const [size,setSize] = useState({width:0,height:0});
   const [pose] = useState(()=>new Animated.ValueXY());
-  const gesture = useRef<BrowseGesture|null>(null), closeFocus = useRef<ComponentRef<typeof View>>(null);
+  const gesture = useRef<BrowseGesture|null>(null), flying = useRef(false), closeFocus = useRef<ComponentRef<typeof View>>(null);
   const live = useRef({peer:peer?.publicPlayerId,episode:state.episode,focused});
   live.current={peer:peer?.publicPlayerId,episode:state.episode,focused};
   const actorKey = tutorialStorageKey(state.actor?.actorId ?? null);
-  const card = candidate?.publicPlayerId, episode = state.episode;
+  const card = peer?.publicPlayerId, episode = state.episode;
   const current = () => focused && live.current.focused && live.current.peer===card && live.current.episode===episode &&
     owner.getSnapshot().active && owner.getSnapshot().foreground && owner.getSnapshot().episode===episode && owner.getSnapshot().selected===card;
-  const overlayBlocked = !focused || !state.foreground || !!state.match || tutorialReady!==actorKey || tutorial!==0;
-  const blocked = overlayBlocked || !peer;
+  const blocked = !focused || !state.foreground || !!state.match || tutorialReady!==actorKey || tutorial!==0;
   const view = card ? state.states.get(card) : undefined;
   const expanded = card && detail.id===card && detail.status==='ready' ? detail.data : null;
   const display = expanded ?? peer;
@@ -110,11 +100,9 @@ export function PlayerBrowse({owner,state,self,focused,guest,placeLabel,cities=[
   useEffect(() => () => { mediaWarmup.current?.retire(); }, []);
   useLayoutEffect(() => {
     gesture.current?.cancel(); flying.current=false;pose.stopAnimation();pose.setValue({x:0,y:0});setInfo(null);setIntent(null);setActionNotice(null);
+    if(card) AccessibilityInfo.announceForAccessibility(`Игрок: ${peer!.displayName}`);
     return () => {gesture.current?.cancel();pose.stopAnimation();};
   }, [card,episode,pose]);
-  useEffect(() => {
-    if(peer) AccessibilityInfo.announceForAccessibility(`Игрок: ${peer.displayName}`);
-  }, [peer?.publicPlayerId,peer?.displayName]);
   useEffect(() => {
     let active=true;setTutorialReady(null);setTutorial(0);
     void AsyncStorage.getItem(actorKey).then(value=>{if(active){setTutorial(value==='complete'?0:1);setTutorialReady(actorKey);}})
@@ -133,8 +121,8 @@ export function PlayerBrowse({owner,state,self,focused,guest,placeLabel,cities=[
     return ()=>back.remove();
   }, [focused,owner,tutorial,info,onClose]);
   useEffect(() => {
-    setSkipped([]);setExcluded([]);setExhausted(false);confirmedCard.current=null;
-  }, [state.filters,state.actor?.actorId,state.actor?.sessionId,state.actor?.generation,state.episode]);
+    setSkipped([]);setExhausted(false);
+  }, [state.filters,state.actor?.actorId,state.actor?.sessionId,state.actor?.generation]);
   useEffect(() => {
     if(!focused)return;
     const handle=findNodeHandle(closeFocus.current);if(handle)AccessibilityInfo.setAccessibilityFocus(handle);
@@ -143,16 +131,11 @@ export function PlayerBrowse({owner,state,self,focused,guest,placeLabel,cities=[
     if(tutorialReady===actorKey && tutorial)AccessibilityInfo.announceForAccessibility(tutorial===1?'Свайп влево — пропустить':'Свайп вправо — давай сыграем');
   }, [tutorialReady,actorKey,tutorial]);
   useEffect(() => {
-    if(availablePlayers[0] && !availablePlayers.some(p=>p.publicPlayerId===state.selected))owner.select(availablePlayers[0].publicPlayerId);
-  }, [owner,state.selected,self?.publicPlayerId,availablePlayers[0]?.publicPlayerId]);
+    if(players[0] && !players.some(p=>p.publicPlayerId===state.selected))owner.select(players[0].publicPlayerId);
+  }, [owner,state.selected,self?.publicPlayerId,players[0]?.publicPlayerId]);
   useEffect(() => {
     if(focused && state.actor && state.foreground && card && !state.command && !state.match)void owner.refresh([card]);
   }, [owner,focused,state.actor,state.foreground,card,episode,state.command?.status,!!state.match]);
-  useEffect(() => {
-    if (!guest && state.actor && focused && state.foreground && admission==='excluded' && card && !state.command && !state.match && !flying.current) {
-      setExcluded(old=>old.includes(card) ? old : [...old,card]);
-    }
-  }, [guest,state.actor,focused,state.foreground,admission,card,state.command,state.match]);
   const finishTutorial = () => {
     if(tutorialReady!==actorKey)return;
     if(tutorial===1){setTutorial(2);return;}
@@ -183,10 +166,7 @@ export function PlayerBrowse({owner,state,self,focused,guest,placeLabel,cities=[
     Animated.timing(pose,{toValue:{x:reduced?0:x,y:0},duration:reduced?0:browseExitDurationMs(x-dx,velocity),useNativeDriver:true}).start(({finished})=>{
       if(finished && current())advance();
       flying.current=false;
-      if(current()){
-        pose.setValue({x:0,y:0});
-        if(!finished && card && finderAdmission(owner.getSnapshot().states.get(card))==='excluded') setExcluded(old=>old.includes(card) ? old : [...old,card]);
-      }
+      if(current())pose.setValue({x:0,y:0});
     });
   };
   const requestFeedback = (snapshot:BrowseSnapshot,kind:'request'|'withdraw'='request'):string|null => {
@@ -276,7 +256,7 @@ export function PlayerBrowse({owner,state,self,focused,guest,placeLabel,cities=[
   useEffect(()=>{setInfo(page=>page===null ? null : Math.min(page,infoLast));},[infoLast]);
   const reopenTutorial = () => {if(tutorialReady===actorKey)setTutorial(1);};
   const undo = () => {
-    if(overlayBlocked || flying.current)return;
+    if(blocked || flying.current)return;
     const id=skipped[skipped.length-1];
     if(id && players.some(p=>p.publicPlayerId===id)){setSkipped(skipped.slice(0,-1));setExhausted(false);owner.select(id,episode);}
   };
@@ -365,12 +345,10 @@ export function PlayerBrowse({owner,state,self,focused,guest,placeLabel,cities=[
         <Label style={{color:colors.card}}>{[placeLabel,state.filters.name,state.filters.areaKey,state.filters.looking?'Ищу игру':'',state.filters.trainer?'Тренер':''].filter(Boolean).join(' · ')}</Label>
         {status==='loading' && <Label style={{color:colors.card}} accessibilityLiveRegion="polite">Загружаем игроков…</Label>}
         {status==='error' && <><Label style={{color:colors.card}}>Не удалось загрузить каталог игроков.</Label><PrimaryButton title="Повторить" onPress={onRetry} /></>}
-        {candidate && !peer && <><Label accessibilityLiveRegion="polite" style={{color:colors.card}}>{state.reading ? 'Проверяем доступность предложений…' : state.notice ?? 'Проверяем доступность предложений…'}</Label>
-          {!state.reading && state.actor && <TextButton light title="Повторить проверку" onPress={()=>{if(card)void owner.refresh([card]);}} />}</>}
-        {!candidate && status==='ready' && <><Label accessibilityRole="header" style={{color:colors.card}}>{excluded.length ? 'Новых предложений сейчас нет' : skipped.length?'Все загруженные игроки просмотрены':'Игроки не найдены'}</Label>
-          <Label style={{color:colors.card}}>По выбранным фильтрам пока нет других доступных игроков.</Label><TextButton light title="Обновить каталог" onPress={()=>{setSkipped([]);setExcluded([]);setExhausted(false);onRetry();}} /></>}
+        {status==='ready' && <><Label accessibilityRole="header" style={{color:colors.card}}>{skipped.length?'Все загруженные игроки просмотрены':'Игроки не найдены'}</Label>
+          <Label style={{color:colors.card}}>По выбранным фильтрам пока нет других доступных игроков.</Label><TextButton light title="Обновить каталог" onPress={()=>{setSkipped([]);setExhausted(false);onRetry();}} /></>}
         {skipped.length>0 && <TextButton light title="Вернуть пропущенного игрока" onPress={undo} />}
-        {state.notice && !candidate && <Label accessibilityLiveRegion="polite" style={{color:colors.card}}>{state.notice}</Label>}
+        {state.notice && <Label accessibilityLiveRegion="polite" style={{color:colors.card}}>{state.notice}</Label>}
         {state.command?.status==='unknown' && <PrimaryButton title="Проверить результат исходного запроса" onPress={()=>{void owner.reconcile();}} />}
       </ScrollView>}
       {(state.page?.nextCursor || moreError) && (!peer || moreError) && <PrimaryButton title={loadingMore?'Загружаем…':moreError?'Повторить загрузку следующих игроков':'Показать ещё игроков'} disabled={loadingMore} onPress={onMore} />}
