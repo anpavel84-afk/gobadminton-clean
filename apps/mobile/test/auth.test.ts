@@ -1201,7 +1201,7 @@ async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:
   const pure=await import('../src/player-browse.ts');
   const source=readFileSync(new URL('../src/components/player-browse.tsx',import.meta.url),'utf8');
   const body=source.slice(source.indexOf('export function PlayerBrowse('),source.indexOf('  return <ScreenFrame>')).replace('export function','function')+
-    '  return {handlers,action,vertical,undo,finishTutorial,setSize,info,tutorial,blocked,card,view,intent,reopenTutorial,requestStatus,requestTitle};\n}';
+    '  return {handlers,action,vertical,undo,finishTutorial,setSize,info,tutorial,blocked,card,view,intent,reopenTutorial,requestStatus,requestTitle,actionNotice};\n}';
   const cells:unknown[]=[],effects:{deps:unknown[];cleanup?:()=>void}[]=[];
   const jobs:(()=>void)[]=[],writes:{key:string;value:string}[]=[],details:string[]=[];
   const announcements:string[]=[];
@@ -1226,7 +1226,7 @@ async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:
     BackHandler:{addEventListener:(_name:string,fn:()=>boolean)=>{back=fn;return {remove:()=>{back=undefined;}};}},
     AsyncStorage:{getItem:async()=>options.tutorial?null:'complete',setItem:async(key:string,value:string)=>{writes.push({key,value});}},
   }) as (props:object)=>{handlers:Record<string,(event:unknown,gesture?:unknown)=>unknown>;action:(kind:string)=>void;
-    vertical:(up:boolean)=>void;undo:()=>void;finishTutorial:()=>void;setSize:(size:object)=>void;info:number|null;tutorial:number;blocked:boolean;card?:string;view?:{relationship:string;capabilities:{canWithdraw:boolean}};intent:string|null;reopenTutorial:()=>void;requestStatus:string|null;requestTitle:string};
+    vertical:(up:boolean)=>void;undo:()=>void;finishTutorial:()=>void;setSize:(size:object)=>void;info:number|null;tutorial:number;blocked:boolean;card?:string;view?:{relationship:string;capabilities:{canWithdraw:boolean}};intent:string|null;reopenTutorial:()=>void;requestStatus:string|null;requestTitle:string;actionNotice:string|null};
   const render=()=>{
     cursor=0;
     const value=renderBody({owner,state:owner.getSnapshot(),self:options.guest || options.profileMissing?null:{publicPlayerId:'self',displayName:'Мой профиль'},focused:true,
@@ -1268,21 +1268,64 @@ test('real component gesture and button → mounted root owner → closed auth p
   const peer={publicPlayerId:'peer',displayName:'Партнёр',cityId:null,areaKey:null,level:null,bio:'О себе',trainer:false,lookingForGame:true};
   owner.stage({cityId:'city',name:'Парт',areaKey:'north',looking:true,trainer:false},{items:[peer,{...peer,publicPlayerId:'other'}],nextCursor:null});owner.enter();
   const ui=await mountBrowseEvents(owner);let card=ui.render();assert.equal(card.blocked,false);
+  card.handlers.onStartShouldSetPanResponder!({nativeEvent:{timestamp:500}});
+  assert.equal(card.handlers.onMoveShouldSetPanResponder!({nativeEvent:{timestamp:700}},{dx:20,dy:0}),true);
+  card.handlers.onPanResponderRelease!({nativeEvent:{timestamp:701}},{dx:20,dy:0});
+  assert.equal(s.calls.filter(c=>c.path==='/play-interests').length,0,'short drag does not send');
   const start={nativeEvent:{timestamp:1000}},move={nativeEvent:{timestamp:1020}},release={nativeEvent:{timestamp:1021}};
   card.handlers.onStartShouldSetPanResponder!(start);
   assert.equal(card.handlers.onMoveShouldSetPanResponder!(move,{dx:30,dy:0}),true);
   card.handlers.onPanResponderMove!(move,{dx:30,dy:0});assert.equal(ui.render().intent,'request');
   card.handlers.onPanResponderRelease!(release,{dx:30,dy:0});assert.equal(ui.render().intent,null);
-  card.action('request');await new Promise(done=>setImmediate(done));
+  await new Promise(done=>setImmediate(done));
   assert.equal(s.calls.filter(c=>c.path==='/play-interests').length,1);
   assert.deepEqual(JSON.parse(String(s.calls.find(c=>c.path==='/play-interests')!.init.body)),{targetPublicPlayerId:'peer'});
   gate.resolve(interestReceipt);await new Promise(done=>setImmediate(done));assert.equal(owner.getSnapshot().match?.peer.publicPlayerId,'peer');
+  assert.equal(ui.render().actionNotice,null,'terminal receipt clears pending feedback');
   owner.dismiss();owner.select('other');ui.render();card.action('request');
   assert.equal(s.calls.filter(c=>c.path==='/play-interests').length,1,'retired peer callback cannot send to the new card');
   card=ui.render();card.vertical(true);card=ui.render();assert.equal(card.info,0);assert.deepEqual(ui.details,['other']);
   ui.back();card=ui.render();assert.equal(card.info,null);
-  card.action('skip');card=ui.render();assert.equal(card.card,undefined);card.undo();card=ui.render();assert.equal(card.card,'other');
+  card.handlers.onStartShouldSetPanResponder!({nativeEvent:{timestamp:2000}});
+  assert.equal(card.handlers.onMoveShouldSetPanResponder!({nativeEvent:{timestamp:2080}},{dx:-130,dy:0}),true);
+  card.handlers.onPanResponderMove!({nativeEvent:{timestamp:2080}},{dx:-130,dy:0});
+  ui.render().handlers.onPanResponderRelease!({nativeEvent:{timestamp:2081}},{dx:-130,dy:0});
+  card=ui.render();assert.equal(card.card,undefined);assert.equal(s.calls.filter(c=>c.path==='/play-interests').length,1);
+  card.undo();card=ui.render();assert.equal(card.card,'other');
   ui.back();assert.equal(ui.close(),1);
+  ui.cleanup();
+});
+test('right gesture begun before an account change cannot send for the new session',async()=>{
+  const sent:PlayInterestPacket[]=[];
+  const owner=new PlayInterestCoordinator({read:async()=>({items:[{relationship:'none',interestId:null,version:null,capabilities:{canSend:true,canWithdraw:false}}]}),
+    send:async packet=>{sent.push(packet);return interestReceipt;},random:()=> 'gesture-session-key'});
+  owner.setActor({actorId:'first',sessionId:'session-first',generation:1});
+  const peer={publicPlayerId:'peer',displayName:'Партнёр',cityId:null,areaKey:null,level:null,bio:null,trainer:false,lookingForGame:true};
+  owner.stage({cityId:null,name:'',looking:false,trainer:false},{items:[peer],nextCursor:null});owner.enter();
+  const ui=await mountBrowseEvents(owner);await new Promise(done=>setImmediate(done));let card=ui.render();
+  card.handlers.onStartShouldSetPanResponder!({nativeEvent:{timestamp:1000}});
+  assert.equal(card.handlers.onMoveShouldSetPanResponder!({nativeEvent:{timestamp:1080}},{dx:130,dy:0}),true);
+  card.handlers.onPanResponderMove!({nativeEvent:{timestamp:1080}},{dx:130,dy:0});
+  owner.setActor({actorId:'second',sessionId:'session-second',generation:2});
+  card=ui.render();card.handlers.onPanResponderRelease!({nativeEvent:{timestamp:1081}},{dx:130,dy:0});
+  await new Promise(done=>setImmediate(done));assert.equal(sent.length,0);assert.equal(owner.getSnapshot().command,null);
+  ui.cleanup();
+});
+test('late gesture receipt cannot restore feedback after session retirement',async()=>{
+  const gate=deferred<unknown>();let sends=0;
+  const owner=new PlayInterestCoordinator({read:async()=>({items:[{relationship:'none',interestId:null,version:null,capabilities:{canSend:true,canWithdraw:false}}]}),
+    send:async()=>{sends++;return gate.promise;},random:()=> 'late-gesture-key'});
+  const peer={publicPlayerId:'peer',displayName:'Партнёр',cityId:null,areaKey:null,level:null,bio:null,trainer:false,lookingForGame:true};
+  const filters={cityId:null,name:'',looking:false,trainer:false},page={items:[peer],nextCursor:null};
+  owner.setActor({actorId:'same',sessionId:'old-session',generation:1});owner.stage(filters,page);owner.enter();
+  const ui=await mountBrowseEvents(owner);await new Promise(done=>setImmediate(done));let card=ui.render();
+  card.handlers.onStartShouldSetPanResponder!({nativeEvent:{timestamp:1000}});
+  card.handlers.onMoveShouldSetPanResponder!({nativeEvent:{timestamp:1080}},{dx:130,dy:0});
+  card.handlers.onPanResponderRelease!({nativeEvent:{timestamp:1081}},{dx:130,dy:0});
+  assert.equal(sends,1);
+  owner.setActor({actorId:'same',sessionId:'new-session',generation:2});owner.stage(filters,page);ui.render();
+  gate.resolve({...interestReceipt,outcome:'outgoing'});await new Promise(done=>setImmediate(done));
+  ui.render();card=ui.render();assert.equal(card.actionNotice,null);assert.equal(owner.getSnapshot().notice,null);
   ui.cleanup();
 });
 test('actual guest component tutorial persists only after both steps for this actor; explicit request only opens login',async()=>{
@@ -1300,6 +1343,8 @@ test('actual guest component tutorial persists only after both steps for this ac
 });
 
 test('right swipe reports deferred checking/sending and outgoing receipt advances once through the real owner/API',async()=>{
+  const component=readFileSync(new URL('../src/components/player-browse.tsx',import.meta.url),'utf8');
+  assert.match(component,/state\.command \? requestStatus : actionNotice \?\? requestStatus/);
   const s=setup(sessionEnvelope());await s.auth.hydrate();
   const none={relationship:'none',interestId:null,version:null,capabilities:{canSend:true,canWithdraw:false}};
   const eligibility=deferred<unknown>(),send=deferred<unknown>();
@@ -1317,12 +1362,15 @@ test('right swipe reports deferred checking/sending and outgoing receipt advance
   };
   swipeRight();
   assert.match(ui.render().requestStatus!,/Проверяем/);
+  assert.match(ui.render().actionNotice!,/Проверяем/);
   assert.match(ui.announcements.at(-1)!,/Проверяем/);
   assert.equal(s.calls.filter(c=>c.path==='/play-interests').length,0);
   assert.equal(owner.getSnapshot().selected,'peer');
   eligibility.resolve({items:[none]});await new Promise(done=>setImmediate(done));
+  ui.render();assert.equal(ui.render().actionNotice,null,'completed availability read clears checking feedback');
   swipeRight();await new Promise(done=>setImmediate(done));
   assert.equal(ui.render().requestTitle,'Отправляем…');
+  assert.match(ui.render().requestStatus!,/Отправляем/);
   swipeRight();
   assert.match(ui.announcements.at(-1)!,/Дождитесь результата/);
   assert.equal(s.calls.filter(c=>c.path==='/play-interests').length,1);
@@ -1348,20 +1396,32 @@ test('request feedback keeps unavailable/refused/UNKNOWN cards in place and pres
     const peer={publicPlayerId:'peer',displayName:'Партнёр',cityId:null,areaKey:null,level:null,bio:null,trainer:false,lookingForGame:true};
     owner.stage({cityId:null,name:'',looking:false,trainer:false},{items:[peer,{...peer,publicPlayerId:'other'}],nextCursor:null});owner.enter();
     const ui=await mountBrowseEvents(owner);
-    ui.render().action('request');
+    const swipeRight=()=>{
+      const card=ui.render();card.handlers.onStartShouldSetPanResponder!({nativeEvent:{timestamp:1000}});
+      assert.equal(card.handlers.onMoveShouldSetPanResponder!({nativeEvent:{timestamp:1080}},{dx:130,dy:0}),true);
+      card.handlers.onPanResponderRelease!({nativeEvent:{timestamp:1081}},{dx:130,dy:0});
+    };
+    swipeRight();
     assert.match(ui.render().requestStatus!,/недоступно/);
+    assert.match(ui.render().actionNotice!,/недоступно/);
     assert.equal(attempt,0);
     const missing=await mountBrowseEvents(owner,{profileMissing:true});
     missing.render().action('request');assert.equal(missing.profileRetries(),1);
     assert.match(missing.render().requestStatus!,/свой игровой профиль/);assert.equal(attempt,0);missing.cleanup();
-    allowed=true;await owner.refresh(['peer']);ui.render().action('request');
+    allowed=true;await owner.refresh(['peer']);ui.render();swipeRight();
     await new Promise(done=>setImmediate(done));
     assert.equal(ui.render().card,'peer');assert.equal(owner.getSnapshot().match,null);
     assert.match(owner.getSnapshot().notice!,outcome==='refused'?/недоступно/:/неизвестен/);
+    ui.render();assert.equal(ui.render().actionNotice,owner.getSnapshot().notice,'terminal feedback survives flushed effects');
+    if(outcome==='refused'){
+      await new Promise(done=>setImmediate(done));ui.render();await new Promise(done=>setImmediate(done));
+      assert.match(ui.render().actionNotice!,/недоступно/,'automatic availability refresh does not erase the refusal');
+    }
+    assert.doesNotMatch(ui.render().actionNotice ?? '',/Отправляем/,'terminal state does not retain pending feedback');
     if(outcome==='unknown'){
       assert.equal(ui.render().requestTitle,'Результат неизвестен');
       const packet=owner.getSnapshot().command!.packet;
-      ui.render().action('request');assert.equal(attempt,1);
+      swipeRight();assert.equal(attempt,1);
       await owner.reconcile();
       assert.equal(attempt,2);assert.equal(owner.getSnapshot().command,null);
       const writes=s.calls.filter(c=>c.path==='/play-interests');
