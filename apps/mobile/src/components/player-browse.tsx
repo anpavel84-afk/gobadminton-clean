@@ -211,7 +211,7 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
   };
   useEffect(()=>{if(!state.reading)setActionNotice(value=>value==='Проверяем доступность предложения…'?null:value);},[state.reading]);
   const requestStatus=requestFeedback(state);
-  const requestTitle=!state.actor?'Войти, чтобы сыграть':state.command?.status==='unknown'?'Результат неизвестен':state.command?'Отправляем…':!self?'Проверить свой профиль':state.reading?'Проверяем…':!view?'Нужна проверка':view.capabilities.canSend?'Давай сыграем':view.relationship==='mutual'?'Вы оба хотите сыграть':view.relationship==='outgoing'?'Предложение отправлено':'Сейчас недоступно';
+  const requestTitle=!state.actor?'Войти, чтобы сыграть':state.command?.status==='unknown'?'Результат неизвестен':state.command?'Отправляем…':!self?'Проверить свой профиль':state.reading?'Давай сыграем':!view?'Нужна проверка':view.capabilities.canSend?'Давай сыграем':view.relationship==='mutual'?'Вы оба хотите сыграть':view.relationship==='outgoing'?'Предложение отправлено':'Сейчас недоступно';
   const action = (kind:'skip'|'request'|'withdraw',velocity=0,dx=0,fromGesture=false):boolean => {
     if(!current()){rightTrace('action:stale');return false;}
     if(blocked){rightTrace('action:blocked');return false;}
