@@ -228,7 +228,7 @@ export function CreateGame({ venueId, continuationToken }: { venueId?: string; c
       <ManagementCommand />
       {state.created.status === 'published' && inviteContinuation && state.created.id !== inviteContinuation.priorGameId && state.creationReference?.id === state.created.id && <>
         <Label>Вернитесь к приглашению: отправьте его выбранному игроку в только что созданную игру.</Label>
-        <OutlineButton title="Пригласить выбранного игрока" onPress={() => {if(continuationToken && nativeAuth.invitationAuthoring.bindContinuationGame(continuationToken,owner.getSnapshot())) setInviteOpen(true);}} />
+        <OutlineButton focusRef={inviteFocus} title="Пригласить выбранного игрока" onPress={() => {if(continuationToken && nativeAuth.invitationAuthoring.bindContinuationGame(continuationToken,owner.getSnapshot())) setInviteOpen(true);}} />
         <InvitationChooser origin={inviteContinuation.origin} visible={inviteOpen} onClose={() => setInviteOpen(false)} returnFocusRef={inviteFocus} preferredGameId={state.created.id} />
       </>}
       {state.created.status === 'draft' && !blocked && !owner.creationCoverBlocksPublish(state.created.id) && <PrimaryButton title="Опубликовать черновик"
@@ -243,8 +243,11 @@ export function CreateGame({ venueId, continuationToken }: { venueId?: string; c
         setHasConfirmedPhoto(false);
         setConfirmedPreviewUri(null);
         setPhotoReady(true);
-        if (continuationToken) nativeAuth.invitationAuthoring.retireCreateContinuation(continuationToken);
-        setInviteContinuation(null);setInviteOpen(false);
+        const preserve=!!continuationToken && !!inviteContinuation && nativeAuth.invitationAuthoring.mayContinueFromPriorGame(continuationToken,owner.getSnapshot());
+        if (!preserve) {
+          if (continuationToken) nativeAuth.invitationAuthoring.retireCreateContinuation(continuationToken);
+          setInviteContinuation(null);setInviteOpen(false);
+        }
         void owner.newCreation(contextCity);
       }} />}
       <TextButton title="Открыть сводку" onPress={() => router.push({ pathname: '/games/manage/[id]', params: { id: state.created!.id } })} />

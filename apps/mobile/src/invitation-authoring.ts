@@ -314,6 +314,11 @@ export class InvitationAuthoringCoordinator {
     c.claimed=true;
     return {origin:Object.freeze({kind:'create-continuation',peerId:c.peerId,token:c.token}),priorGameId:c.priorGameId};
   };
+  /** Preserve only the explicit transition away from the captured prior published game. */
+  mayContinueFromPriorGame = (token: string, snapshot: ManagementSnapshot): boolean => {
+    const c=this.continuation, game=snapshot.created;
+    return !!c && c.claimed && c.token===token && c.gameId===null && !!c.priorGameId && this.current(c.actor) && sameActor(snapshot.actor,c.actor) && !!game && game.status==='published' && game.id===c.priorGameId && snapshot.creationReference?.id===game.id && snapshot.command?.status!=='sending' && snapshot.command?.status!=='unknown' && !this.port.isPeerHeld(c.peerId);
+  };
   bindContinuationGame = (token: string, snapshot: ManagementSnapshot): boolean => {
     const c=this.continuation, game=snapshot.created, command=snapshot.command;
     if (!c || !c.claimed || c.token!==token || !this.current(c.actor) || !sameActor(snapshot.actor,c.actor) || !game || game.status!=='published' || game.id===c.priorGameId || snapshot.creationReference?.id!==game.id || !command || command.status!=='settled' || command.packet.kind!=='publish' || command.packet.gameId!==game.id || !sameActor(command.packet.actor,c.actor) || this.port.isPeerHeld(c.peerId) || c.gameId && c.gameId!==game.id) return false;

@@ -1344,3 +1344,25 @@ test('chooser → real create/publish receipt → same-peer new-game explicit in
   assert.equal(invitations.bindContinuationGame(token,published),true);invitations.openOrigin(resumed.origin);await invitations.load();assert.equal(sent.length,0);
   await invitations.invite(g.id);assert.equal(sent.length,1);assert.equal(sent[0]!.peerId,'synthetic-peer');assert.equal(sent[0]!.gameId,g.id);assert.equal(sent[0]!.body.expectedGameVersion,8);
 });
+
+test('prior published game → actual create-another handler → new-game invitation keeps peer and focus target',async()=>{
+  let count=0,current={...g};const sent:InvitationCreatePacket[]=[];
+  const gameOwner=setup({game:async()=>current,managed:async()=>({items:[{...current,management:{role:'owner',createdByMe:true}}],nextCursor:null}),send:async packet=>{
+    if(packet.kind==='create')current={...g,id:`new-game-${++count}`,status:'draft',version:7};
+    if(packet.kind==='publish')current={...current,status:'published',version:8};return current;
+  }});
+  const invitations=new InvitationAuthoringCoordinator({managed:async()=>({items:[{...current,management:{role:'owner',createdByMe:true}}],nextCursor:null}),game:async()=>current,
+    send:async packet=>{sent.push(packet);return {id:'invite',gameId:packet.gameId,status:'pending',version:1,inviterPublicPlayerId:'owner',inviteePublicPlayerId:packet.peerId,expiresAt:null,participationId:null};},isPeerHeld:()=>false},()=> 'continuation-key-0001',()=>now);
+  invitations.setActor(actor);await preview(gameOwner.owner);await gameOwner.owner.publishPreview();const previous=gameOwner.owner.getSnapshot().created!;
+  const origin={kind:'direct' as const,conversationId:'dm',peerId:'synthetic-peer'};invitations.openOrigin(origin);const token=invitations.beginCreateContinuation(origin,previous.id)!;invitations.close();const claimed=invitations.claimCreateContinuation(token)!;
+  assert.equal(invitations.bindContinuationGame(token,gameOwner.owner.getSnapshot()),false);
+  const source=readFileSync(new URL('../src/components/create-game.tsx',import.meta.url),'utf8');const controls=readFileSync(new URL('../src/components/create-game-controls.tsx',import.meta.url),'utf8');
+  assert.match(source,/<OutlineButton focusRef=\{inviteFocus\} title="Пригласить выбранного игрока"/);assert.match(controls,/<Pressable ref=\{focusRef\} accessibilityRole="button"/);
+  const marker='title="Создать ещё игру" onPress={() => {';const start=source.indexOf(marker)+marker.length;assert.ok(start>=marker.length);const body=source.slice(start,source.indexOf('\n      }} />}',start));
+  new Function('nativeAuth','continuationToken','owner','contextCity','setHasConfirmedPhoto','setConfirmedPreviewUri','setPhotoReady','setInviteContinuation','setInviteOpen','inviteContinuation',body)(
+    {invitationAuthoring:invitations},token,gameOwner.owner,'city-1',()=>{},()=>{},()=>{},()=>{},()=>{},claimed);
+  await new Promise(done=>setImmediate(done));await preview(gameOwner.owner);await gameOwner.owner.publishPreview();const after=gameOwner.owner.getSnapshot();
+  assert.notEqual(after.created!.id,previous.id);assert.equal(sent.length,0);assert.equal(invitations.bindContinuationGame(token,after),true);
+  invitations.openOrigin(claimed.origin);await invitations.load();await invitations.invite(after.created!.id);assert.equal(sent.length,1);assert.equal(sent[0]!.peerId,'synthetic-peer');assert.equal(sent[0]!.gameId,after.created!.id);
+  assert.equal(invitations.mayContinueFromPriorGame(token,after),false);
+});
