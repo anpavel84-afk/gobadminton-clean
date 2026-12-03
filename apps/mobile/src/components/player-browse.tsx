@@ -58,13 +58,19 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
   const [info,setInfo] = useState<number|null>(null), [tutorial,setTutorial] = useState<0|1|2>(0);
   const [tutorialReady,setTutorialReady] = useState<string|null>(null);
   const [size,setSize] = useState({width:0,height:0});
+  const reducedRef=useRef(reduced);reducedRef.current=reduced;
   const [pose] = useState(()=>new Animated.ValueXY());
+  const [entryOpacity] = useState(()=>new Animated.Value(1));
+  const [holding,setHolding] = useState(false);
+  const motion = useRef<{packet:NonNullable<BrowseSnapshot['command']>['packet']; peer:string; episode:number; actorKey:string; dx:number; velocity:number}|null>(null);
+  const entry = useRef<{peer:string; episode:number; actorKey:string}|null>(null);
   const gesture = useRef<BrowseGesture|null>(null), flying = useRef(false), closeFocus = useRef<ComponentRef<typeof View>>(null);
-  const live = useRef({peer:peer?.publicPlayerId,episode:state.episode,focused});
-  live.current={peer:peer?.publicPlayerId,episode:state.episode,focused};
+  const authorityKey = JSON.stringify([state.actor?.actorId,state.actor?.sessionId,state.actor?.generation]);
+  const live = useRef({peer:peer?.publicPlayerId,episode:state.episode,focused,authorityKey});
+  live.current={peer:peer?.publicPlayerId,episode:state.episode,focused,authorityKey};
   const actorKey = tutorialStorageKey(state.actor?.actorId ?? null);
   const card = peer?.publicPlayerId, episode = state.episode;
-  const current = () => focused && live.current.focused && live.current.peer===card && live.current.episode===episode &&
+  const current = () => focused && live.current.focused && live.current.peer===card && live.current.episode===episode && live.current.authorityKey===authorityKey &&
     owner.getSnapshot().active && owner.getSnapshot().foreground && owner.getSnapshot().episode===episode && owner.getSnapshot().selected===card;
   const blocked = !focused || !state.foreground || !!state.match || tutorialReady!==actorKey || tutorial!==0;
   const view = card ? state.states.get(card) : undefined;
@@ -108,10 +114,15 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
   }, [owner, players, card, episode, focused, state.foreground, state.filters, state.actor?.actorId, state.actor?.sessionId, state.actor?.generation]);
   useEffect(() => () => { mediaWarmup.current?.retire(); }, []);
   useLayoutEffect(() => {
-    gesture.current?.cancel(); flying.current=false;pose.stopAnimation();pose.setValue({x:0,y:0});setInfo(null);setIntent(null);setActionNotice(null);
+    gesture.current?.cancel();motion.current=null;flying.current=false;setHolding(false);pose.stopAnimation();pose.setValue({x:0,y:0});setInfo(null);setIntent(null);setActionNotice(null);
+    const next=entry.current;entry.current=null;
+    if(next && next.peer===card && next.episode===episode && next.actorKey===authorityKey && focused && state.foreground && !reduced) {
+      entryOpacity.setValue(0);Animated.timing(entryOpacity,{toValue:1,duration:160,useNativeDriver:true}).start();
+    } else entryOpacity.setValue(1);
     if(card) AccessibilityInfo.announceForAccessibility(`Игрок: ${peer!.displayName}`);
-    return () => {gesture.current?.cancel();pose.stopAnimation();};
-  }, [card,episode,pose]);
+    return () => {gesture.current?.cancel();motion.current=null;pose.stopAnimation();entryOpacity.stopAnimation();};
+  }, [card,episode,pose,authorityKey,focused,state.foreground]);
+  useEffect(() => {if(reduced){entryOpacity.stopAnimation();entryOpacity.setValue(1);}},[reduced,entryOpacity]);
   useEffect(() => {
     let active=true;setTutorialReady(null);setTutorial(0);
     void AsyncStorage.getItem(actorKey).then(value=>{if(active){setTutorial(value==='complete'?0:1);setTutorialReady(actorKey);}})
@@ -168,12 +179,18 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
     const next=players.find(p=>!skipped.includes(p.publicPlayerId));
     if(next){owner.select(next.publicPlayerId,episode);setExhausted(false);}
   }, [exhausted,state.page,skipped,owner,episode]);
-  const exit = (dir:-1|1,velocity=0,dx=0) => {
-    if(!current() || flying.current)return;
+  const exit = (dir:-1|1,velocity=0,dx=0,token:typeof motion.current=null) => {
+    if(!current() || flying.current || token && motion.current!==token)return;
     flying.current=true;
-    const x=browseExitTranslationPx({dir,width:size.width,height:size.height,rotationDeg:browseDragRotationDeg(dx,size.width,reduced),currentX:dx});
-    Animated.timing(pose,{toValue:{x:reduced?0:x,y:0},duration:reduced?0:browseExitDurationMs(x-dx,velocity),useNativeDriver:true}).start(({finished})=>{
-      if(finished && current())advance();
+    const nowReduced=reducedRef.current;
+    const x=browseExitTranslationPx({dir,width:size.width,height:size.height,rotationDeg:browseDragRotationDeg(dx,size.width,nowReduced),currentX:dx});
+    Animated.timing(pose,{toValue:{x:nowReduced?0:x,y:0},duration:nowReduced?0:browseExitDurationMs(x-dx,velocity),useNativeDriver:true}).start(({finished})=>{
+      if(token && motion.current!==token)return;
+      if(finished && current()){
+        if(token && !reducedRef.current){const index=players.findIndex(p=>p.publicPlayerId===card);const next=players.slice(index+1).find(p=>!skipped.includes(p.publicPlayerId));if(next){entry.current={peer:next.publicPlayerId,episode,actorKey:authorityKey};entryOpacity.setValue(0);}}
+        advance();
+      }
+      if(token){motion.current=null;setHolding(false);}
       flying.current=false;
       if(current())pose.setValue({x:0,y:0});
     });
@@ -195,11 +212,11 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
   useEffect(()=>{if(!state.reading)setActionNotice(value=>value==='Проверяем доступность предложения…'?null:value);},[state.reading]);
   const requestStatus=requestFeedback(state);
   const requestTitle=!state.actor?'Войти, чтобы сыграть':state.command?.status==='unknown'?'Результат неизвестен':state.command?'Отправляем…':!self?'Проверить свой профиль':state.reading?'Проверяем…':!view?'Нужна проверка':view.capabilities.canSend?'Давай сыграем':view.relationship==='mutual'?'Вы оба хотите сыграть':view.relationship==='outgoing'?'Предложение отправлено':'Сейчас недоступно';
-  const action = (kind:'skip'|'request'|'withdraw',velocity=0,dx=0) => {
-    if(!current()){rightTrace('action:stale');return;}
-    if(blocked){rightTrace('action:blocked');return;}
-    if(flying.current){rightTrace('action:flying');return;}
-    if(!card){rightTrace('action:no_card');return;}
+  const action = (kind:'skip'|'request'|'withdraw',velocity=0,dx=0,fromGesture=false):boolean => {
+    if(!current()){rightTrace('action:stale');return false;}
+    if(blocked){rightTrace('action:blocked');return false;}
+    if(flying.current){rightTrace('action:flying');return false;}
+    if(!card){rightTrace('action:no_card');return false;}
     setActionNotice(null);
     if(kind==='request' || kind==='withdraw'){
       // Re-read the root owner: a second tap/swipe can arrive before React has rendered its reservation.
@@ -216,25 +233,34 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
         }
         if(!liveState.command)setActionNotice(reason);AccessibilityInfo.announceForAccessibility(reason);
       }
-      if(!liveState.actor){onLogin();return;}
-      if(liveState.command)return;
-      if(!self){onProfileRetry();return;}
-      if(reason)return;
+      if(!liveState.actor){onLogin();return false;}
+      if(liveState.command)return false;
+      if(!self){onProfileRetry();return false;}
+      if(reason)return false;
       if(kind==='request')rightTrace('action:eligible');
       // act synchronously reserves the immutable packet before any token/network await.
-      void owner.act(kind==='request'?'send':'withdraw',card,episode,self).then(receipt=>{
+      const pending=owner.act(kind==='request'?'send':'withdraw',card,episode,self);
+      const reserved=owner.getSnapshot().command;
+      const actor=liveState.actor;
+      const owns=fromGesture && kind==='request' && !!reserved && reserved.status==='sending' && reserved.packet.kind==='send' && reserved.packet.target===card && reserved.episode===episode && reserved.packet.actor.actorId===actor.actorId && reserved.packet.actor.sessionId===actor.sessionId && reserved.packet.actor.generation===actor.generation && current();
+      const token=owns && reserved ? {packet:reserved.packet,peer:card,episode,actorKey:authorityKey,dx,velocity} : null;
+      if(token){motion.current=token;setHolding(true);}
+      void pending.then(receipt=>{
         if(!current())return;
         const latest=owner.getSnapshot();
         setActionNotice(receipt || latest.command ? null : latest.notice ?? 'Предложение не отправлено. Проверьте доступность снова.');
-        if(receipt?.outcome==='outgoing')exit(1);
+        if(token && motion.current!==token)return;
+        if(receipt?.outcome==='outgoing')exit(1,token?.velocity ?? 0,token?.dx ?? 0,token);
+        else if(token){motion.current=null;setHolding(false);Animated.timing(pose,{toValue:{x:0,y:0},duration:reducedRef.current?0:PLAYER_BROWSE_RETURN_MS,useNativeDriver:true}).start();}
       });
-      return;
+      return !!token;
     }
-    exit(-1,velocity,dx);
+    motion.current=null;setHolding(false);
+    exit(-1,velocity,dx);return false;
   };
   const callbacks:PanResponderCallbacks = {
     onStartShouldSetPanResponder:(event:GestureResponderEvent)=>{
-      if(!blocked && !flying.current && current()){
+      if(!blocked && !flying.current && !motion.current && current()){
         gesture.current=new BrowseGesture(card!,episode,event.nativeEvent.timestamp);
         pose.stopAnimation();pose.setValue({x:0,y:0});
       }
@@ -263,14 +289,15 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
       else if(result==='none')rightTrace('release:none');
       else rightTrace('release:vertical');
       if(result==='skip')action('skip',velocity,g.dx);
-      else {
+      else if(result==='request'){
+        if(!action('request',velocity,g.dx,true))Animated.timing(pose,{toValue:{x:0,y:0},duration:reduced?0:PLAYER_BROWSE_RETURN_MS,useNativeDriver:true}).start();
+      } else {
         Animated.timing(pose,{toValue:{x:0,y:0},duration:reduced?0:PLAYER_BROWSE_RETURN_MS,useNativeDriver:true}).start();
-        if(result==='request')action('request');
-        else if(result==='vertical-up')vertical(true);
+        if(result==='vertical-up')vertical(true);
         else if(result==='vertical-down')vertical(false);
       }
     },
-    onPanResponderTerminate:()=>{rightTrace('release:terminate');setIntent(null);gesture.current?.cancel();gesture.current=null;pose.setValue({x:0,y:0});},
+    onPanResponderTerminate:()=>{rightTrace('release:terminate');if(!gesture.current)return;setIntent(null);gesture.current.cancel();gesture.current=null;pose.setValue({x:0,y:0});},
     onPanResponderTerminationRequest:()=>true,
   };
   // Keep RN's recognizer instance through reads/renders during a touch. Each callback
@@ -288,6 +315,7 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
   const reopenTutorial = () => {if(tutorialReady===actorKey)setTutorial(1);};
   const undo = () => {
     if(blocked || flying.current)return;
+    motion.current=null;setHolding(false);
     const id=skipped[skipped.length-1];
     if(id && players.some(p=>p.publicPlayerId===id)){setSkipped(skipped.slice(0,-1));setExhausted(false);owner.select(id,episode);}
   };
@@ -295,7 +323,7 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
   return <ScreenFrame>
     <View style={{flex:1,backgroundColor:colors.ink,paddingBottom:insets.bottom}}>
       {peer ? <>
-        <Animated.View key={card} {...handlers.panHandlers} style={{flex:1,minHeight:0,backgroundColor:colors.ink,overflow:'hidden',
+        <Animated.View key={card} {...handlers.panHandlers} style={{flex:1,minHeight:0,backgroundColor:colors.ink,overflow:'hidden',opacity:entryOpacity,
           transform:reduced?[]:[...pose.getTranslateTransform(),{rotate:pose.x.interpolate({inputRange:[-Math.max(1,size.width),0,Math.max(1,size.width)],outputRange:['-12deg','0deg','12deg'],extrapolate:'clamp'})}]}}
           onLayout={event=>setSize({width:event.nativeEvent.layout.width,height:event.nativeEvent.layout.height})}>
           {info===null ? <View style={{flex:1,minHeight:0}}>
@@ -372,6 +400,7 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
           {state.notice && <Label accessibilityLiveRegion="polite" style={{color:colors.card}}>{state.notice}</Label>}
           {state.command?.status==='unknown' && <PrimaryButton title="Проверить результат исходного запроса" onPress={()=>{void owner.reconcile();}} />}
         </ScrollView>
+      {holding && state.command && <View style={{position:'absolute',bottom:insets.bottom+8,left:16,right:16,backgroundColor:colors.ink,padding:8}}><Label accessibilityLiveRegion="polite" style={{color:colors.card,textAlign:'center'}}>{requestStatus}</Label></View>}
       </> : <ScrollView contentContainerStyle={{flexGrow:1,justifyContent:'center',padding:24,paddingTop:72,gap:16}}>
         <Label style={{color:colors.card}}>{[placeLabel,state.filters.name,state.filters.areaKey,state.filters.looking?'Ищу игру':'',state.filters.trainer?'Тренер':''].filter(Boolean).join(' · ')}</Label>
         {status==='loading' && <Label style={{color:colors.card}} accessibilityLiveRegion="polite">Загружаем игроков…</Label>}
