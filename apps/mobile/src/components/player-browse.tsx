@@ -368,14 +368,14 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
             </View>
             <Label accessibilityLiveRegion="polite" style={{color:colors.card,fontSize:12}}>Страница {info+1} / {infoLast+1}</Label>
           </View>}
-          {(requestStatus || actionNotice) && <View pointerEvents="none" style={{position:'absolute',top:64,left:16,right:16,backgroundColor:colors.ink,padding:8,borderRadius:8}}>
-            <Label accessibilityLiveRegion="polite" style={{color:colors.card}}>{state.command ? requestStatus : actionNotice ?? requestStatus}</Label>
-          </View>}
           {intent && <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
             style={{position:'absolute',top:'35%',alignSelf:'center',padding:18,borderRadius:20,borderWidth:2,borderColor:intent==='skip'?colors.card:colors.lime,backgroundColor:intent==='skip'?'#13221ADD':'#EAFFCDF0'}}>
             <Label style={{fontSize:24,lineHeight:32,fontWeight:'700',color:intent==='skip'?colors.card:colors.ink}}>{intent==='skip'?'← Пропустить':'Давай сыграем →'}</Label>
           </View>}
         </Animated.View>
+          {(requestStatus || actionNotice) && <View pointerEvents="none" style={{position:'absolute',top:64,left:16,right:16,backgroundColor:colors.ink,padding:8,borderRadius:8}}>
+            <Label accessibilityLiveRegion="polite" style={{color:colors.card}}>{state.command ? requestStatus : actionNotice ?? requestStatus}</Label>
+          </View>}
         {/* Fixed pager and action slots reserve their actual height before the cover grows. */}
         <ScrollView style={{flexGrow:0,maxHeight:'45%',backgroundColor:'#0f1c15'}} contentContainerStyle={{paddingHorizontal:12,paddingVertical:8,gap:8}}>
           <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8}}>
