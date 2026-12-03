@@ -1,3 +1,4 @@
+import type { ManagementSnapshot } from './game-management.ts';
 import type { Game } from '@gobadminton/contracts/game-types';
 import { ParticipationError, sameActor, type Actor, type ManagedGame } from './participation.ts';
 import { parseInvitation, type GameInvitation } from './messages.ts';
@@ -91,6 +92,7 @@ export type InvitationCreateBody = Readonly<{
 export type InvitationOrigin = Readonly<
   | { kind: 'direct'; conversationId: string; peerId: string }
   | { kind: 'new-contact'; peerId: string; viewGeneration: number }
+  | { kind: 'create-continuation'; peerId: string; token: string }
 >;
 
 export type InvitationCreatePacket = Readonly<{
@@ -114,6 +116,7 @@ export function sameInvitationOrigin(a: InvitationOrigin, b: InvitationOrigin): 
   if (a.kind !== b.kind || a.peerId !== b.peerId) return false;
   if (a.kind === 'direct' && b.kind === 'direct') return a.conversationId === b.conversationId;
   if (a.kind === 'new-contact' && b.kind === 'new-contact') return a.viewGeneration === b.viewGeneration;
+  if (a.kind === 'create-continuation' && b.kind === 'create-continuation') return a.token === b.token;
   return false;
 }
 
@@ -222,6 +225,7 @@ export class InvitationAuthoringCoordinator {
   private listeners = new Set<() => void>();
   private serial = 0;
   private surfaceSerial = 0;
+  private continuation: { token: string; peerId: string; actor: Actor; priorGameId: string | null; claimed: boolean; gameId: string | null } | null = null;
   private quarantine: {
     actorId: string;
     packet?: InvitationCreatePacket;
@@ -263,6 +267,7 @@ export class InvitationAuthoringCoordinator {
     if (actor && this.quarantine?.actorId !== actor.actorId) this.quarantine = null;
     const saved = actor ? this.quarantine : null;
     if (actor) this.quarantine = null;
+    this.continuation = null;
     this.serial++;
     this.surfaceSerial++;
     this.state = initial(actor ? Object.freeze({ ...actor }) : null);
@@ -280,6 +285,7 @@ export class InvitationAuthoringCoordinator {
 
   forget = () => {
     this.quarantine = null;
+    this.continuation = null;
     this.serial++;
     this.surfaceSerial++;
     this.state = initial();
@@ -289,9 +295,36 @@ export class InvitationAuthoringCoordinator {
   private originPermitted(origin: InvitationOrigin): boolean {
     if (!origin.peerId || this.port.isPeerHeld(origin.peerId)) return false;
     if (origin.kind === 'direct' && !origin.conversationId) return false;
+    if (origin.kind === 'create-continuation') return !!this.continuation && this.continuation.claimed && this.continuation.token === origin.token && this.continuation.peerId === origin.peerId && this.current(this.continuation.actor);
     if (this.port.mayInitialOrigin && !this.port.mayInitialOrigin(origin)) return false;
     return true;
   }
+
+  /** Transfer only an explicitly opened, currently authorized chooser to one create screen. */
+  beginCreateContinuation = (origin: InvitationOrigin, priorGameId: string | null): string | null => {
+    const actor=this.state.actor, surface=this.state.surface;
+    if (!actor || !surface || this.blocksMutations() || !sameInvitationOrigin(surface.origin,origin) || !this.originPermitted(origin) || origin.kind==='create-continuation') return null;
+    const token=this.random();
+    this.continuation={token,peerId:origin.peerId,actor:Object.freeze({...actor}),priorGameId,claimed:false,gameId:null};
+    return token;
+  };
+  claimCreateContinuation = (token: string): {origin: InvitationOrigin; priorGameId: string | null} | null => {
+    const c=this.continuation;
+    if (!c || c.claimed || c.token!==token || !this.current(c.actor) || this.port.isPeerHeld(c.peerId)) return null;
+    c.claimed=true;
+    return {origin:Object.freeze({kind:'create-continuation',peerId:c.peerId,token:c.token}),priorGameId:c.priorGameId};
+  };
+  bindContinuationGame = (token: string, snapshot: ManagementSnapshot): boolean => {
+    const c=this.continuation, game=snapshot.created, command=snapshot.command;
+    if (!c || !c.claimed || c.token!==token || !this.current(c.actor) || !sameActor(snapshot.actor,c.actor) || !game || game.status!=='published' || game.id===c.priorGameId || snapshot.creationReference?.id!==game.id || !command || command.status!=='settled' || command.packet.kind!=='publish' || command.packet.gameId!==game.id || !sameActor(command.packet.actor,c.actor) || this.port.isPeerHeld(c.peerId) || c.gameId && c.gameId!==game.id) return false;
+    c.gameId=game.id;
+    return true;
+  };
+  retireCreateContinuation = (token: string) => {
+    if (this.continuation?.token!==token) return;
+    if (this.state.surface?.origin.kind==='create-continuation' && this.state.surface.origin.token===token) this.close();
+    this.continuation=null;
+  };
 
   /**
    * Bind chooser to an authoritative origin (DM direct or directory new-contact).
@@ -307,6 +340,7 @@ export class InvitationAuthoringCoordinator {
       this.show({ notice: 'Приглашение сейчас недоступно для этого собеседника.' });
       return noop;
     }
+    if (origin.kind !== 'create-continuation' && this.continuation) this.continuation=null;
     const frozenOrigin = Object.freeze({ ...origin }) as InvitationOrigin;
     const surfaceGen = ++this.surfaceSerial;
     const surface: InvitationSurface = Object.freeze({ origin: frozenOrigin, surfaceGen });
@@ -419,6 +453,7 @@ export class InvitationAuthoringCoordinator {
       this.show({ notice: 'Приглашение сейчас недоступно для этого собеседника.' });
       return;
     }
+    if (surface.origin.kind==='create-continuation' && this.continuation?.gameId!==gameId) return;
     const listed = this.state.games.find(g => g.id === gameId);
     if (!listed || !isGameOpenForInvitation(listed, this.clock())) {
       this.show({ notice: 'Игра сейчас недоступна. Обновите список.' });

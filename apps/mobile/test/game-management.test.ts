@@ -1,3 +1,4 @@
+import { InvitationAuthoringCoordinator, type InvitationCreatePacket } from '../src/invitation-authoring.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -1324,4 +1325,22 @@ test('#522 FIX8: cover→publish awaits detail refresh and admits authoritative 
   const source = readFileSync(new URL('../src/game-management.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /currentGame !== game/);
   assert.match(source, /currentGame\.id !== game\.id/);
+});
+
+
+test('chooser → real create/publish receipt → same-peer new-game explicit invitation',async()=>{
+  const gameOwner=setup({game:async()=>({...g,status:'published',version:8})});const sent:InvitationCreatePacket[]=[];
+  const invitations=new InvitationAuthoringCoordinator({
+    managed:async()=>({items:[{...g,status:'published',version:8,management:{role:'owner',createdByMe:true}}],nextCursor:null}),
+    game:async()=>({...g,status:'published',version:8}),
+    send:async packet=>{sent.push(packet);return {id:'invite',gameId:packet.gameId,status:'pending',version:1,inviterPublicPlayerId:'owner',inviteePublicPlayerId:packet.peerId,expiresAt:null,participationId:null};},
+    isPeerHeld:()=>false,
+  },()=> 'continuation-key-0001',()=>now);
+  invitations.setActor(actor);const origin={kind:'direct' as const,conversationId:'dm',peerId:'synthetic-peer'};
+  invitations.openOrigin(origin);const token=invitations.beginCreateContinuation(origin,null);assert.ok(token);invitations.close();
+  const resumed=invitations.claimCreateContinuation(token);assert.ok(resumed);
+  await preview(gameOwner.owner);await gameOwner.owner.publishPreview();
+  const published=gameOwner.owner.getSnapshot();assert.equal(published.created?.status,'published');assert.equal(published.created?.id,g.id);assert.equal(sent.length,0);
+  assert.equal(invitations.bindContinuationGame(token,published),true);invitations.openOrigin(resumed.origin);await invitations.load();assert.equal(sent.length,0);
+  await invitations.invite(g.id);assert.equal(sent.length,1);assert.equal(sent[0]!.peerId,'synthetic-peer');assert.equal(sent[0]!.gameId,g.id);assert.equal(sent[0]!.body.expectedGameVersion,8);
 });

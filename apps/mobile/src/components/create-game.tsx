@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ComponentRef, ReactNode } from 'react';
 import { AppState, Image, Platform, ScrollView, useWindowDimensions, View } from 'react-native';
+import type { Pressable } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../auth.tsx';
@@ -24,6 +25,8 @@ import { NewVenuePanel } from './new-venue.tsx';
 import { GAME_PHOTO_SELECTION_COPY } from '../game-cover.ts';
 import type { AvatarDerivative } from '../profile-avatar.ts';
 import { GamePhotoSelection } from './game-photo-selection.tsx';
+import { InvitationChooser } from './invitation-chooser.tsx';
+import type { InvitationOrigin } from '../invitation-authoring.ts';
 
 export { GameField } from './create-game-controls.tsx';
 
@@ -36,7 +39,7 @@ function creationPhotoDataUri(bytes: Uint8Array, mime: string): string {
   return `data:${mime};base64,${globalThis.btoa(binary)}`;
 }
 
-export function CreateGame({ venueId }: { venueId?: string }) {
+export function CreateGame({ venueId, continuationToken }: { venueId?: string; continuationToken?: string }) {
   const auth = useAuth(), owner = auth.gameManagement, router = useRouter();
   const { preferences, hydrated } = usePreferences();
   const state = useSyncExternalStore(owner.subscribe, owner.getSnapshot, owner.getSnapshot);
@@ -44,6 +47,9 @@ export function CreateGame({ venueId }: { venueId?: string }) {
   const view = useRef(0);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const [selecting, setSelecting] = useState(false);
+  const [inviteContinuation,setInviteContinuation] = useState<{origin:InvitationOrigin;priorGameId:string|null}|null>(null);
+  const [inviteOpen,setInviteOpen] = useState(false);
+  const inviteFocus = useRef<ComponentRef<typeof Pressable> | null>(null);
   const [photoReady, setPhotoReady] = useState(true);
   const [hasConfirmedPhoto, setHasConfirmedPhoto] = useState(false);
   const [confirmedPreviewUri, setConfirmedPreviewUri] = useState<string | null>(null);
@@ -55,6 +61,9 @@ export function CreateGame({ venueId }: { venueId?: string }) {
   const newVenueState = useSyncExternalStore(newVenue.subscribe, newVenue.getSnapshot, newVenue.getSnapshot);
   useFocusEffect(useCallback(() => {
     if (!actor) return;
+    if (continuationToken && !venueId && AppState.currentState==='active') {
+      setInviteContinuation(nativeAuth.invitationAuthoring.claimCreateContinuation(continuationToken));setInviteOpen(false);
+    }
     view.current++;
     setSelecting(false);
     const release = owner.bindCreationView();
@@ -65,9 +74,12 @@ export function CreateGame({ venueId }: { venueId?: string }) {
       const active = next === 'active';
       owner.setCreationForeground(active);
       newVenue.setForeground(active);
+      if (!active && continuationToken) {nativeAuth.invitationAuthoring.retireCreateContinuation(continuationToken);setInviteContinuation(null);setInviteOpen(false);}
     });
     return () => {
       sub.remove();
+      if (continuationToken) nativeAuth.invitationAuthoring.retireCreateContinuation(continuationToken);
+      setInviteContinuation(null);setInviteOpen(false);
       release();
       releaseNewVenue();
       view.current++;
@@ -76,7 +88,7 @@ export function CreateGame({ venueId }: { venueId?: string }) {
       setConfirmedPreviewUri(null);
       setPhotoReady(true);
     };
-  }, [owner, actor?.actorId, actor?.sessionId, actor?.generation]));
+  }, [owner, continuationToken, venueId, actor?.actorId, actor?.sessionId, actor?.generation]));
   const [selectedIntent, setSelected] = useState<string | null>(null), [attemptedIntent, setAttempted] = useState<string | null>(null);
   const selectionKey = `${venueId}:${actor?.actorId}:${actor?.sessionId}:${actor?.generation}`;
   const selected = selectedIntent === selectionKey, attempted = attemptedIntent === selectionKey;
@@ -214,6 +226,11 @@ export function CreateGame({ venueId }: { venueId?: string }) {
       <ManagedTerms game={state.created} />
       <Label>{state.created.activityKind === 'regular' ? 'Создатель обычной игры занимает место по правилам сервиса.' : 'Тренер не занимает место участника автоматически.'}</Label>
       <ManagementCommand />
+      {state.created.status === 'published' && inviteContinuation && state.created.id !== inviteContinuation.priorGameId && state.creationReference?.id === state.created.id && <>
+        <Label>Вернитесь к приглашению: отправьте его выбранному игроку в только что созданную игру.</Label>
+        <OutlineButton title="Пригласить выбранного игрока" onPress={() => {if(continuationToken && nativeAuth.invitationAuthoring.bindContinuationGame(continuationToken,owner.getSnapshot())) setInviteOpen(true);}} />
+        <InvitationChooser origin={inviteContinuation.origin} visible={inviteOpen} onClose={() => setInviteOpen(false)} returnFocusRef={inviteFocus} preferredGameId={state.created.id} />
+      </>}
       {state.created.status === 'draft' && !blocked && !owner.creationCoverBlocksPublish(state.created.id) && <PrimaryButton title="Опубликовать черновик"
         onPress={() => {
           if (owner.creationCoverBlocksPublish(state.created!.id)) return;
@@ -226,6 +243,8 @@ export function CreateGame({ venueId }: { venueId?: string }) {
         setHasConfirmedPhoto(false);
         setConfirmedPreviewUri(null);
         setPhotoReady(true);
+        if (continuationToken) nativeAuth.invitationAuthoring.retireCreateContinuation(continuationToken);
+        setInviteContinuation(null);setInviteOpen(false);
         void owner.newCreation(contextCity);
       }} />}
       <TextButton title="Открыть сводку" onPress={() => router.push({ pathname: '/games/manage/[id]', params: { id: state.created!.id } })} />

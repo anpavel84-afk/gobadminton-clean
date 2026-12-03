@@ -333,6 +333,7 @@ export class AuthCoordinator {
       isPeerHeld: peerId => this.messages.isPeerSafetyHeld(peerId),
       mayInitialOrigin: origin => {
         if (origin.kind === 'direct') return true;
+        if (origin.kind === 'create-continuation') return false;
         const contact = this.contact.getSnapshot();
         return this.contact.mayInviteFromDirectory(origin.peerId, contact.actor, origin.viewGeneration);
       },
