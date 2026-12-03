@@ -97,7 +97,7 @@ export function parsePage(value: unknown): GamePage {
 export type PublicApi = ReturnType<typeof createPublicApi>;
 export function createPublicApi(fetcher: typeof fetch = fetch, now: () => number = Date.now) {
   // No arbitrary URL, method, headers, body, cookies or account configuration is accepted.
-  async function get(path: string, signal?: AbortSignal): Promise<unknown> {
+  async function get(path: string, signal?: AbortSignal, noStore = false): Promise<unknown> {
     const controller = new AbortController();
     const cancel = () => controller.abort();
     if (signal?.aborted) cancel();
@@ -106,7 +106,7 @@ export function createPublicApi(fetcher: typeof fetch = fetch, now: () => number
     try {
       const response = await fetcher(`${API_ORIGIN}/v1${path}`, {
         method: 'GET', headers: { Accept: 'application/json' }, credentials: 'omit',
-        redirect: 'error', signal: controller.signal,
+        redirect: 'error', signal: controller.signal, ...(noStore ? {cache:'no-store' as const} : {}),
       });
       if (response.status === 404 || response.status === 410 || response.status === 204) throw new PublicApiError('unavailable', response.status);
       if (!response.ok) throw new PublicApiError('server', response.status);
@@ -124,6 +124,7 @@ export function createPublicApi(fetcher: typeof fetch = fetch, now: () => number
   return {
     communitySummary: (venueId: string, signal?: AbortSignal) =>
       get(`/venue-community-summaries?venueIds=${communityId(venueId)}`, signal),
+    communityDetail: (commentId: string, signal?: AbortSignal) => get(`/comments/${communityId(commentId)}`, signal, true),
     communityComments: (query: CommunityQuery) => get(commentsPath(query)).catch(error => {
       if (error instanceof PublicApiError && error.kind === 'unavailable') throw new CommunityError('private', error.status);
       throw error;

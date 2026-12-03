@@ -656,3 +656,7 @@ Accepted web offers staged photos on replies. Native reply composers now use the
 ## V-05 · Compact venue rating row (#522 PARTIAL)
 
 The native rating group uses a 2 dp gap so five 48 dp minimum targets fit the observed 250 dp card content width. Each target remains a separate radio; selecting does not submit, and existing eligibility and explicit-submit checks remain. Wrapping stays available for larger content. Source checks cover the layout constraints; independent QA, a new binary and compact/large-font device rendering remain pending. Web comparison is source-based; no signed-in compact web capture is claimed.
+
+## V-06 · Community photo viewer (#522 PARTIAL)
+
+An explicit thumbnail press opens the selected community photo in a local viewer after the current comment-detail projection validates the exact revision and photo. Guest reads omit credentials; signed-in reads are actor/session-bound and never retry as guest. Selection, venue and actor changes retire prior detail; a changed or unavailable source clears media and credit until explicit refresh. Previous/next, close/back, live-origin focus and an explicit revalidated read-only publication card preserve the existing gallery and comment write ownership. Source pending independent QA, CI, binary and device verification; #522 remains open.
