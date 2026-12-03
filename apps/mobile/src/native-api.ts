@@ -287,6 +287,7 @@ export function createNativeApi(fetcher: typeof fetch = fetch) {
   return {
     communityOwn: (access: string, venueId: string) => communityRequest(`/venues/${communityId(venueId)}/community-rating/me`, access),
     communityComments: (access: string, query: CommunityQuery) => communityRequest(commentsPath(query), access),
+    communityDetail: (access: string, commentId: string) => communityRequest(`/comments/${communityId(commentId)}`, access),
     communityMutation: (access: string, packet: CommunityPacket) => { const wire = communityWire(packet); return communityRequest(wire.path, access, packet); },
     gameComments: (access: string, query: GameCommentQuery) => communityRequest(gameCommentsPath(query), access),
     gameCommentMutation: (access: string, packet: GameCommentPacket) => {

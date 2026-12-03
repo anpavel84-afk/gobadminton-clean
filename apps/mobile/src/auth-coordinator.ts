@@ -565,6 +565,7 @@ export class AuthCoordinator {
   /** Closed venue-only ports use the same actor/session/generation gate as participation. */
   communityOwn = (venueId: string, actor: Actor) => this.participationRead(access => this.deps.api.communityOwn(access, venueId), actor);
   communityComments = (query: CommunityQuery, actor: Actor) => this.participationRead(access => this.deps.api.communityComments(access, query), actor);
+  communityDetail = (commentId: string, actor: Actor) => this.participationRead(access => this.deps.api.communityDetail(access, commentId), actor);
   communityMutation = (packet: CommunityPacket, permit: () => boolean) => this.participationRead(access => {
     if (!permit()) throw new ParticipationError('stale');
     return this.deps.api.communityMutation(access, packet);
