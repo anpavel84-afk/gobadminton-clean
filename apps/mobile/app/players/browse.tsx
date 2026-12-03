@@ -48,7 +48,7 @@ export default function BrowsePlayers() {
     } else if (detail.id === ownId && detail.status === 'error') setSelfMedia(null);
   }, [scope, ownId, own?.displayName, catalog.detail]);
   const close = () => { owner.exit(); if (router.canGoBack()) router.back(); else router.replace('/players'); };
-  return <PlayerBrowse owner={owner} state={state} self={self} focused={focused} placeLabel={placeLabel} cities={cities.state.data ?? []}
+  return <PlayerBrowse owner={owner} state={state} self={self} focused={focused} guest={auth.status === 'guest'} placeLabel={placeLabel} cities={cities.state.data ?? []}
     status={list?.status ?? (scope ? 'loading' : auth.status === 'signing-in' ? 'ready' : 'error')}
     loadingMore={list?.loadingMore ?? false} moreError={!!list?.moreError}
     onRetry={() => {void auth.players.loadList(state.filters);}}
