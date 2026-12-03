@@ -342,14 +342,12 @@ export default function Players() {
         </View>}
         <View style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 12, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 4, gap: 10 }}>
           <DiscoveryIcon name="search" /><View style={{ flex: 1, minWidth: 0 }}>
-            <Label style={{ fontSize: 11, lineHeight: 16, color: colors.secondary }}>Поиск игрока</Label>
             <TextInput accessibilityLabel="Имя игрока" placeholder="Найти игрока" placeholderTextColor={colors.secondary} value={name} maxLength={80} onChangeText={setName}
               clearButtonMode="while-editing" returnKeyType={Platform.OS === 'ios' ? 'search' : undefined}
               style={{ minHeight: 48, fontFamily: 'Onest', fontSize: 14, color: colors.ink, paddingVertical: 4 }} />
           </View>
         </View>
         <View style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 4 }}>
-          <Label style={{ fontSize: 11, lineHeight: 16, color: colors.secondary }}>Район / метро</Label>
           <TextInput accessibilityLabel="Район / метро" placeholder="Район / метро" placeholderTextColor={colors.secondary} value={areaKey} maxLength={64} onChangeText={setAreaKey}
             clearButtonMode={Platform.OS === 'ios' ? 'while-editing' : undefined}
             returnKeyType={Platform.OS === 'ios' ? 'search' : undefined}

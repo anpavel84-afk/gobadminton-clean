@@ -466,3 +466,14 @@ test('#522 player detail mounts role lanes only inside loaded peer gate, before 
   assert.match(gated, /<PlayerRoleReputation/);
   assert.doesNotMatch(detail.slice(detail.indexOf('return <Page'), detail.indexOf('detail?.data ?')), /<PlayerRoleReputation/);
 });
+
+test('Players search and area retain accessible controls without duplicate visible labels', () => {
+  const source=readFileSync(new URL('../app/players/index.tsx',import.meta.url),'utf8');
+  const search=source.slice(source.indexOf('<DiscoveryIcon name="search"'),source.indexOf('<View style={{ flexDirection: \'row\', flexWrap: \'wrap\', gap: 8 }}>',source.indexOf('<DiscoveryIcon name="search"')));
+  assert.doesNotMatch(search,/<Label[^>]*>Поиск игрока<\/Label>/);
+  assert.doesNotMatch(search,/<Label[^>]*>Район \/ метро<\/Label>/);
+  assert.match(search,/accessibilityLabel="Имя игрока" placeholder="Найти игрока" placeholderTextColor=\{colors.secondary\} value=\{name\}/);
+  assert.match(search,/accessibilityLabel="Район \/ метро" placeholder="Район \/ метро" placeholderTextColor=\{colors.secondary\} value=\{areaKey\}/);
+  assert.equal((search.match(/minHeight: 48/g)??[]).length,2);
+  assert.match(search,/onChangeText=\{setName\}/);assert.match(search,/onChangeText=\{setAreaKey\}/);
+});

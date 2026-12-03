@@ -1197,8 +1197,9 @@ test('mounted interest runtime → real AuthCoordinator → native API; Close/ba
 
 // Execute the actual component's hook/event body. React Native layout/animation are host stubs;
 // auth, packet owner, closed ports, HTTP parsing and business results are the real source.
-async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:boolean;tutorial?:boolean;profileMissing?:boolean}={}) {
+async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:boolean;tutorial?:boolean;profileMissing?:boolean;trace?:boolean}={}) {
   const pure=await import('../src/player-browse.ts');
+  const trace=await import('../src/right-gesture-trace.ts');
   const source=readFileSync(new URL('../src/components/player-browse.tsx',import.meta.url),'utf8');
   const body=source.slice(source.indexOf('export function PlayerBrowse('),source.indexOf('  return <ScreenFrame>')).replace('export function','function')+
     '  return {handlers,action,vertical,undo,finishTutorial,setSize,info,tutorial,blocked,card,view,intent,reopenTutorial,requestStatus,requestTitle,actionNotice};\n}';
@@ -1218,7 +1219,7 @@ async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:
   };
   class ValueXY { x={interpolate:()=>0};setValue(){}stopAnimation(){}getTranslateTransform(){return [];} }
   const renderBody=runInNewContext(`(${stripTypeScriptTypes(body)})`,{
-    ...pure,useState,useRef,useEffect:effect,useLayoutEffect:effect,useRouter:()=>({push:()=>{throw Error('Unexpected navigation');}}),
+    ...pure,...trace,Constants:{expoConfig:{extra:{rightGestureTrace:options.trace===true},android:{package:'ru.gobadminton.mobile.dev'},slug:'gobadminton-mobile-dev'}},Platform:{OS:'android'},API_ORIGIN:'https://dev.gobadminton.ru',useState,useRef,useEffect:effect,useLayoutEffect:effect,useRouter:()=>({push:()=>{throw Error('Unexpected navigation');}}),
     useReduceMotion:()=>false,useSafeAreaInsets:()=>({bottom:16}),useWindowDimensions:()=>({height:780,width:360,fontScale:1}),playerMediaUrl:()=>null,
     findNodeHandle:()=>null,AccessibilityInfo:{announceForAccessibility:(line:string)=>announcements.push(line),setAccessibilityFocus:()=>{}},
     Animated:{ValueXY,timing:()=>({start:(done?:(result:{finished:boolean})=>void)=>done?.({finished:true})})},
@@ -3403,4 +3404,54 @@ test('#522 My Games recommendations owner is wired beside detail send coordinato
   assert.match(source, /this\.myGameRecommendations\.forget\(\)/);
   const api = readFileSync(new URL('../src/native-api.ts', import.meta.url), 'utf8');
   assert.match(api, /decideGameRecommendation:/);
+});
+
+test('DEV trace follows actual RIGHT callback and synchronous reservation without recording private data',async()=>{
+  const events:string[]=[];const globalHook=globalThis as typeof globalThis & {nativeLoggingHook?: (message:string,level:number)=>void};const prior=globalHook.nativeLoggingHook;
+  globalHook.nativeLoggingHook=(message,level)=>{assert.equal(level,1);events.push(message);};
+  const packets:PlayInterestPacket[]=[];
+  const owner=new PlayInterestCoordinator({read:async()=>({items:[{relationship:'none',interestId:null,version:null,capabilities:{canSend:true,canWithdraw:false}}]}),send:async packet=>{packets.push(packet);return interestReceipt;},random:()=> 'private-key'});
+  owner.setActor({actorId:'private-actor',sessionId:'private-session',generation:1});
+  const peer={publicPlayerId:'private-peer',displayName:'Private name',cityId:null,areaKey:null,level:null,bio:null,trainer:false,lookingForGame:true};
+  owner.stage({cityId:null,name:'',looking:false,trainer:false},{items:[peer],nextCursor:null});owner.enter();
+  const ui=await mountBrowseEvents(owner,{trace:true});
+  try {
+    await new Promise(done=>setImmediate(done));const card=ui.render();
+    card.handlers.onStartShouldSetPanResponder!({nativeEvent:{timestamp:500}});
+    card.handlers.onMoveShouldSetPanResponder!({nativeEvent:{timestamp:700}},{dx:20,dy:0});
+    card.handlers.onPanResponderRelease!({nativeEvent:{timestamp:701}},{dx:20,dy:0});
+    assert.equal(packets.length,0);
+    card.handlers.onStartShouldSetPanResponder!({nativeEvent:{timestamp:1000}});
+    card.handlers.onMoveShouldSetPanResponder!({nativeEvent:{timestamp:1080}},{dx:130,dy:0});
+    card.handlers.onPanResponderMove!({nativeEvent:{timestamp:1080}},{dx:130,dy:0});
+    card.handlers.onPanResponderRelease!({nativeEvent:{timestamp:1081}},{dx:130,dy:0});
+    await new Promise(done=>setImmediate(done));
+    assert.equal(packets.length,1);
+    assert.deepEqual(events,['GB_RIGHT_TRACE|ready','GB_RIGHT_TRACE|reason:travel','GB_RIGHT_TRACE|release:none','GB_RIGHT_TRACE|release:request','GB_RIGHT_TRACE|action:eligible','GB_RIGHT_TRACE|reserve:reserved','GB_RIGHT_TRACE|terminal:mutual']);
+    assert.ok(events.every(e=>/^GB_RIGHT_TRACE\|[a-z_:]+$/.test(e)));
+  } finally {ui.cleanup();if(prior)globalHook.nativeLoggingHook=prior;else delete globalHook.nativeLoggingHook;}
+});
+
+test('DEV trace is fail-closed and a throwing native hook never affects action',async()=>{
+  const {startRightTrace,rightTrace}=await import('../src/right-gesture-trace.ts');
+  const globalHook=globalThis as typeof globalThis & {nativeLoggingHook?: (message:string,level:number)=>void};const prior=globalHook.nativeLoggingHook;let emitted=0;
+  const valid={enabled:true,platform:'android',origin:'https://dev.gobadminton.ru',packageName:'ru.gobadminton.mobile.dev',slug:'gobadminton-mobile-dev'};
+  try {
+    globalHook.nativeLoggingHook=()=>{emitted++;};
+    for(const config of [{...valid,enabled:false},{...valid,platform:'ios'},{...valid,origin:'https://other.invalid'},{...valid,packageName:'other'},{...valid,slug:'other'},{...valid,packageName:undefined}]){const stop=startRightTrace(config);rightTrace('release:request');stop();}
+    assert.equal(emitted,0);
+    globalHook.nativeLoggingHook=()=>{throw new Error('native hook failure');};const stop=startRightTrace(valid);assert.doesNotThrow(()=>rightTrace('release:request'));stop();
+    delete globalHook.nativeLoggingHook;const missing=startRightTrace(valid);assert.doesNotThrow(()=>rightTrace('release:request'));missing();
+  } finally {if(prior)globalHook.nativeLoggingHook=prior;else delete globalHook.nativeLoggingHook;}
+});
+
+
+test('native trace hook failure cannot prevent an actual RIGHT reservation',async()=>{
+  const globalHook=globalThis as typeof globalThis & {nativeLoggingHook?: (message:string,level:number)=>void};const prior=globalHook.nativeLoggingHook;
+  globalHook.nativeLoggingHook=()=>{throw new Error('hook failure');};
+  const sent:PlayInterestPacket[]=[];const owner=new PlayInterestCoordinator({read:async()=>({items:[{relationship:'none',interestId:null,version:null,capabilities:{canSend:true,canWithdraw:false}}]}),send:async packet=>{sent.push(packet);return interestReceipt;},random:()=> 'key'});
+  owner.setActor({actorId:'actor',sessionId:'session',generation:1});const peer={publicPlayerId:'peer',displayName:'Тест',cityId:null,areaKey:null,level:null,bio:null,trainer:false,lookingForGame:true};
+  owner.stage({cityId:null,name:'',looking:false,trainer:false},{items:[peer],nextCursor:null});owner.enter();const ui=await mountBrowseEvents(owner,{trace:true});
+  try {await new Promise(done=>setImmediate(done));const card=ui.render();card.handlers.onStartShouldSetPanResponder!({nativeEvent:{timestamp:1000}});card.handlers.onMoveShouldSetPanResponder!({nativeEvent:{timestamp:1080}},{dx:130,dy:0});card.handlers.onPanResponderRelease!({nativeEvent:{timestamp:1081}},{dx:130,dy:0});await new Promise(done=>setImmediate(done));assert.equal(sent.length,1);}
+  finally {ui.cleanup();if(prior)globalHook.nativeLoggingHook=prior;else delete globalHook.nativeLoggingHook;}
 });

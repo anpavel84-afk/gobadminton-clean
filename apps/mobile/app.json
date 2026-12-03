@@ -50,7 +50,7 @@
           ]
         }
       ],
-      "versionCode": 79
+      "versionCode": 80
     },
     "plugins": [
       "expo-router",
@@ -110,6 +110,9 @@
         }
       ]
     ],
+    "extra": {
+      "rightGestureTrace": true
+    },
     "experiments": {
       "typedRoutes": false
     }
