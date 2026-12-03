@@ -356,7 +356,7 @@ export function useVenueCommentPhotoComposer(
     notice,
     readyIds: readyPhotoIds(items),
     checking: hasCheckingPhoto(items) || reading,
-    canSend: (text: string) => !reading && commentSendReady(text, items),
+    canSend: (text: string) => !reading && commentSendReady(text, itemsRef.current),
     takeReadyIds,
     add,
     retry,

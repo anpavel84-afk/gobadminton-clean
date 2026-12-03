@@ -15,13 +15,15 @@ import { useAuth } from '../auth.tsx';
 import { headerAvatarPresentation } from '../header-avatar.ts';
 import { CreateShape, DiscoveryArrow, DiscoveryIcon } from './discovery-icon.tsx';
 import { PublicApiError } from '../public-api.ts';
+import { nativeLabelAccessibility } from '../label-accessibility.ts';
 
 // Metro needs a literal require to bundle the native image asset.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const racketImage: ImageSourcePropType = require('../../assets/racket-v1.webp');
 
 export function Label({ style, ...props }: ComponentProps<typeof Text>) {
-  return <Text {...props} allowFontScaling={typography.allowFontScaling} style={[styles.text, style]} />;
+  const accessibility = nativeLabelAccessibility(props.accessibilityRole, props.accessibilityLiveRegion);
+  return <Text {...props} {...accessibility} allowFontScaling={typography.allowFontScaling} style={[styles.text, style]} />;
 }
 export function BrandLockup({ launch = false, light = false }: { launch?: boolean; light?: boolean }) {
   return <View accessible accessibilityRole="image" accessibilityLabel="GoBadminton" style={[styles.brand, launch && { flex: 1, alignSelf: 'center', justifyContent: 'center' }]}>
