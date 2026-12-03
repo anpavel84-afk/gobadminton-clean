@@ -245,7 +245,9 @@ test('#522 FIX8: create-view rebinds after auth/actor generation; crop boundary 
   assert.match(focus, /owner\.bindCreationView\(\)/);
   const dependencies = focus.match(/\},\s*\[([^\]]*)\]\)\);/);
   assert.ok(dependencies);
-  const names = new Set(dependencies[1].split(',').map((name) => name.trim()));
+  const dependencyList = dependencies[1];
+  assert.ok(typeof dependencyList === 'string');
+  const names = new Set(dependencyList.split(',').map((name) => name.trim()));
   for (const name of ['owner', 'actor?.actorId', 'actor?.sessionId', 'actor?.generation']) {
     assert.ok(names.has(name), `focus dependencies must include ${name}`);
   }
