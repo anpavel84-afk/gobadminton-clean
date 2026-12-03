@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
 import type { ComponentRef, ReactNode, Ref } from 'react';
 import { Image, Platform, Pressable, TextInput, View } from 'react-native';
 import { DiscoveryChip, DiscoverySheet, Label, styles } from './ui.tsx';
@@ -12,6 +13,7 @@ import {
   createGameDateOptions,
   createGameTimeSlots,
   durationChipSelected,
+  exactGameDate, exactGameTime, exactGameLocalValid,
 } from '../game-form.ts';
 import { discoveryDateLabel } from '../presentation.ts';
 
@@ -90,7 +92,7 @@ const VISIBILITY_OPTIONS: { value: CreationForm['visibility']; label: string }[]
   { value: 'unlisted', label: 'Только по ссылке' },
 ];
 
-export function CreateGameFormSections({ form, venues, trainer, timezone, coverUrl, onUpdate, onOpenCity, contactAlert = null, onContactAlertLayout, photoSlot = null, onAddVenue, newVenueSlot = null, newVenueOpen = false }: {
+export function CreateGameFormSections({ form, venues, trainer, timezone, coverUrl, onUpdate, onOpenCity, captureDateTimeEdit, contactAlert = null, onContactAlertLayout, photoSlot = null, onAddVenue, newVenueSlot = null, newVenueOpen = false }: {
   form: CreationForm;
   venues: Venue[];
   trainer: boolean;
@@ -98,6 +100,7 @@ export function CreateGameFormSections({ form, venues, trainer, timezone, coverU
   coverUrl?: string | null;
   onUpdate: (patch: Partial<CreationForm>) => void;
   onOpenCity: () => void;
+  captureDateTimeEdit: () => (() => boolean) | null;
   contactAlert?: string | null;
   onContactAlertLayout?: (anchor: ComponentRef<typeof View>) => void;
   /** Optional create-game photo selection (accepted-web GamePhotoSelection). */
@@ -118,6 +121,34 @@ export function CreateGameFormSections({ form, venues, trainer, timezone, coverU
   const [catalogueOpen, setCatalogueOpen] = useState(false);
   const [dateOpen, setDateOpen] = useState(false);
   const [timeOpen, setTimeOpen] = useState(false);
+  const editorLease = useRef<(() => boolean) | null>(null);
+  const [dateDraft, setDateDraft] = useState('');
+  const [hoursDraft, setHoursDraft] = useState('');
+  const [minutesDraft, setMinutesDraft] = useState('');
+  const [dateTimeError, setDateTimeError] = useState<string | null>(null);
+  const closeDateTime = () => { editorLease.current = null; setDateOpen(false); setTimeOpen(false); setDateTimeError(null); };
+  useFocusEffect(useCallback(() => () => { editorLease.current = null; setDateOpen(false); setTimeOpen(false); }, []));
+  useEffect(() => {
+    if ((dateOpen || timeOpen) && !editorLease.current?.()) closeDateTime();
+  }, [form, timezone, dateOpen, timeOpen]);
+  const openDateTime = (kind: 'date' | 'time') => {
+    const lease = captureDateTimeEdit();
+    if (!lease || !timezone) return;
+    editorLease.current = lease;
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(form.date);
+    setDateDraft(match ? `${match[3]}.${match[2]}.${match[1]}` : '');
+    const time = /^(\d{2}):(\d{2})$/.exec(form.time);
+    setHoursDraft(time?.[1] ?? ''); setMinutesDraft(time?.[2] ?? ''); setDateTimeError(null);
+    if (kind === 'date') setDateOpen(true); else setTimeOpen(true);
+  };
+  const applyDateTime = (kind: 'date' | 'time') => {
+    if (!editorLease.current?.()) { closeDateTime(); return; }
+    const date = kind === 'date' ? exactGameDate(dateDraft) : form.date;
+    const time = kind === 'time' ? exactGameTime(hoursDraft, minutesDraft) : form.time;
+    if (date === null || time === null) { setDateTimeError(kind === 'date' ? 'Введите корректную дату в формате ДД.ММ.ГГГГ.' : 'Введите часы от 00 до 23 и минуты от 00 до 59.'); return; }
+    if (!exactGameLocalValid(date, time, timezone)) { setDateTimeError('Это местное время недоступно в часовом поясе площадки. Выберите другое время.'); return; }
+    onUpdate(kind === 'date' ? { date } : { time }); closeDateTime();
+  };
   const [formatOpen, setFormatOpen] = useState(false);
   const [visibilityOpen, setVisibilityOpen] = useState(false);
   const [customDuration, setCustomDuration] = useState(() => durationChipSelected(form.duration, false) === 'custom');
@@ -179,7 +210,7 @@ export function CreateGameFormSections({ form, venues, trainer, timezone, coverU
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           <DiscoveryChip title="Сегодня" selected={dateChoice === 'today'} onPress={() => { if (dates) onUpdate({ date: dates.today }); }} />
           <DiscoveryChip title="Завтра" selected={dateChoice === 'tomorrow'} onPress={() => { if (dates) onUpdate({ date: dates.tomorrow }); }} />
-          <Pressable ref={dateTrigger} accessibilityRole="button" accessibilityState={{ selected: dateChoice === 'custom' }} onPress={() => setDateOpen(true)}
+          <Pressable ref={dateTrigger} accessibilityRole="button" accessibilityState={{ selected: dateChoice === 'custom' }} onPress={() => openDateTime('date')}
             style={({ pressed }) => [styles.chip, { backgroundColor: dateChoice === 'custom' ? colors.ink : pressed ? colors.paper : colors.card }]}>
             <Label style={{ fontSize: 14, lineHeight: 20, color: dateChoice === 'custom' ? colors.onPurple : colors.secondary }}>Выбрать дату</Label>
           </Pressable>
@@ -188,7 +219,7 @@ export function CreateGameFormSections({ form, venues, trainer, timezone, coverU
       </View>
       <View style={{ gap: 8 }}>
         <Label style={{ textAlign: 'left' }}>Время начала</Label>
-        <Pressable ref={timeTrigger} accessibilityRole="button" accessibilityLabel="Время начала" onPress={() => setTimeOpen(true)}
+        <Pressable ref={timeTrigger} accessibilityRole="button" accessibilityLabel="Время начала" onPress={() => openDateTime('time')}
           style={({ pressed }) => ({ minHeight: 48, borderRadius: 12, borderWidth: 1, borderColor: colors.lineDark, padding: 12, backgroundColor: pressed ? colors.paper : colors.card })}>
           <Label style={{ textAlign: 'left' }}>{form.time || 'Выберите время'}</Label>
         </Pressable>
@@ -269,14 +300,27 @@ export function CreateGameFormSections({ form, venues, trainer, timezone, coverU
         <Label style={{ textAlign: 'left', color: colors.secondary, fontSize: 14, lineHeight: 20 }}>{v.address}</Label>
       </Pressable>)}
     </DiscoverySheet>
-    <DiscoverySheet visible={dateOpen} title="Выбрать дату" onClose={() => setDateOpen(false)} returnFocusRef={dateTrigger}>
+    <DiscoverySheet visible={dateOpen} title="Выбрать дату" onClose={closeDateTime} returnFocusRef={dateTrigger} keyboardAvoiding>
+      <GameField label="Точная дата · ДД.ММ.ГГГГ" value={dateDraft} onChange={value => { setDateDraft(value); setDateTimeError(null); }} maxLength={10} />
+      {dateTimeError && <Label accessibilityRole="alert" style={{ textAlign: 'left', color: colors.secondary }}>{dateTimeError}</Label>}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        <OutlineButton title="Отмена" onPress={closeDateTime} />
+        <OutlineButton title="Применить дату" onPress={() => applyDateTime('date')} />
+      </View>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {(dates?.days ?? []).map(day => <DiscoveryChip key={day} title={discoveryDateLabel(day)} selected={form.date === day}
-          onPress={() => { onUpdate({ date: day }); setDateOpen(false); }} />)}
+          onPress={() => { if (editorLease.current?.()) onUpdate({ date: day }); closeDateTime(); }} />)}
       </View>
     </DiscoverySheet>
-    <DiscoverySheet visible={timeOpen} title="Время начала" onClose={() => setTimeOpen(false)} returnFocusRef={timeTrigger}>
-      {createGameTimeSlots().map(slot => <Pressable key={slot} accessibilityRole="button" onPress={() => { onUpdate({ time: slot }); setTimeOpen(false); }}
+    <DiscoverySheet visible={timeOpen} title="Время начала" onClose={closeDateTime} returnFocusRef={timeTrigger} keyboardAvoiding>
+      <GameField label="Часы · 00–23" value={hoursDraft} onChange={value => { setHoursDraft(value); setDateTimeError(null); }} numeric maxLength={2} />
+      <GameField label="Минуты · 00–59" value={minutesDraft} onChange={value => { setMinutesDraft(value); setDateTimeError(null); }} numeric maxLength={2} />
+      {dateTimeError && <Label accessibilityRole="alert" style={{ textAlign: 'left', color: colors.secondary }}>{dateTimeError}</Label>}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        <OutlineButton title="Отмена" onPress={closeDateTime} />
+        <OutlineButton title="Применить время" onPress={() => applyDateTime('time')} />
+      </View>
+      {createGameTimeSlots().map(slot => <Pressable key={slot} accessibilityRole="button" onPress={() => { if (editorLease.current?.()) onUpdate({ time: slot }); closeDateTime(); }}
         style={({ pressed }) => [{ minHeight: 44, justifyContent: 'center' }, pressed && { backgroundColor: colors.paper }]}>
         <Label style={{ textAlign: 'left', fontWeight: form.time === slot ? '700' : '500' }}>{`${form.time === slot ? '✓ ' : ''}${slot}`}</Label>
       </Pressable>)}
