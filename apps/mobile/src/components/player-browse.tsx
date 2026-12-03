@@ -46,18 +46,20 @@ export function PlayerBrowse({owner,state,self,focused,guest,placeLabel,cities=[
   const [excluded,setExcluded] = useState<string[]>([]);
   const players = ordinaryBrowsePlayers(state.page?.items ?? [], self?.publicPlayerId).filter(p=>!excluded.includes(p.publicPlayerId));
   const [skipped,setSkipped] = useState<string[]>([]), [exhausted,setExhausted] = useState(false);
-  const selected = players.find(p=>p.publicPlayerId===state.selected) ?? players[0];
+  const availablePlayers = players.filter(p=>!skipped.includes(p.publicPlayerId));
+  const selected = availablePlayers.find(p=>p.publicPlayerId===state.selected) ?? availablePlayers[0];
   const candidate = exhausted ? undefined : selected;
   const admission = guest ? 'eligible' : finderAdmission(candidate ? state.states.get(candidate.publicPlayerId) : undefined);
+  const flying = useRef(false);
   const confirmationKey = JSON.stringify([candidate?.publicPlayerId,state.actor?.actorId,state.actor?.sessionId,state.actor?.generation,state.episode]);
   const confirmedCard = useRef<string|null>(null);
   if (!guest && state.actor && candidate && admission==='eligible') confirmedCard.current=confirmationKey;
-  const peer = candidate && (guest || !!state.actor && (admission==='eligible' || admission==='checking' && confirmedCard.current===confirmationKey)) ? candidate : undefined;
+  const peer = candidate && (guest || !!state.actor && (admission==='eligible' || confirmedCard.current===confirmationKey && (admission==='checking' || flying.current))) ? candidate : undefined;
   const [info,setInfo] = useState<number|null>(null), [tutorial,setTutorial] = useState<0|1|2>(0);
   const [tutorialReady,setTutorialReady] = useState<string|null>(null);
   const [size,setSize] = useState({width:0,height:0});
   const [pose] = useState(()=>new Animated.ValueXY());
-  const gesture = useRef<BrowseGesture|null>(null), flying = useRef(false), closeFocus = useRef<ComponentRef<typeof View>>(null);
+  const gesture = useRef<BrowseGesture|null>(null), closeFocus = useRef<ComponentRef<typeof View>>(null);
   const live = useRef({peer:peer?.publicPlayerId,episode:state.episode,focused});
   live.current={peer:peer?.publicPlayerId,episode:state.episode,focused};
   const actorKey = tutorialStorageKey(state.actor?.actorId ?? null);
@@ -141,8 +143,8 @@ export function PlayerBrowse({owner,state,self,focused,guest,placeLabel,cities=[
     if(tutorialReady===actorKey && tutorial)AccessibilityInfo.announceForAccessibility(tutorial===1?'Свайп влево — пропустить':'Свайп вправо — давай сыграем');
   }, [tutorialReady,actorKey,tutorial]);
   useEffect(() => {
-    if(players[0] && !players.some(p=>p.publicPlayerId===state.selected))owner.select(players[0].publicPlayerId);
-  }, [owner,state.selected,self?.publicPlayerId,players[0]?.publicPlayerId]);
+    if(availablePlayers[0] && !availablePlayers.some(p=>p.publicPlayerId===state.selected))owner.select(availablePlayers[0].publicPlayerId);
+  }, [owner,state.selected,self?.publicPlayerId,availablePlayers[0]?.publicPlayerId]);
   useEffect(() => {
     if(focused && state.actor && state.foreground && card && !state.command && !state.match)void owner.refresh([card]);
   }, [owner,focused,state.actor,state.foreground,card,episode,state.command?.status,!!state.match]);
@@ -181,7 +183,10 @@ export function PlayerBrowse({owner,state,self,focused,guest,placeLabel,cities=[
     Animated.timing(pose,{toValue:{x:reduced?0:x,y:0},duration:reduced?0:browseExitDurationMs(x-dx,velocity),useNativeDriver:true}).start(({finished})=>{
       if(finished && current())advance();
       flying.current=false;
-      if(current())pose.setValue({x:0,y:0});
+      if(current()){
+        pose.setValue({x:0,y:0});
+        if(!finished && card && finderAdmission(owner.getSnapshot().states.get(card))==='excluded') setExcluded(old=>old.includes(card) ? old : [...old,card]);
+      }
     });
   };
   const requestFeedback = (snapshot:BrowseSnapshot,kind:'request'|'withdraw'='request'):string|null => {

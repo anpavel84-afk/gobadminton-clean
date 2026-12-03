@@ -1197,14 +1197,14 @@ test('mounted interest runtime → real AuthCoordinator → native API; Close/ba
 
 // Execute the actual component's hook/event body. React Native layout/animation are host stubs;
 // auth, packet owner, closed ports, HTTP parsing and business results are the real source.
-async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:boolean;tutorial?:boolean;profileMissing?:boolean}={}) {
+async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:boolean;tutorial?:boolean;profileMissing?:boolean;delayedAnimation?:boolean}={}) {
   const pure=await import('../src/player-browse.ts');
   const source=readFileSync(new URL('../src/components/player-browse.tsx',import.meta.url),'utf8');
   const body=source.slice(source.indexOf('export function PlayerBrowse('),source.indexOf('  return <ScreenFrame>')).replace('export function','function')+
     '  return {handlers,action,vertical,undo,finishTutorial,setSize,info,tutorial,blocked,card,peer,admission,intent,reopenTutorial,requestStatus,requestTitle};\n}';
   const cells:unknown[]=[],effects:{deps:unknown[];cleanup?:()=>void}[]=[];
   const jobs:(()=>void)[]=[],writes:{key:string;value:string}[]=[],details:string[]=[];
-  const announcements:string[]=[];
+  const announcements:string[]=[];const animations:((result:{finished:boolean})=>void)[]=[];
   let cursor=0,login=0,close=0,profileRetries=0,back:(()=>boolean)|undefined;
   const useState=(init:unknown)=>{
     const n=cursor++;if(!(n in cells))cells[n]=typeof init==='function'?(init as ()=>unknown)():init;
@@ -1221,7 +1221,7 @@ async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:
     ...pure,finderAdmission,useState,useRef,useEffect:effect,useLayoutEffect:effect,useRouter:()=>({push:()=>{throw Error('Unexpected navigation');}}),
     useReduceMotion:()=>false,useSafeAreaInsets:()=>({bottom:16}),useWindowDimensions:()=>({height:780,width:360,fontScale:1}),playerMediaUrl:()=>null,
     findNodeHandle:()=>null,AccessibilityInfo:{announceForAccessibility:(line:string)=>announcements.push(line),setAccessibilityFocus:()=>{}},
-    Animated:{ValueXY,timing:()=>({start:(done?:(result:{finished:boolean})=>void)=>done?.({finished:true})})},
+    Animated:{ValueXY,timing:()=>({start:(done?:(result:{finished:boolean})=>void)=>{if(done){if(options.delayedAnimation)animations.push(done);else done({finished:true});}}})},
     PanResponder:{create:(value:unknown)=>value},
     BackHandler:{addEventListener:(_name:string,fn:()=>boolean)=>{back=fn;return {remove:()=>{back=undefined;}};}},
     AsyncStorage:{getItem:async()=>options.tutorial?null:'complete',setItem:async(key:string,value:string)=>{writes.push({key,value});}},
@@ -1236,7 +1236,7 @@ async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:
   };
   let value=render();await new Promise(done=>setImmediate(done));value=render();
   value.setSize({width:360,height:500});value=render();
-  return {render,writes,details,announcements,profileRetries:()=>profileRetries,login:()=>login,close:()=>close,back:()=>back!(),
+  return {render,writes,details,announcements,finishAnimations:()=>{animations.splice(0).forEach(done=>done({finished:true}));},profileRetries:()=>profileRetries,login:()=>login,close:()=>close,back:()=>back!(),
     cleanup:()=>effects.forEach(e=>e.cleanup?.())};
 }
 test('real component gesture and button → mounted root owner → closed auth ports → native API; stale card cannot send',async()=>{
@@ -1370,6 +1370,38 @@ test('Finder excludes confirmed outgoing and mutual, admits only a confirmed new
   owner.catalog({items:[player('old'),player('paired'),player('new'),player('later')],nextCursor:null});
   for(let i=0;i<4;i++){ui.render();await new Promise(done=>setImmediate(done));}
   card=ui.render();assert.equal(card.card,'later');assert.equal(card.admission,'eligible');assert.equal(sends,0);ui.cleanup();
+});
+
+test('Finder preserves skip across an excluded next peer and explicit undo restores it',async()=>{
+  const actor={actorId:'finder-actor',sessionId:'finder-session',generation:1};
+  const none={relationship:'none',interestId:null,version:null,capabilities:{canSend:true,canWithdraw:false}};
+  const sent={relationship:'outgoing',interestId:'10000000-0000-4000-8000-000000000001',version:'1',capabilities:{canSend:false,canWithdraw:true}};
+  const views:Record<string,unknown>={first:none,excluded:sent,next:none};const reads:string[]=[];let sends=0;
+  const owner=new PlayInterestCoordinator({read:async ids=>{reads.push(ids[0]!);return {items:ids.map(id=>views[id])};},send:async()=>{sends++;throw Error('unexpected');},random:()=> 'key'});
+  const player=(publicPlayerId:string)=>({publicPlayerId,displayName:publicPlayerId,cityId:null,areaKey:null,level:null,bio:null,trainer:false,lookingForGame:true});
+  owner.setActor(actor);owner.stage({cityId:null,name:'',looking:false,trainer:false},{items:[player('first'),player('excluded'),player('next')],nextCursor:null});owner.enter();
+  const ui=await mountBrowseEvents(owner);for(let i=0;i<4;i++){ui.render();await new Promise(done=>setImmediate(done));}
+  assert.equal(ui.render().card,'first');ui.render().action('skip');
+  for(let i=0;i<8;i++){ui.render();await new Promise(done=>setImmediate(done));}
+  assert.equal(ui.render().card,'next');assert.deepEqual(reads.slice(0,3),['first','excluded','next']);assert.equal(sends,0);
+  ui.render().undo();for(let i=0;i<3;i++){ui.render();await new Promise(done=>setImmediate(done));}
+  assert.equal(ui.render().card,'first');assert.equal(sends,0);ui.cleanup();
+});
+
+test('Finder keeps a successful card through exit when its outgoing refresh arrives during animation',async()=>{
+  const actor={actorId:'finder-actor',sessionId:'finder-session',generation:1};
+  const none={relationship:'none',interestId:null,version:null,capabilities:{canSend:true,canWithdraw:false}};
+  const sent={relationship:'outgoing',interestId:'10000000-0000-4000-8000-000000000001',version:'1',capabilities:{canSend:false,canWithdraw:true}};
+  let settled=false,sends=0;const gate=deferred<unknown>();
+  const owner=new PlayInterestCoordinator({read:async ids=>({items:ids.map(id=>id==='first' && settled?sent:none)}),send:async()=>{sends++;return gate.promise;},random:()=> 'key'});
+  const player=(publicPlayerId:string)=>({publicPlayerId,displayName:publicPlayerId,cityId:null,areaKey:null,level:null,bio:null,trainer:false,lookingForGame:true});
+  owner.setActor(actor);owner.stage({cityId:null,name:'',looking:false,trainer:false},{items:[player('first'),player('next')],nextCursor:null});owner.enter();
+  const ui=await mountBrowseEvents(owner,{delayedAnimation:true});for(let i=0;i<4;i++){ui.render();await new Promise(done=>setImmediate(done));}
+  ui.render().action('request');ui.render();assert.equal(owner.getSnapshot().command?.status,'sending');assert.equal(ui.render().card,'first');
+  settled=true;gate.resolve({...interestReceipt,outcome:'outgoing'});await new Promise(done=>setImmediate(done));ui.render();await new Promise(done=>setImmediate(done));
+  assert.ok(ui.render().peer,'card remains mounted until successful exit settles');ui.finishAnimations();
+  for(let i=0;i<4;i++){ui.render();await new Promise(done=>setImmediate(done));}
+  assert.equal(ui.render().card,'next');assert.equal(sends,1);ui.cleanup();
 });
 
 test('Finder read failure keeps candidate hidden and explicit retry checks the same candidate without sending',async()=>{
