@@ -10,7 +10,7 @@ import {
   nextInvitationEligibilityBoundary,
   type InvitationOrigin,
 } from '../invitation-authoring.ts';
-import type { ManagedGame } from '../participation.ts';
+import { sameActor, type ManagedGame } from '../participation.ts';
 import { colors } from '../theme.ts';
 import { DiscoverySheet, Label, OutlineButton, PrimaryButton, TextButton, styles } from './ui.tsx';
 
@@ -20,11 +20,13 @@ export function InvitationChooser({
   visible,
   onClose,
   returnFocusRef,
+  preferredGameId,
 }: {
   origin: InvitationOrigin;
   visible: boolean;
   onClose: () => void;
   returnFocusRef: RefObject<ComponentRef<typeof Pressable> | null>;
+  preferredGameId?: string;
 }) {
   const owner = nativeAuth.invitationAuthoring;
   const state = useSyncExternalStore(owner.subscribe, owner.getSnapshot, owner.getSnapshot);
@@ -45,7 +47,7 @@ export function InvitationChooser({
       release();
     };
   }, [visible, origin.kind, origin.peerId,
-    origin.kind === 'direct' ? origin.conversationId : origin.viewGeneration,
+    origin.kind === 'direct' ? origin.conversationId : origin.kind === 'new-contact' ? origin.viewGeneration : origin.token,
     owner]);
 
   useEffect(() => {
@@ -55,7 +57,7 @@ export function InvitationChooser({
     onClose();
     router.push(`/messages/invitations/${receipt.id}` as '/messages');
   }, [visible, origin.kind, origin.peerId,
-    origin.kind === 'direct' ? origin.conversationId : origin.viewGeneration,
+    origin.kind === 'direct' ? origin.conversationId : origin.kind === 'new-contact' ? origin.viewGeneration : origin.token,
     state.receipt, owner, onClose, router]);
 
   useEffect(() => {
@@ -72,7 +74,7 @@ export function InvitationChooser({
 
   const locked = owner.blocksMutations();
   const offered = state.listStatus === 'ready'
-    ? state.games.filter(g => isGameOpenForInvitation(g, state.now))
+    ? state.games.filter(g => isGameOpenForInvitation(g, state.now) && (!preferredGameId || g.id === preferredGameId))
     : [];
   const ctaText = state.checking ? 'Проверяем игру…' : state.command?.status === 'sending' ? 'Отправляем…' : 'Отправить приглашение';
   const statusText = state.checking ? 'Проверяем игру…' : state.command?.status === 'sending' ? 'Отправляем…' : null;
@@ -92,7 +94,7 @@ export function InvitationChooser({
       <TextButton title="Повторить" onPress={() => { void owner.load(); }} />
     </> : null}
     {state.listStatus === 'ready' && offered.length === 0 ? (
-      <Label>Нет предстоящих игр, открытых для приглашений.</Label>
+      <Label>{preferredGameId ? 'Созданная игра пока не найдена или недоступна для приглашений.' : 'Нет предстоящих игр, открытых для приглашений.'}</Label>
     ) : null}
     {offered.map(game => (
       <InvitationGameCard
@@ -110,15 +112,19 @@ export function InvitationChooser({
         onPress={() => { void owner.load(true); }}
       />
     ) : null}
-    <OutlineButton
+    {!preferredGameId && <OutlineButton
       title="+ Создать новую игру"
       disabled={locked}
       onPress={() => {
         if (!canClose) return;
+        const management=nativeAuth.gameManagement.getSnapshot();
+        if (!management.actor || !sameActor(management.actor,owner.getSnapshot().actor) || management.command?.status === 'sending' || management.command?.status === 'unknown') return;
+        const token=owner.beginCreateContinuation(origin,management.creationReference?.id ?? management.created?.id ?? null);
+        if (!token) return;
         onClose();
-        router.push('/games/create' as const);
+        router.push({pathname:'/games/create',params:{inviteContinuation:token}});
       }}
-    />
+    />}
     {state.notice ? <Label accessibilityRole="alert">{state.notice}</Label> : null}
     {state.command?.status === 'unknown' ? (
       <PrimaryButton title="Проверить тем же запросом" onPress={() => { void owner.retry(); }} />

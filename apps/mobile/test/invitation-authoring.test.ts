@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { URL } from 'node:url';
 import type { Game } from '@gobadminton/contracts/game-types';
 import { ParticipationError, type Actor, type ManagedGame } from '../src/participation.ts';
+import type { ManagementSnapshot } from '../src/game-management.ts';
 import {
   InvitationAuthoringCoordinator,
   invitationCreateWire,
@@ -446,7 +447,7 @@ test('#522 APK45 source wiring: DM chooser, create opt-in (create retained; revo
   assert.match(revokeBlock, /requirePrincipalMutation\(request\)/);
   assert.doesNotMatch(revokeBlock, /requireCookieMutation\(request\)/);
 
-  assert.equal(JSON.parse(read('../app.json')).expo.android.versionCode, 72);
+  assert.equal(JSON.parse(read('../app.json')).expo.android.versionCode, 73);
 });
 
 test('#522 directory first-contact: open/load do not send; explicit invite fresh version; cancel keeps surface clear', async () => {
@@ -859,4 +860,38 @@ test('#522 NATIVE68: blur/background retire invite permit; live safety + message
   assert.equal(pendingOwner.mayOpenDmInvitationChooser(ctx, dmActor, pendingView, pendingLife), true);
   assert.ok(pendingOwner.getSnapshot().pending['direct:thread-a']);
   assert.equal(pendingOwner.getSnapshot().drafts['direct:thread-a'], 'keep-draft');
+});
+
+function publishedContinuationGame(id: string) {
+  return {actor,created:{id,status:'published'},creationReference:{id},command:{status:'settled',packet:{kind:'publish',gameId:id,actor}}} as unknown as ManagementSnapshot;
+}
+
+test('create continuation binds originating actor, peer and newly created game without automatic send', async () => {
+  const s=setup();const origin={kind:'direct' as const,conversationId,peerId:peer};
+  s.owner.openOrigin(origin);const token=s.owner.beginCreateContinuation(origin,'old-game');assert.ok(token);
+  s.owner.close();assert.equal(s.sent.length,0);
+  assert.equal(s.owner.claimCreateContinuation('wrong'),null);
+  const next=s.owner.claimCreateContinuation(token);assert.ok(next);assert.equal(next.priorGameId,'old-game');assert.equal(s.owner.claimCreateContinuation(token),null);
+  assert.equal(s.owner.bindContinuationGame(token,publishedContinuationGame('old-game')),false);
+  const unconfirmed=publishedContinuationGame('game-open');
+  assert.equal(s.owner.bindContinuationGame(token,{...unconfirmed,created:{...unconfirmed.created!,status:'draft'}}),false);
+  assert.equal(s.owner.bindContinuationGame(token,{...unconfirmed,actor:{...actor,sessionId:'foreign'}}),false);
+  assert.equal(s.owner.bindContinuationGame(token,publishedContinuationGame('game-open')),true);
+  assert.equal(s.owner.bindContinuationGame(token,publishedContinuationGame('game-later')),false);
+  s.owner.openOrigin(next.origin);await s.owner.load();
+  await s.owner.invite('game-later');assert.equal(s.sent.length,0);
+  await s.owner.invite('game-open');assert.equal(s.sent.length,1);assert.equal(s.sent[0]!.peerId,peer);assert.equal(s.sent[0]!.gameId,'game-open');assert.equal(s.sent[0]!.body.expectedGameVersion,3);
+  s.owner.retireCreateContinuation(token);
+});
+
+test('create continuation retires on account change, competing origin and stale post-token permit',async()=>{
+  const origin={kind:'direct' as const,conversationId,peerId:peer};
+  const cancelled=setup();cancelled.owner.openOrigin(origin);const cancelledToken=cancelled.owner.beginCreateContinuation(origin,null)!;cancelled.owner.close();cancelled.owner.claimCreateContinuation(cancelledToken);cancelled.owner.retireCreateContinuation(cancelledToken);assert.equal(cancelled.owner.bindContinuationGame(cancelledToken,publishedContinuationGame('game-open')),false);assert.equal(cancelled.sent.length,0);
+  const s=setup();s.owner.openOrigin(origin);
+  const superseded=s.owner.beginCreateContinuation(origin,null)!;s.owner.open('other-dm','other-peer');assert.equal(s.owner.claimCreateContinuation(superseded),null);s.owner.openOrigin(origin);
+  const token=s.owner.beginCreateContinuation(origin,null)!;s.owner.close();const next=s.owner.claimCreateContinuation(token)!;
+  assert.equal(s.owner.bindContinuationGame(token,publishedContinuationGame('game-open')),true);s.owner.openOrigin(next.origin);await s.owner.load();
+  s.owner.setActor({...actor,sessionId:'different'});await s.owner.invite('game-open');assert.equal(s.sent.length,0);assert.equal(s.owner.claimCreateContinuation(token),null);
+  const gate=deferred<void>(),late=setup({beforePermit:()=>gate.promise});late.owner.openOrigin(origin);const t=late.owner.beginCreateContinuation(origin,null)!;late.owner.close();const c=late.owner.claimCreateContinuation(t)!;late.owner.bindContinuationGame(t,publishedContinuationGame('game-open'));late.owner.openOrigin(c.origin);await late.owner.load();
+  const action=late.owner.invite('game-open');await new Promise(done=>setImmediate(done));late.owner.open('other-dm','other-peer');gate.resolve();await action;assert.equal(late.sent.length,0);assert.equal(late.owner.bindContinuationGame(t,publishedContinuationGame('game-open')),false);
 });

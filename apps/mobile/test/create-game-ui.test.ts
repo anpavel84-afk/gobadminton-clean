@@ -238,7 +238,20 @@ test('#522 FIX8: create-view rebinds after auth/actor generation; crop boundary 
   // Focus lifetime binds on actor identity — not auth.status (same-session refresh must not release).
   assert.match(create, /if\s*\(\s*!actor\s*\)\s*return/);
   assert.doesNotMatch(create, /useFocusEffect\(useCallback\(\(\)\s*=>\s*\{[^}]*auth\.status/);
-  assert.match(create, /\[owner,\s*actor\?\.actorId,\s*actor\?\.sessionId,\s*actor\?\.generation\]/);
+  const focusStart = create.indexOf('useFocusEffect(useCallback(() => {');
+  const focusEnd = create.indexOf(']));', focusStart);
+  assert.ok(focusStart >= 0 && focusEnd > focusStart);
+  const focus = create.slice(focusStart, focusEnd + 4);
+  assert.match(focus, /owner\.bindCreationView\(\)/);
+  const dependencies = focus.match(/\},\s*\[([^\]]*)\]\)\);/);
+  assert.ok(dependencies);
+  const dependencyList = dependencies[1];
+  assert.ok(typeof dependencyList === 'string');
+  const names = new Set(dependencyList.split(',').map((name) => name.trim()));
+  for (const name of ['owner', 'actor?.actorId', 'actor?.sessionId', 'actor?.generation']) {
+    assert.ok(names.has(name), `focus dependencies must include ${name}`);
+  }
+  assert.ok(!names.has('auth.status'));
   assert.match(create, /bindCreationView/);
 
   const photoSelection = read('../src/components/game-photo-selection.tsx');

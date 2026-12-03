@@ -36,8 +36,8 @@ export function FormSection({ title, children }: { title: string; children: Reac
   </View>;
 }
 
-export function OutlineButton({ title, onPress, disabled = false }: { title: string; onPress: () => void; disabled?: boolean }) {
-  return <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
+export function OutlineButton({ title, onPress, disabled = false, focusRef }: { title: string; onPress: () => void; disabled?: boolean; focusRef?: Ref<ComponentRef<typeof Pressable>> }) {
+  return <Pressable ref={focusRef} accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
     style={({ pressed }) => ({
       flex: 1, minHeight: 52, borderRadius: 12, borderWidth: 1, borderColor: colors.lineDark,
       backgroundColor: pressed ? colors.paper : colors.card, justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 14,

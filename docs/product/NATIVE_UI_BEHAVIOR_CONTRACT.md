@@ -639,3 +639,12 @@ Status labels: **VERIFIED_SOURCE** (inspected code/docs), **GAP** (confirmed mis
 - This scope does not close full native parity for the rest of #522.
 - code14 is planned source `versionCode` only — new native modules require a fresh code14 binary; code13 cannot gain modules through OTA/export; no build/device/iOS/OTA acceptance claim.
 - R-01 Discovery role-history and R-10 game-detail read are source-only PARTIAL; Discovery public authoring already ships in R-06 (not unfinished); device/binary acceptance is not claimed from source.
+
+## R-11c · Native invite → create game → resume (#522 PARTIAL)
+
+| Field | Content |
+| --- | --- |
+| Authority | Accepted web InvitationChooser → CreateGamePage continuation; existing native invitation authoring owner and managed game create/publish |
+| Entry | Explicit «Создать новую игру» from an authorized invitation chooser. An ephemeral, actor/session-bound local continuation carries the selected peer, with no credential or proof in the route |
+| Expected | A definite newly published game exposes «Пригласить выбранного игрока»; opening it shows the existing chooser restricted to that game. The user must explicitly send; existing managed-list, fresh game read, eligibility, safety and immutable packet checks remain in force. Cancel, Back, background, account/session change or another origin retire the continuation. A prior game cannot be substituted; no invitation, message or additional participation is sent on create, login, navigation or resume |
+| Evidence / limits | Targeted continuation-owner regressions plus existing invitation and creation checks. **SOURCE_PENDING_QA_BINARY_DEVICE**. New-only Finder parity and #522 remain PARTIAL; no device/OTA/iOS claim |
