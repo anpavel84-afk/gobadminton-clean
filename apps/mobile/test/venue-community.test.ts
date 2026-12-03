@@ -276,7 +276,7 @@ test('#522 reply photo sends only on explicit press and keeps immutable UNKNOWN 
   const pending = deferred<unknown>();
   const sends: Packet[] = [];
   ports.send = p => { sends.push(p); return pending.promise; };
-  const binding = {actor, venueId:venue, canonicalVenueId:canonical, parentId:rootId};
+  const binding = {actor, venueId:venue, canonicalVenueId:canonical, parentId:rootId, parentEntityId:canonical};
   const ids = [photoId];
   const photos = {checking:false, canSend:()=>true, takeReadyIds:()=>ids, recheckExpiry:()=>{}};
   let remembered = '';
@@ -305,7 +305,7 @@ test('#522 reply photo confirmed only on its original parent; cancelled, foreign
   const {sendVenuePhotoReply} = await import('../src/venue-reply-photo-send.ts');
   const sends: Packet[] = [];
   ports.send = async p => {sends.push(p);return row({id:replyId,parentCommentId:rootId,body:null});};
-  const binding = {actor, venueId:venue, canonicalVenueId:canonical, parentId:rootId};
+  const binding = {actor, venueId:venue, canonicalVenueId:canonical, parentId:rootId, parentEntityId:canonical};
   let remembered = '';
   const photos = {checking:false, canSend:()=>true, takeReadyIds:()=>[photoId], recheckExpiry:()=>{}};
   assert.equal(sendVenuePhotoReply(owner, binding, '', photos, ()=>{}, () => false), false);
@@ -320,4 +320,25 @@ test('#522 reply photo confirmed only on its original parent; cancelled, foreign
   assert.equal(sends.length, 1);
   assert.equal(owner.getSnapshot().operations.find(o => o.packet.key === remembered)?.status, 'confirmed');
   assert.deepEqual(sends[0]!.body, {text:'',photoIds:[photoId],parentCommentId:rootId});
+});
+
+test('#522 reply photo preserves a canonical-family parent origin and rejects foreign origin', async () => {
+  const {owner, ports} = await fixture();
+  ports.comments = async q => page(q, q.parentCommentId ? [] : [row({entityId:venue})]);
+  await owner.loadThread(null);
+  await owner.loadThread(rootId);
+  const {sendVenuePhotoReply} = await import('../src/venue-reply-photo-send.ts');
+  const sends: Packet[] = [];
+  ports.send = async p => {sends.push(p);return row({id:replyId,parentCommentId:rootId,entityId:venue});};
+  const photos = {checking:false,canSend:()=>true,takeReadyIds:()=>[photoId],recheckExpiry:()=>{}};
+  const binding = {actor,venueId:venue,canonicalVenueId:canonical,parentId:rootId,parentEntityId:venue};
+  assert.equal(sendVenuePhotoReply(owner, {...binding,parentEntityId:canonical}, 'Reply', photos, ()=>{},()=>true), false);
+  assert.equal(sendVenuePhotoReply(owner, {...binding,parentId:replyId}, 'Reply', photos, ()=>{},()=>true), false);
+  assert.equal(sends.length, 0);
+  assert.equal(sendVenuePhotoReply(owner, binding, 'Reply', photos, ()=>{},()=>true), true);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(sends.length, 1);
+  assert.equal((sends[0]!.action as {parentEntityId: string}).parentEntityId, venue);
+  assert.deepEqual(sends[0]!.body, {text:'Reply',photoIds:[photoId],parentCommentId:rootId});
+  assert.equal(owner.getSnapshot().operations[0]!.status, 'confirmed');
 });

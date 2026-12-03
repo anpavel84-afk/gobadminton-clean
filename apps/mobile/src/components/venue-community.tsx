@@ -344,7 +344,7 @@ function ReplyPhotoComposer({comment, locked, ready, onCancel}: {comment: Commen
     <VenueCommentPhotoComposer model={photos} disabled={locked} />
     <PrimaryButton title="Отправить ответ" disabled={!enabled} onPress={() => {
       if (!ready || !s.actor || !s.scope || !s.venueId) return;
-      sendVenuePhotoReply(owner, {actor:s.actor, venueId:s.venueId, canonicalVenueId:s.scope.canonicalVenueId, parentId:comment.id}, draft, photos,
+      sendVenuePhotoReply(owner, {actor:s.actor, venueId:s.venueId, canonicalVenueId:s.scope.canonicalVenueId, parentId:comment.id, parentEntityId:comment.entityId}, draft, photos,
         (key, ids) => { pending.current = notePendingPublish(pending.current, key, ids); }, () => live.current);
     }} />
     <ActionButton title="Отмена ответа" disabled={locked} onPress={() => { live.current = false; onCancel(); }} />
