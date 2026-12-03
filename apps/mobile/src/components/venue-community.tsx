@@ -7,6 +7,8 @@ import type { VenueCommunityCoordinator, Thread, Operation } from '../venue-comm
 import type { Comment, Action, CreateVenueCommunityReportRequest, Packet } from '../venue-community.ts';
 import { commentText } from '../venue-community.ts';
 import { sendVenuePhotoReply } from '../venue-reply-photo-send.ts';
+import { sendVenuePhotoEdit } from '../venue-edit-photo-send.ts';
+import { isPhotoReceipt } from '../venue-comment-photos.ts';
 import {
   applyPublishOperationUpdates,
   evaluateCommentCreateAtPress,
@@ -304,12 +306,11 @@ function CommentRow({comment:c,owner,canCreate,locked,report,remove,commit,reply
       <ActionButton title="Закрыть действия" onPress={() => {setMenu(false);trigger.current?.focus();}} />
     </View>}
     {editing && !reply && c.mine && !c.deleted && canCreate && s.roots.phase === 'ready' && Object.hasOwn(s.drafts,`edit:${c.id}`) && <>
-      <Field label="Изменить комментарий" value={draft} disabled={locked} onChange={text => owner.setDraft(`edit:${c.id}`,text)} />
-      {c.photos.map((photo,index) => <ActionButton key={photo.id} title={`${removedPhotos.includes(photo.id) ? 'Вернуть' : 'Убрать'} фото ${index+1}`} disabled={locked}
-        onPress={() => setRemovedPhotos(ids => ids.includes(photo.id) ? ids.filter(id => id !== photo.id) : [...ids,photo.id])} />)}
-      <PrimaryButton title="Сохранить изменение" disabled={locked || !(validText(draft) || !draft.trim() && keptPhotos.length > 0) || draft.trim() === (c.body ?? '') && removedPhotos.length === 0}
-        onPress={() => commit({kind:'edit',comment:c,text:draft,photoIds:keptPhotos.map(photo => photo.id)})} />
-      <ActionButton title="Отмена изменения" disabled={locked} onPress={() => {setRemovedPhotos([]);setEditing(false);}} />
+      {s.actor && s.scope && s.venueId && <EditPhotoComposer key={`${c.id}:${c.version}:${s.venueId}:${s.scope.canonicalVenueId}:${s.actor.actorId}:${s.actor.sessionId}:${s.actor.generation}`}
+        comment={c} owner={owner} actor={s.actor} venueId={s.venueId} canonicalVenueId={s.scope.canonicalVenueId} draft={draft} locked={locked}
+        removedPhotos={removedPhotos} keptIds={keptPhotos.map(photo => photo.id)} setRemovedPhotos={setRemovedPhotos}
+        cancel={() => {setRemovedPhotos([]);setEditing(false);}} />}
+
     </>}
     <Outcomes owner={owner} match={o => (o.packet.action.kind === 'edit' || o.packet.action.kind === 'delete') && o.packet.action.comment.id === c.id || o.packet.action.kind === 'create' && o.packet.action.parentCommentId === c.id} />
     {!reply && <>
@@ -325,6 +326,27 @@ function CommentRow({comment:c,owner,canCreate,locked,report,remove,commit,reply
       </>}
     </>}
   </View>;
+}
+
+/** An edit owns its staging lifetime; cancel/unmount never withdraws media blindly. */
+function EditPhotoComposer({comment, owner, actor, venueId, canonicalVenueId, draft, locked, removedPhotos, keptIds, setRemovedPhotos, cancel}: {
+  comment: Comment; owner: VenueCommunityCoordinator; actor: NonNullable<ReturnType<VenueCommunityCoordinator['getSnapshot']>['actor']>;
+  venueId: string; canonicalVenueId: string; draft: string; locked: boolean; removedPhotos: string[]; keptIds: string[];
+  setRemovedPhotos: (updater: (ids: string[]) => string[]) => void; cancel: () => void;
+}) {
+  const photos = useVenueCommentPhotoComposer(canonicalVenueId, actor, locked, 4 - keptIds.length);
+  const stagesReady = !photos.checking && photos.items.every(item => item.state === 'ready' && !item.withdrawKey && isPhotoReceipt(item.receipt, canonicalVenueId, 'ready'));
+  const contentReady = validText(draft) || !draft.trim() && keptIds.length + photos.items.length > 0;
+  const changed = draft.trim() !== (comment.body ?? '') || removedPhotos.length > 0 || photos.items.length > 0;
+  return <>
+    <Field label="Изменить комментарий" value={draft} disabled={locked} onChange={text => owner.setDraft(`edit:${comment.id}`,text)} />
+    {comment.photos.map((photo,index) => <ActionButton key={photo.id} title={`${removedPhotos.includes(photo.id) ? 'Вернуть' : 'Убрать'} фото ${index+1}`} disabled={locked}
+      onPress={() => setRemovedPhotos(ids => ids.includes(photo.id) ? ids.filter(id => id !== photo.id) : [...ids,photo.id])} />)}
+    <VenueCommentPhotoComposer model={photos} disabled={locked} />
+    <PrimaryButton title="Сохранить изменение" disabled={locked || !stagesReady || photos.items.length > 4-keptIds.length || !contentReady || !changed}
+      onPress={() => sendVenuePhotoEdit(owner, {actor, venueId, canonicalVenueId, comment}, draft, keptIds, photos)} />
+    <ActionButton title="Отмена изменения" disabled={locked} onPress={cancel} />
+  </>;
 }
 
 /** Each open reply owns its own staged media; unmount never withdraws a stage. */

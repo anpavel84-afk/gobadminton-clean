@@ -11,6 +11,8 @@ import {
   detectCommentPhotoMime,
   expireStaleReadyPhotos,
   hasCheckingPhoto,
+  isPhotoReceipt,
+  type VenueCommentPhotoReceipt,
   isHeicCommentSource,
   applyPendingReadDelta,
   mapUploadFailure,
@@ -31,6 +33,8 @@ import { Label, OutlineButton } from './ui.tsx';
 
 export type VenueCommentPhotoComposerModel = {
   items: PhotoComposerItem[];
+  maxPhotos: number;
+  takeReadyReceipts: () => VenueCommentPhotoReceipt[] | null;
   rights: boolean;
   setRights: (value: boolean) => void;
   notice: string;
@@ -62,29 +66,35 @@ export function useVenueCommentPhotoComposer(
   venueId: string | null,
   actor: Actor | null,
   locked: boolean,
+  maxPhotos = MAX_COMMENT_PHOTOS,
 ): VenueCommentPhotoComposerModel {
   const [items, dispatch] = useReducer(photoComposerReducer, []);
   const [rights, setRights] = useState(false);
   const [notice, setNotice] = useState('');
   const [pendingReads, setPendingReads] = useState(0);
+  const readsRef = useRef(0);
   const bytesByKey = useRef(new Map<string, Uint8Array>());
   const running = useRef(new Set<string>());
+  const admitted = useRef(new Set<string>());
   const generation = useRef(0);
   const alive = useRef(true);
   const itemsRef = useRef(items);
   itemsRef.current = items;
-  const live = useRef({ venueId, actor, locked });
-  live.current = { venueId, actor, locked };
+  for (const key of admitted.current) if (items.some(item => item.key === key)) admitted.current.delete(key);
+  const live = useRef({ venueId, actor, locked, maxPhotos });
+  live.current = { venueId, actor, locked, maxPhotos };
 
   useEffect(() => {
     alive.current = true;
     generation.current += 1;
     bytesByKey.current.clear();
     running.current.clear();
+    admitted.current.clear();
     dispatch({ type: 'clear' });
     setRights(false);
     setNotice('');
     setPendingReads(0);
+    readsRef.current = 0;
     return () => {
       alive.current = false;
       generation.current += 1;
@@ -192,8 +202,8 @@ export function useVenueCommentPhotoComposer(
   }, []);
 
   const add = useCallback(() => {
-    if (!rights || live.current.locked || !live.current.venueId || !live.current.actor) return;
-    if (itemsRef.current.length >= MAX_COMMENT_PHOTOS) {
+    if (!rights || live.current.locked || readsRef.current || !live.current.venueId || !live.current.actor) return;
+    if (itemsRef.current.length >= live.current.maxPhotos) {
       setNotice('Не больше четырёх фото в публикации.');
       return;
     }
@@ -201,6 +211,7 @@ export function useVenueCommentPhotoComposer(
       const epoch = generation.current;
       const venue = live.current.venueId;
       // Increment only while this read's generation is still current.
+      readsRef.current += 1;
       setPendingReads(count => applyPendingReadDelta(count, 1, alive.current, epoch, generation.current));
       try {
         const runtime = createExpoAvatarRuntime();
@@ -212,7 +223,7 @@ export function useVenueCommentPhotoComposer(
           setNotice('Не удалось получить выбранное фото.');
           return;
         }
-        if (itemsRef.current.length >= MAX_COMMENT_PHOTOS) {
+        if (itemsRef.current.length >= live.current.maxPhotos) {
           setNotice('Не больше четырёх фото в публикации.');
           return;
         }
@@ -233,6 +244,7 @@ export function useVenueCommentPhotoComposer(
         // Recheck admission after async read — do not start upload while locked.
         if (!alive.current || epoch !== generation.current || live.current.venueId !== venue) return;
         if (live.current.locked) return;
+        if (itemsRef.current.length >= live.current.maxPhotos) return;
         if (isHeicCommentSource(bytes)) {
           setNotice('Формат HEIC не поддерживается. Сохраните фото как JPEG, PNG или WebP.');
           return;
@@ -244,6 +256,7 @@ export function useVenueCommentPhotoComposer(
         }
         const key = Crypto.randomUUID();
         bytesByKey.current.set(key, bytes);
+        admitted.current.add(key);
         dispatch({ type: 'add', key, mime, size: bytes.byteLength });
         void uploadOne(key, mime, bytes);
       } catch {
@@ -252,6 +265,7 @@ export function useVenueCommentPhotoComposer(
         }
       } finally {
         // Stale read completion must not decrement a newer generation's pending count.
+        if (alive.current && epoch === generation.current) readsRef.current -= 1;
         setPendingReads(count => applyPendingReadDelta(count, -1, alive.current, epoch, generation.current));
       }
     })();
@@ -299,10 +313,12 @@ export function useVenueCommentPhotoComposer(
     generation.current += 1;
     bytesByKey.current.clear();
     running.current.clear();
+    admitted.current.clear();
     dispatch({ type: 'clear' });
     setRights(false);
     setNotice('');
     setPendingReads(0);
+    readsRef.current = 0;
   }, []);
 
   const retirePublished = useCallback((photoIds: readonly string[]) => {
@@ -331,6 +347,16 @@ export function useVenueCommentPhotoComposer(
 
   // Press-time ids from the latest ref — never the render-cached readyIds array.
   const takeReadyIds = useCallback((now = Date.now()) => readyPhotoIds(itemsRef.current, now), []);
+  const takeReadyReceipts = useCallback((): VenueCommentPhotoReceipt[] | null => {
+    const {venueId: venue, maxPhotos: limit} = live.current;
+    if (!venue || !alive.current || readsRef.current || running.current.size || admitted.current.size || itemsRef.current.length > limit) return null;
+    const receipts: VenueCommentPhotoReceipt[] = [];
+    for (const item of itemsRef.current) {
+      if (item.state !== 'ready' || item.withdrawKey || !isPhotoReceipt(item.receipt, venue, 'ready')) return null;
+      receipts.push({...item.receipt});
+    }
+    return receipts;
+  }, []);
 
   // Wake UI when the nearest ready receipt TTL elapses (Send gating + expired labels).
   useEffect(() => {
@@ -351,6 +377,8 @@ export function useVenueCommentPhotoComposer(
   const reading = pendingReads > 0;
   return {
     items,
+    maxPhotos,
+    takeReadyReceipts,
     rights,
     setRights,
     notice,
@@ -400,7 +428,7 @@ export function VenueCommentPhotoComposer({
       </Pressable>
       <OutlineButton
         title="Добавить фото"
-        disabled={!model.rights || locked || model.items.length >= MAX_COMMENT_PHOTOS}
+        disabled={!model.rights || locked || model.items.length >= model.maxPhotos}
         onPress={() => {
           if (!model.rights || locked) return;
           model.add();

@@ -1,3 +1,4 @@
+import { isPhotoReceipt, type VenueCommentPhotoReceipt } from './venue-comment-photos.ts';
 import type { CommunityRatingSummary, CommunityOwnVoteResponse, CreateVenueCommunityReportRequest, VenueCommunityReportReceipt } from '../../../packages/contracts/src/venue-community.ts';
 import type { Actor } from './participation.ts';
 export type { CommunityRatingSummary, CommunityOwnVoteResponse, CreateVenueCommunityReportRequest, VenueCommunityReportReceipt };
@@ -161,7 +162,7 @@ export type Action =
   | { kind: 'upsert'; value: number; expectedVersion: number }
   | { kind: 'withdraw'; expectedVersion: number }
   | { kind: 'create'; text: string; parentCommentId: string | null; parentEntityId: string; photoIds?: readonly string[] }
-  | { kind: 'edit'; comment: Comment; text: string; photoIds?: readonly string[] }
+  | { kind: 'edit'; comment: Comment; text: string; photoIds?: readonly string[]; stagedPhotos?: readonly VenueCommentPhotoReceipt[] }
   | { kind: 'delete'; comment: Comment }
   | { kind: 'report'; report: CreateVenueCommunityReportRequest };
 export type Packet = Readonly<{ actor: Readonly<Actor>; scope: Scope; action: Readonly<Action>; key: string; method: 'PUT' | 'POST' | 'DELETE'; path: string; body: Readonly<Record<string, unknown>> }>;
@@ -194,7 +195,12 @@ export function freezePacket(actor: Actor, scope: Scope, action: Action, key: st
     if (action.kind === 'edit') {
       const original = c.photos.map(p => id(p.id));
       const photos = action.photoIds === undefined ? original : action.photoIds.map(photoId => id(photoId));
-      if (new Set(photos).size !== photos.length || original.filter(photoId => photos.includes(photoId)).join() !== photos.join()) return invalid();
+      const staged = action.stagedPhotos ?? [];
+      if (!Array.isArray(staged) || staged.some(receipt => !isPhotoReceipt(receipt, scope.canonicalVenueId, 'ready'))) return invalid();
+      const added = staged.map(receipt => receipt.id);
+      if (photos.length > 4 || new Set(photos).size !== photos.length || new Set(added).size !== added.length
+        || added.some(photoId => original.includes(photoId))
+        || original.filter(photoId => photos.includes(photoId)).concat(added).join() !== photos.join()) return invalid();
       const trimmed = typeof action.text === 'string' ? action.text.trim() : '';
       if (!trimmed && !photos.length) return invalid();
       body.text = trimmed ? commentText(action.text) : '';
