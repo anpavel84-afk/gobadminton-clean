@@ -368,6 +368,9 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
             </View>
             <Label accessibilityLiveRegion="polite" style={{color:colors.card,fontSize:12}}>Страница {info+1} / {infoLast+1}</Label>
           </View>}
+          {(requestStatus || actionNotice) && <View pointerEvents="none" style={{position:'absolute',top:64,left:16,right:16,backgroundColor:colors.ink,padding:8,borderRadius:8}}>
+            <Label accessibilityLiveRegion="polite" style={{color:colors.card}}>{state.command ? requestStatus : actionNotice ?? requestStatus}</Label>
+          </View>}
           {intent && <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
             style={{position:'absolute',top:'35%',alignSelf:'center',padding:18,borderRadius:20,borderWidth:2,borderColor:intent==='skip'?colors.card:colors.lime,backgroundColor:intent==='skip'?'#13221ADD':'#EAFFCDF0'}}>
             <Label style={{fontSize:24,lineHeight:32,fontWeight:'700',color:intent==='skip'?colors.card:colors.ink}}>{intent==='skip'?'← Пропустить':'Давай сыграем →'}</Label>
@@ -386,13 +389,12 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
             </Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel="Пропустить игрока" accessibilityState={{disabled:blocked}} disabled={blocked} onPress={()=>action('skip')}
               style={{flex:1,minHeight:48,alignItems:'center',justifyContent:'center',paddingHorizontal:6}}><Label style={{color:colors.card,textAlign:'center'}}>Пропустить</Label></Pressable>
-            <View style={{flex:1.35}}><PrimaryButton title={requestTitle}
+            <View style={{flex:1.35}}><PrimaryButton title={holding || state.command?.packet.kind==='send' ? 'Давай сыграем' : requestTitle}
               disabled={blocked || !!state.command || !!state.actor && !!self && (state.reading || !view?.capabilities.canSend)} onPress={()=>action('request')} /></View>
           </View>
-          {(requestStatus || actionNotice) && <Label accessibilityLiveRegion="polite" style={{color:colors.card}}>{state.command ? requestStatus : actionNotice ?? requestStatus}</Label>}
           {info!==null && detail.id===card && detail.status==='loading' && <Label style={{color:colors.card}}>Загружаем подробности…</Label>}
           {info!==null && detail.id===card && detail.status==='error' && <TextButton light title="Повторить загрузку профиля" onPress={()=>onDetail(card!)} />}
-          {view?.capabilities.canWithdraw && <TextButton light title="Отозвать предложение" onPress={()=>action('withdraw')} />}
+          {!holding && view?.capabilities.canWithdraw && <TextButton light title="Отозвать предложение" onPress={()=>action('withdraw')} />}
           {!view && state.actor && !state.reading && <TextButton light title="Проверить доступность предложения" onPress={()=>{if(card)void owner.refresh([card]);}} />}
           {view?.relationship==='unavailable' && <Label style={{color:colors.card}}>Предложение сейчас недоступно.</Label>}
           {state.actor && !self && <TextButton light title="Проверить свой игровой профиль" onPress={onProfileRetry} />}
@@ -400,7 +402,6 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
           {state.notice && <Label accessibilityLiveRegion="polite" style={{color:colors.card}}>{state.notice}</Label>}
           {state.command?.status==='unknown' && <PrimaryButton title="Проверить результат исходного запроса" onPress={()=>{void owner.reconcile();}} />}
         </ScrollView>
-      {holding && state.command && <View style={{position:'absolute',bottom:insets.bottom+8,left:16,right:16,backgroundColor:colors.ink,padding:8}}><Label accessibilityLiveRegion="polite" style={{color:colors.card,textAlign:'center'}}>{requestStatus}</Label></View>}
       </> : <ScrollView contentContainerStyle={{flexGrow:1,justifyContent:'center',padding:24,paddingTop:72,gap:16}}>
         <Label style={{color:colors.card}}>{[placeLabel,state.filters.name,state.filters.areaKey,state.filters.looking?'Ищу игру':'',state.filters.trainer?'Тренер':''].filter(Boolean).join(' · ')}</Label>
         {status==='loading' && <Label style={{color:colors.card}} accessibilityLiveRegion="polite">Загружаем игроков…</Label>}
