@@ -397,12 +397,18 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
             </Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel="Пропустить игрока" accessibilityState={{disabled:blocked}} disabled={blocked} onPress={()=>action('skip')}
               style={{flex:1,minHeight:48,alignItems:'center',justifyContent:'center',paddingHorizontal:6}}><Label style={{color:colors.card,textAlign:'center'}}>Пропустить</Label></Pressable>
-            <View style={{flex:1.35}}><PrimaryButton title={holding || state.command?.packet.kind==='send' ? 'Давай сыграем' : requestTitle}
-              disabled={blocked || !!state.command || !!state.actor && !!self && (state.reading || !view?.capabilities.canSend)} onPress={()=>action('request')} /></View>
+            <View style={{flex:1.35,flexDirection:'row'}}>
+              <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none" style={{width:'100%',opacity:0}}><PrimaryButton title="Предложение отправлено" disabled /></View>
+              <View style={{width:'100%',marginLeft:'-100%',justifyContent:'center'}}><PrimaryButton title={holding || state.command?.packet.kind==='send' ? 'Давай сыграем' : requestTitle}
+                disabled={blocked || !!state.command || !!state.actor && !!self && (state.reading || !view?.capabilities.canSend)} onPress={()=>action('request')} /></View>
+            </View>
           </View>
           {info!==null && detail.id===card && detail.status==='loading' && <Label style={{color:colors.card}}>Загружаем подробности…</Label>}
           {info!==null && detail.id===card && detail.status==='error' && <TextButton light title="Повторить загрузку профиля" onPress={()=>onDetail(card!)} />}
-          {!holding && view?.capabilities.canWithdraw && <TextButton light title="Отозвать предложение" onPress={()=>action('withdraw')} />}
+          <View>
+            <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none" style={{opacity:0}}><TextButton light title="Отозвать предложение" onPress={()=>{}} /></View>
+            {!holding && view?.capabilities.canWithdraw && <View style={{position:'absolute',top:0,bottom:0,left:0,right:0,justifyContent:'center'}}><TextButton light title="Отозвать предложение" onPress={()=>action('withdraw')} /></View>}
+          </View>
           {!view && state.actor && !state.reading && <TextButton light title="Проверить доступность предложения" onPress={()=>{if(card)void owner.refresh([card]);}} />}
           {view?.relationship==='unavailable' && <Label style={{color:colors.card}}>Предложение сейчас недоступно.</Label>}
           {state.actor && !self && <TextButton light title="Проверить свой игровой профиль" onPress={onProfileRetry} />}

@@ -1244,7 +1244,7 @@ async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:
 }
 test('fresh outgoing and mutual cards retain explicit, capability-gated withdrawal',async()=>{
   const source=readFileSync(new URL('../src/components/player-browse.tsx',import.meta.url),'utf8');
-  assert.match(source,/!holding && view\?\.capabilities\.canWithdraw && <TextButton light title="Отозвать предложение" onPress=\{\(\)=>action\('withdraw'\)\}/);
+  assert.match(source,/!holding && view\?\.capabilities\.canWithdraw && <View[^\n]*><TextButton light title="Отозвать предложение" onPress=\{\(\)=>action\('withdraw'\)\}/);
   const actor={actorId:'withdraw-actor',sessionId:'withdraw-session',generation:1};
   const peer={publicPlayerId:'peer',displayName:'Тест',cityId:null,areaKey:null,level:null,bio:null,trainer:false,lookingForGame:true};
   for(const relationship of ['outgoing','mutual'] as const) for(const canWithdraw of [true,false]) {
