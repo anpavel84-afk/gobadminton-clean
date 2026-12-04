@@ -4,7 +4,7 @@ import { FriendshipsProvider } from '../src/friendships-runtime.tsx';
 import { RadarProvider } from '../src/radar-runtime.tsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Stack } from 'expo-router';
-import { Platform, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Platform, View, useWindowDimensions } from 'react-native';
 import * as SplashScreen from 'expo-splash-screen';
 import { StartupShell } from '../src/startup.tsx';
 import { colors } from '../src/theme.ts';
@@ -85,7 +85,7 @@ export default function RootLayout() {
     {cover && <View onLayout={event => setCoverLayout(event.nativeEvent.layout.width > 0 && event.nativeEvent.layout.height > 0)} style={{position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, backgroundColor: colors.purple, alignItems: 'center', justifyContent: 'center', padding: 24}}>
       <BrandLockup light />
       <TrajectoryArtwork key={artAttempt} diameter={Math.min(width * 0.6, height * 0.35, 260)} onLoad={() => { if (artGeneration.current === artAttempt) setArt('ready'); }} onError={() => { if (artGeneration.current === artAttempt) setArt('error'); }} />
-      <Label accessibilityLiveRegion="polite" style={{color: 'white', textAlign: 'center'}}>{font === 'error' ? 'Не удалось загрузить шрифт приложения.' : art === 'error' ? 'Изображение загрузки недоступно.' : storageFailed ? 'Не удалось прочитать настройки приложения.' : delayed ? (art === 'loading' || retryStorage ? 'Не удалось завершить запуск. Повторите попытку.' : 'Не удалось завершить запуск. Закройте приложение и откройте снова.') : 'Загружаем приложение…'}</Label>
+      {font === 'error' || art === 'error' || storageFailed || delayed ? <Label accessibilityLiveRegion="polite" style={{color: 'white', textAlign: 'center'}}>{font === 'error' ? 'Не удалось загрузить шрифт приложения.' : art === 'error' ? 'Изображение загрузки недоступно.' : storageFailed ? 'Не удалось прочитать настройки приложения.' : art === 'loading' || retryStorage ? 'Не удалось завершить запуск. Повторите попытку.' : 'Не удалось завершить запуск. Закройте приложение и откройте снова.'}</Label> : <ActivityIndicator color={colors.lime} accessible accessibilityLabel="Загрузка GoBadminton" accessibilityLiveRegion="polite" />}
       {(font === 'error' || art === 'error' || storageFailed || (delayed && (art === 'loading' || retryStorage))) && <PrimaryButton title="Повторить" onPress={() => { setDelayed(false); setWatchdogAttempt(value => value + 1); if (retryStorage) retryStorage(); if (art === 'error' || art === 'loading') { artGeneration.current += 1; setArt('loading'); setArtAttempt(artGeneration.current); } if (font === 'error') { fontGeneration.current += 1; setFont('loading'); setAttempt(value => value + 1); } }} />}
     </View>}
   </SafeAreaProvider>;
