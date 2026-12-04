@@ -86,7 +86,7 @@ test('expo-font plugin embeds the static faces on iOS only and keeps the variabl
 
 test('runtime load: Android keeps the variable Onest alias, iOS maps 400-800 to the static faces', () => {
   const layout = read('../app/_layout.tsx');
-  assert.match(layout, /import \{ Platform \} from 'react-native';/);
+  assert.match(layout, /import \{[^}]*\bPlatform\b[^}]*\} from 'react-native';/);
   assert.equal((layout.match(/loadAsync\(/g) ?? []).length, 2);
   assert.match(layout, /: loadAsync\(\{ Onest: require\('\.\.\/assets\/onest\.ttf'\) \}\);/);
   const ios = layout.slice(layout.indexOf("Platform.OS === 'ios'"), layout.indexOf(': loadAsync({ Onest:'));

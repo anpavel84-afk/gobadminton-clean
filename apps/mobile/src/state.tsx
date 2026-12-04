@@ -18,18 +18,20 @@ export function PreferencesProvider({ children }: PropsWithChildren) {
   const [hydrated, setHydrated] = useState(false);
   const [storageError, setStorageError] = useState(false);
   const [hydrationAttempt, setHydrationAttempt] = useState(0);
+  const hydrationGeneration = useRef(0);
   useEffect(() => {
     let mounted = true;
+    const generation = hydrationGeneration.current;
     AsyncStorage.getItem(STORAGE_KEY).then(raw => {
-      if (!mounted || revision.current !== 0) return;
+      if (!mounted || generation !== hydrationGeneration.current || revision.current !== 0) return;
       setStorageError(false);
       current.current = parsePreferences(raw);
       setPreferences(current.current);
-    }).catch(() => { if (mounted) setStorageError(true); })
-      .finally(() => { if (mounted) setHydrated(true); });
+    }).catch(() => { if (mounted && generation === hydrationGeneration.current) setStorageError(true); })
+      .finally(() => { if (mounted && generation === hydrationGeneration.current) setHydrated(true); });
     return () => { mounted = false; };
   }, [hydrationAttempt]);
-  const retryHydration = useCallback(() => setHydrationAttempt(value => value + 1), []);
+  const retryHydration = useCallback(() => { hydrationGeneration.current += 1; setHydrationAttempt(value => value + 1); }, []);
   function save(value: Preferences) {
     revision.current++;
     current.current = value;

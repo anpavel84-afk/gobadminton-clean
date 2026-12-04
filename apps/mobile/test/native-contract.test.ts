@@ -127,8 +127,10 @@ test('native navigation/version source binds canonical WEB order and paths while
   assert.match(nav, /width: 30,height: 3/);
   assert.match(nav, /selected \? colors.limeSoft/);
   const layout = read('../app/_layout.tsx');
-  assert.match(layout, /<AuthProvider><RadarProvider><VenueCommunityProvider><GameCommentsProvider><FriendshipsProvider><MessagesOwner><MainNavigation><Stack/);
-  assert.match(layout, /<\/MainNavigation><\/MessagesOwner><\/FriendshipsProvider><\/GameCommentsProvider><\/VenueCommunityProvider><\/RadarProvider><\/AuthProvider>/);
-  assert.doesNotMatch(layout, /key=/);
+  assert.match(layout, /<AuthProvider><RadarProvider><VenueCommunityProvider><GameCommentsProvider><FriendshipsProvider><MessagesOwner><StartupShell(?:[^>]|=>)*><MainNavigation><Stack/);
+  assert.match(layout, /<\/MainNavigation><\/StartupShell><\/MessagesOwner><\/FriendshipsProvider><\/GameCommentsProvider><\/VenueCommunityProvider><\/RadarProvider><\/AuthProvider>/);
+  const owners = layout.slice(layout.indexOf('<PreferencesProvider>'), layout.indexOf('</PreferencesProvider>'));
+  assert.ok(owners.length > 0);
+  assert.doesNotMatch(owners, /key=/);
   assert.match(nav, /paddingBottom: insets.bottom/);
 });

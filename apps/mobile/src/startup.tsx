@@ -12,10 +12,10 @@ export function useStartupContent(route: string, ready: boolean) {
   const report = useContext(Context);
   useEffect(() => { report(route, ready); return () => report(route, false); }, [report, route, ready]);
 }
-export function StartupShell({ children, onReady, onStorageRetry }: PropsWithChildren<{onReady: () => void; onStorageRetry: (fn: (() => void) | null) => void}>) {
+export function StartupShell({ children, onReady, onStorageRetry }: PropsWithChildren<{onReady: () => void; onStorageRetry: (fn: (() => void) | null, failed: boolean) => void}>) {
   const { hydrated, storageError, retryHydration } = usePreferences();
   const auth = useAuth();
-  useEffect(() => { onStorageRetry(storageError ? retryHydration : null); }, [storageError, retryHydration, onStorageRetry]);
+  useEffect(() => { onStorageRetry(!hydrated || storageError ? retryHydration : null, storageError); }, [hydrated, storageError, retryHydration, onStorageRetry]);
   const path = usePathname();
   const [content, setContent] = useState<{route: string; ready: boolean} | null>(null);
   const [layout, setLayout] = useState(false);
