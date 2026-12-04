@@ -203,12 +203,12 @@ export function DiscoverySheet({ visible, title, onClose, returnFocusRef, childr
     </View>
   </Modal>;
 }
-export function TrajectoryArtwork({ diameter }: { diameter: number }) {
+export function TrajectoryArtwork({ diameter, onLoad, onError }: { diameter: number; onLoad?: () => void; onError?: () => void }) {
   if (diameter <= 0) return null;
   return <View pointerEvents="none" accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
     style={{ alignItems: 'center', justifyContent: 'center', height: diameter + 24, overflow: 'hidden', width: '100%' }}>
     <View style={{ width: diameter, height: diameter, borderRadius: diameter / 2, overflow: 'hidden', backgroundColor: colors.purpleInk }}>
-      <Image source={racketImage} resizeMode="cover" accessible={false} style={{ width: '100%', height: '100%' }} />
+      <Image source={racketImage} resizeMode="cover" onLoad={onLoad} onError={onError} accessible={false} style={{ width: '100%', height: '100%' }} />
     </View>
     <View style={[styles.orbit, { width: diameter * 1.3, height: diameter * 1.3, borderRadius: diameter,
       transform: [{ rotate: '-24deg' }, { scaleY: 0.42 }] }]} />
