@@ -1295,7 +1295,7 @@ test('real component gesture and button → mounted root owner → closed auth p
   ui.render().handlers.onPanResponderRelease!({nativeEvent:{timestamp:2081}},{dx:-130,dy:0});
   card=ui.render();assert.equal(card.card,undefined);assert.equal(s.calls.filter(c=>c.path==='/play-interests').length,1);
   card.undo();card=ui.render();assert.equal(card.card,'other');
-  ui.back();assert.equal(ui.close(),1);
+  ui.back();assert.equal(ui.close(),0,'system Back keeps base browse open');
   ui.cleanup();
 });
 test('right gesture begun before an account change cannot send for the new session',async()=>{
@@ -3514,6 +3514,54 @@ test('RIGHT pending settles without advance on refusal or UNKNOWN and retired ca
     await new Promise(done=>setImmediate(done));card=ui.render();
     if(outcome!=='retired'){assert.equal(card.card,'peer');assert.equal(ui.animations.length,1);assert.equal((ui.animations[0]!.toValue as {x:number;y:number}).x,0);assert.equal((ui.animations[0]!.toValue as {x:number;y:number}).y,0);assert.equal(owner.getSnapshot().command?.status,outcome==='unknown'?'unknown':undefined);}
     else assert.equal(ui.animations.length,0,'old ACK cannot start animation for a replacement');
+    if(outcome==='unknown'){
+      ui.animations[0]!.done?.({finished:true});card=ui.render();
+      card.handlers.onStartShouldSetPanResponder!({nativeEvent:{timestamp:2000}});card.handlers.onMoveShouldSetPanResponder!({nativeEvent:{timestamp:2080}},{dx:130,dy:0});card.handlers.onPanResponderRelease!({nativeEvent:{timestamp:2081}},{dx:130,dy:0});
+      assert.equal(owner.getSnapshot().selected,'peer');assert.equal((ui.animations[1]!.toValue as {x:number}).x,0);
+    }
     assert.equal(sent,1);ui.cleanup();
   }
+});
+
+
+test('outgoing RIGHT advances after exit without another owner command',async()=>{
+  let sent=0,acts=0;
+  const view={relationship:'outgoing',interestId:interestReceipt.interestId,version:'42',capabilities:{canSend:false,canWithdraw:true}};
+  const owner=new PlayInterestCoordinator({read:async()=>({items:[view]}),send:async()=>{sent++;return interestReceipt;},random:()=> 'outgoing-key'});
+  const original=owner.act.bind(owner);owner.act=(...args:Parameters<typeof owner.act>)=>{acts++;return original(...args);};
+  const peer={publicPlayerId:'peer',displayName:'Тест',cityId:null,areaKey:null,level:null,bio:null,trainer:false,lookingForGame:true};
+  owner.setActor({actorId:'motion',sessionId:'session',generation:1});owner.stage({cityId:null,name:'',looking:false,trainer:false},{items:[peer,{...peer,publicPlayerId:'other'}],nextCursor:null});owner.enter();
+  const ui=await mountBrowseEvents(owner,{queued:true});await new Promise(done=>setImmediate(done));const card=ui.render();
+  card.handlers.onStartShouldSetPanResponder!({nativeEvent:{timestamp:1000}});card.handlers.onMoveShouldSetPanResponder!({nativeEvent:{timestamp:1080}},{dx:130,dy:0});card.handlers.onPanResponderMove!({nativeEvent:{timestamp:1080}},{dx:130,dy:0});card.handlers.onPanResponderRelease!({nativeEvent:{timestamp:1081}},{dx:130,dy:0});
+  assert.equal(acts,0);assert.equal(sent,0);assert.equal(ui.animations.length,1);assert.ok((ui.animations[0]!.toValue as {x:number}).x>360,'exit does not snap back');assert.equal(owner.getSnapshot().selected,'peer');
+  ui.animations[0]!.done?.({finished:true});assert.equal(owner.getSnapshot().selected,'other');ui.render();assert.equal(ui.animations[1]?.duration,160);ui.cleanup();
+});
+
+test('outgoing RIGHT animation cannot advance after actor retirement; mutual never auto-advances',async()=>{
+  const peer={publicPlayerId:'peer',displayName:'Тест',cityId:null,areaKey:null,level:null,bio:null,trainer:false,lookingForGame:true};
+  for(const relationship of ['outgoing','mutual'] as const){
+    let sent=0,acts=0;
+    const view={relationship,interestId:interestReceipt.interestId,version:'42',capabilities:{canSend:false,canWithdraw:true}};
+    const owner=new PlayInterestCoordinator({read:async()=>({items:[view]}),send:async()=>{sent++;return interestReceipt;},random:()=> 'key'});
+    const original=owner.act.bind(owner);owner.act=(...args:Parameters<typeof owner.act>)=>{acts++;return original(...args);};
+    owner.setActor({actorId:'motion',sessionId:'session',generation:1});owner.stage({cityId:null,name:'',looking:false,trainer:false},{items:[peer,{...peer,publicPlayerId:'other'}],nextCursor:null});owner.enter();
+    const ui=await mountBrowseEvents(owner,{queued:true});await new Promise(done=>setImmediate(done));const card=ui.render();
+    card.handlers.onStartShouldSetPanResponder!({nativeEvent:{timestamp:1000}});card.handlers.onMoveShouldSetPanResponder!({nativeEvent:{timestamp:1080}},{dx:130,dy:0});card.handlers.onPanResponderRelease!({nativeEvent:{timestamp:1081}},{dx:130,dy:0});
+    assert.equal(acts,0);assert.equal(sent,0);assert.equal(ui.animations.length,1);
+    if(relationship==='outgoing')owner.setActor({actorId:'motion',sessionId:'new-session',generation:2});
+    ui.animations[0]!.done?.({finished:true});assert.notEqual(owner.getSnapshot().selected,'other');ui.cleanup();
+  }
+});
+
+test('outgoing RIGHT during a fresh read returns to card with no command',async()=>{
+  const gate=deferred<unknown>();let calls=0,acts=0,sent=0;
+  const view={relationship:'outgoing',interestId:interestReceipt.interestId,version:'42',capabilities:{canSend:false,canWithdraw:true}};
+  const owner=new PlayInterestCoordinator({read:async()=>++calls===1?{items:[view]}:gate.promise,send:async()=>{sent++;return interestReceipt;},random:()=> 'key'});
+  const original=owner.act.bind(owner);owner.act=(...args:Parameters<typeof owner.act>)=>{acts++;return original(...args);};
+  const peer={publicPlayerId:'peer',displayName:'Тест',cityId:null,areaKey:null,level:null,bio:null,trainer:false,lookingForGame:true};
+  owner.setActor({actorId:'motion',sessionId:'session',generation:1});owner.stage({cityId:null,name:'',looking:false,trainer:false},{items:[peer,{...peer,publicPlayerId:'other'}],nextCursor:null});owner.enter();
+  const ui=await mountBrowseEvents(owner,{queued:true});await new Promise(done=>setImmediate(done));ui.render();void owner.refresh(['peer']);assert.equal(owner.getSnapshot().reading,true);const card=ui.render();
+  card.handlers.onStartShouldSetPanResponder!({nativeEvent:{timestamp:1000}});card.handlers.onMoveShouldSetPanResponder!({nativeEvent:{timestamp:1080}},{dx:130,dy:0});card.handlers.onPanResponderRelease!({nativeEvent:{timestamp:1081}},{dx:130,dy:0});
+  assert.equal(acts,0);assert.equal(sent,0);assert.equal((ui.animations[0]!.toValue as {x:number}).x,0);assert.equal(owner.getSnapshot().selected,'peer');
+  gate.resolve({items:[view]});ui.cleanup();
 });

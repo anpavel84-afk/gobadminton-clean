@@ -100,3 +100,14 @@ test('#522 native routes and screens: no WebView, guest screens, unknown documen
   assert.match(ui, /Linking\.openURL/);
   assert.doesNotMatch(ui, /useAuth/);
 });
+
+test('About shows the installed Android build before the long editorial content', () => {
+  const ui=read('../src/components/public-content.tsx');
+  const about=ui.slice(ui.indexOf('export function AboutScreen()'),ui.indexOf('export function LegalIndexScreen()'));
+  const label=about.match(/<Label>\{(`GoBadminton DEV[^\n]+`)\}<\/Label>/)?.[1];
+  assert.ok(label);assert.ok(about.indexOf(label)<about.indexOf('<EditorialBody'));
+  const render=new Function('Constants','Platform',`return ${label};`) as (constants:unknown,platform:unknown)=>string;
+  assert.equal(render({platform:{android:{versionCode:86}},expoConfig:{version:'0.1.0',android:{versionCode:85}}},{OS:'android'}),'GoBadminton DEV · 0.1.0 (86)');
+  assert.equal(render({platform:null,expoConfig:{version:'0.1.0',android:{versionCode:86}}},{OS:'android'}),'GoBadminton DEV · 0.1.0 (86)');
+  assert.equal(render({platform:null,expoConfig:null},{OS:'android'}),'GoBadminton DEV · версия неизвестна (сборка неизвестна)');
+});

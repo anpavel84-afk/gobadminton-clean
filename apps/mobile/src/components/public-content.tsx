@@ -1,4 +1,5 @@
-import { Linking, View } from 'react-native';
+import { Linking, Platform, View } from 'react-native';
+import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
 import {
   ABOUT_PAGE,
@@ -70,6 +71,7 @@ export function AboutScreen() {
   const router = useRouter();
   return <Page header={<Header />}>
     <BackLink title="← К помощи" onPress={() => publicContentBack(router.canGoBack(), () => router.back(), '/help', path => router.replace(path))} />
+    <Label>{`GoBadminton DEV · ${Constants.expoConfig?.version ?? 'версия неизвестна'} (${(Platform.OS === 'android' ? Constants.platform?.android?.versionCode ?? Constants.expoConfig?.android?.versionCode : Constants.expoConfig?.ios?.buildNumber) ?? 'сборка неизвестна'})`}</Label>
     <EditorialBody help={false} />
     <ReadingNav current="about" />
     <DevSiteLink path="/about" />
