@@ -397,13 +397,10 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
             </Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel="Пропустить игрока" accessibilityState={{disabled:blocked}} disabled={blocked} onPress={()=>action('skip')}
               style={{flex:1,minHeight:48,alignItems:'center',justifyContent:'center',paddingHorizontal:6}}><Label style={{color:colors.card,textAlign:'center'}}>Пропустить</Label></Pressable>
-            <View style={{flex:1.35}}>
-              {state.actor && self && !state.command && (state.reading || view?.relationship==='outgoing') ? <>
-                <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none" style={{opacity:0}}><PrimaryButton title="Предложение отправлено" disabled /></View>
-                <View style={{position:'absolute',top:0,bottom:0,left:0,right:0,justifyContent:'center'}}><PrimaryButton title={holding ? 'Давай сыграем' : requestTitle}
-                  disabled={blocked || !!state.command || !!state.actor && !!self && (state.reading || !view?.capabilities.canSend)} onPress={()=>action('request')} /></View>
-              </> : <PrimaryButton title={holding || state.command?.packet.kind==='send' ? 'Давай сыграем' : requestTitle}
-                disabled={blocked || !!state.command || !!state.actor && !!self && (state.reading || !view?.capabilities.canSend)} onPress={()=>action('request')} />}
+            <View style={{flex:1.35,flexDirection:'row'}}>
+              <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none" style={{width:'100%',opacity:0}}><PrimaryButton title="Предложение отправлено" disabled /></View>
+              <View style={{width:'100%',marginLeft:'-100%',justifyContent:'center'}}><PrimaryButton title={holding || state.command?.packet.kind==='send' ? 'Давай сыграем' : requestTitle}
+                disabled={blocked || !!state.command || !!state.actor && !!self && (state.reading || !view?.capabilities.canSend)} onPress={()=>action('request')} /></View>
             </View>
           </View>
           {info!==null && detail.id===card && detail.status==='loading' && <Label style={{color:colors.card}}>Загружаем подробности…</Label>}
