@@ -1,3 +1,4 @@
+import { useStartupContent } from '../src/startup.tsx';
 import { useCallback, useState } from 'react';
 import { Keyboard, Platform, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -14,6 +15,7 @@ export default function ManualCity() {
   const task = useCallback((signal: AbortSignal) => publicApi.cities(signal), []);
   const { state, retry } = useResource('cities', task);
   const { preferences, chooseCity, storageError } = usePreferences();
+  useStartupContent('/city', state.status === 'ready' || state.status === 'error');
   const router = useRouter();
   const matches = filterCities(state.data ?? [], all ? '' : query);
   const current = selectedCity(state.data ?? [], preferences.cityId);

@@ -1,3 +1,5 @@
+import { initialGamesReady } from '../../src/startup-readiness.ts';
+import { useStartupContent } from '../../src/startup.tsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ComponentRef } from 'react';
 import { FlatList, Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
@@ -68,6 +70,7 @@ export default function GuestGames() {
     ? publicApi.games(cityId, undefined, signal, listFilters) : Promise.resolve({ items: [], nextCursor: null }), [cityId, day, activityKind, timezone, trainer]);
   const { state, retry, resource } = useResource(key, gamesTask);
   // The raw upcoming list/cursor stays owned by the resource. Level never changes its key/task.
+  useStartupContent('/games', initialGamesReady({ hydrated, cityStatus: cities.state.status, selectedCityId: cityId, gamesStatus: state.status, gamesKey: state.key, expectedGamesKey: key }));
   const items = useUpcomingItems(state.data?.items ?? noGames);
   const list = discoveryListPresentation(items, level, state.data?.nextCursor ?? null);
   const more = () => {

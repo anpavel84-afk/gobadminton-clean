@@ -50,7 +50,7 @@
           ]
         }
       ],
-      "versionCode": 88
+      "versionCode": 89
     },
     "plugins": [
       "expo-router",
@@ -78,7 +78,7 @@
         "expo-splash-screen",
         {
           "image": "./assets/icon.png",
-          "backgroundColor": "#FFFFFF"
+          "backgroundColor": "#A7F447"
         }
       ],
       [

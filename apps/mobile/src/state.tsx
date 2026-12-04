@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { PropsWithChildren } from 'react';
 import { completeStory, emptyPreferences, parsePreferences } from './entry.ts';
 import type { Preferences } from './entry.ts';
@@ -7,7 +7,7 @@ import type { Preferences } from './entry.ts';
 const STORAGE_KEY = 'gobadminton.mobile.m1.preferences';
 type State = {
   preferences: Preferences; hydrated: boolean; storageError: boolean;
-  finishStory: () => void; chooseCity: (id: string) => void;
+  finishStory: () => void; chooseCity: (id: string) => void; retryHydration: () => void;
 };
 const Context = createContext<State | null>(null);
 export function PreferencesProvider({ children }: PropsWithChildren) {
@@ -17,16 +17,19 @@ export function PreferencesProvider({ children }: PropsWithChildren) {
   const revision = useRef(0);
   const [hydrated, setHydrated] = useState(false);
   const [storageError, setStorageError] = useState(false);
+  const [hydrationAttempt, setHydrationAttempt] = useState(0);
   useEffect(() => {
     let mounted = true;
     AsyncStorage.getItem(STORAGE_KEY).then(raw => {
       if (!mounted || revision.current !== 0) return;
+      setStorageError(false);
       current.current = parsePreferences(raw);
       setPreferences(current.current);
     }).catch(() => { if (mounted) setStorageError(true); })
       .finally(() => { if (mounted) setHydrated(true); });
     return () => { mounted = false; };
-  }, []);
+  }, [hydrationAttempt]);
+  const retryHydration = useCallback(() => setHydrationAttempt(value => value + 1), []);
   function save(value: Preferences) {
     revision.current++;
     current.current = value;
@@ -36,6 +39,7 @@ export function PreferencesProvider({ children }: PropsWithChildren) {
       .then(() => setStorageError(false)).catch(() => setStorageError(true));
   }
   return <Context.Provider value={{ preferences, hydrated, storageError,
+    retryHydration,
     finishStory: () => save(completeStory(current.current)),
     chooseCity: id => save({ storyCompleted: true, cityId: id }),
   }}>{children}</Context.Provider>;

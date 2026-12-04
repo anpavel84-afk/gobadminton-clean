@@ -2,9 +2,12 @@ import { VenueCommunityProvider } from '../src/venue-community-runtime.tsx';
 import { GameCommentsProvider } from '../src/game-comments-runtime.tsx';
 import { FriendshipsProvider } from '../src/friendships-runtime.tsx';
 import { RadarProvider } from '../src/radar-runtime.tsx';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Stack } from 'expo-router';
-import { Platform } from 'react-native';
+import { Platform, View, useWindowDimensions } from 'react-native';
+import * as SplashScreen from 'expo-splash-screen';
+import { StartupShell } from '../src/startup.tsx';
+import { colors } from '../src/theme.ts';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { loadAsync } from 'expo-font';
 import { MessagesOwner } from '../src/components/messages.tsx';
@@ -13,10 +16,25 @@ import { AuthProvider } from '../src/auth.tsx';
 import { PreferencesProvider } from '../src/state.tsx';
 import { motionPolicy } from '../src/theme.ts';
 import { useReduceMotion } from '../src/hooks.ts';
-import { BrandLockup, Label, Page, PrimaryButton } from '../src/components/ui.tsx';
+import { BrandLockup, Label, Page, PrimaryButton, TrajectoryArtwork } from '../src/components/ui.tsx';
 import { PublicRoleReviewHost } from '../src/components/public-role-reviews.tsx';
 
+void SplashScreen.preventAutoHideAsync().catch(() => {});
+
 export default function RootLayout() {
+  const [cover, setCover] = useState(true);
+  const [shellReady, setShellReady] = useState(false);
+  const nativeHidden = useRef(false);
+  const reportStorageRetry = useCallback((fn: (() => void) | null) => setRetryStorage(() => fn), []);
+  const [retryStorage, setRetryStorage] = useState<(() => void) | null>(null);
+  const [art, setArt] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [artAttempt, setArtAttempt] = useState(0);
+  const [coverLayout, setCoverLayout] = useState(false);
+  const [delayed, setDelayed] = useState(false);
+  const { width, height } = useWindowDimensions();
+  useEffect(() => { if (!cover) return; const timer = setTimeout(() => setDelayed(true), 30000); return () => clearTimeout(timer); }, [cover]);
+  useEffect(() => { if (coverLayout && (art !== 'loading' || delayed) && !nativeHidden.current) { nativeHidden.current = true; SplashScreen.hide(); } }, [coverLayout, art, delayed]);
+  useEffect(() => { if (coverLayout && art === 'ready' && shellReady) setCover(false); }, [coverLayout, art, shellReady]);
   const [font, setFont] = useState<'loading' | 'ready' | 'error'>('loading');
   const [attempt, setAttempt] = useState(0);
   const reduceMotion = useReduceMotion();
@@ -41,8 +59,9 @@ export default function RootLayout() {
     return () => { active = false; };
   }, [attempt]);
   return <SafeAreaProvider>
+    <View style={{flex: 1}} accessibilityElementsHidden={cover} importantForAccessibility={cover ? "no-hide-descendants" : "auto"} pointerEvents={cover ? "none" : "auto"}>
     {font === 'ready' ? <PreferencesProvider>
-      <AuthProvider><RadarProvider><VenueCommunityProvider><GameCommentsProvider><FriendshipsProvider><MessagesOwner><MainNavigation><Stack screenOptions={{ headerShown: false, animation: reduceMotion || !motionPolicy.arrivalAnimated ? 'none' : 'fade' }}>
+      <AuthProvider><RadarProvider><VenueCommunityProvider><GameCommentsProvider><FriendshipsProvider><MessagesOwner><StartupShell onReady={() => setShellReady(true)} onStorageRetry={reportStorageRetry}><MainNavigation><Stack screenOptions={{ headerShown: false, animation: reduceMotion || !motionPolicy.arrivalAnimated ? 'none' : 'fade' }}>
           <Stack.Screen name="games/create/venue/[venueId]" options={{
             presentation: 'formSheet',
             headerShown: false,
@@ -51,11 +70,18 @@ export default function RootLayout() {
             sheetGrabberVisible: true,
             sheetExpandsWhenScrolledToEdge: false,
           }} />
-        </Stack><PublicRoleReviewHost /></MainNavigation></MessagesOwner></FriendshipsProvider></GameCommentsProvider></VenueCommunityProvider></RadarProvider></AuthProvider>
+        </Stack><PublicRoleReviewHost /></MainNavigation></StartupShell></MessagesOwner></FriendshipsProvider></GameCommentsProvider></VenueCommunityProvider></RadarProvider></AuthProvider>
     </PreferencesProvider> : <Page>
       <BrandLockup launch />
       {font === 'error' && <><Label>Не удалось загрузить шрифт приложения.</Label>
         <PrimaryButton title="Повторить" onPress={() => { setFont('loading'); setAttempt(value => value + 1); }} /></>}
     </Page>}
+    </View>
+    {cover && <View onLayout={event => setCoverLayout(event.nativeEvent.layout.width > 0 && event.nativeEvent.layout.height > 0)} style={{position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, backgroundColor: colors.purple, alignItems: 'center', justifyContent: 'center', padding: 24}}>
+      <BrandLockup light />
+      <TrajectoryArtwork key={artAttempt} diameter={Math.min(width * 0.6, height * 0.35, 260)} onLoad={() => setArt('ready')} onError={() => setArt('error')} />
+      <Label accessibilityLiveRegion="polite" style={{color: 'white', textAlign: 'center'}}>{font === 'error' ? 'Не удалось загрузить шрифт приложения.' : art === 'error' ? 'Изображение загрузки недоступно.' : retryStorage ? 'Не удалось прочитать настройки приложения.' : delayed ? 'Загрузка занимает больше времени. Проверьте подключение или откройте приложение снова.' : 'Загружаем приложение…'}</Label>
+      {(font === 'error' || art === 'error' || retryStorage) && <PrimaryButton title="Повторить" onPress={() => { if (retryStorage) retryStorage(); if (art === 'error') { setArt('loading'); setArtAttempt(value => value + 1); } if (font === 'error') { setFont('loading'); setAttempt(value => value + 1); } }} />}
+    </View>}
   </SafeAreaProvider>;
 }
