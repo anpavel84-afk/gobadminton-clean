@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ComponentRef } from 'react';
-import { FlatList, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { FlatList, Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { gamesContext, gamesRoute, retainedGamesOffset } from '../../src/maps.ts';
 import type { GamesListBookmark } from '../../src/maps.ts';
@@ -23,6 +23,9 @@ export default function GuestGames() {
   const { preferences, hydrated, storageError } = usePreferences();
   const router = useRouter(), params = useLocalSearchParams(), context = gamesContext(params);
   const [mapEntryHeight, setMapEntryHeight] = useState(48);
+  const { width, fontScale } = useWindowDimensions();
+  const [selectorWidth, setSelectorWidth] = useState(0);
+  const stackedSelectors = (selectorWidth || Math.max(0, width - 32)) / Math.max(fontScale, 0.1) < 288;
   const routeKey = JSON.stringify(params);
   const listRef = useRef<FlatList<PublicGame>>(null), listOffset = useRef(0);
   const restoreOffset = useRef<number | null>(null), mapBookmark = useRef<GamesListBookmark | null>(null);
@@ -98,11 +101,11 @@ export default function GuestGames() {
           <Label accessibilityRole="header" style={feed.title}>Игры{city ? ' ' : ''}<Label style={[feed.title, { color: colors.purple }]}>{city ? `${discoveryCityHeading(city.nameRu)}.` : ''}</Label></Label>
           <Label style={feed.body}>Настоящие люди. Большой бадминтон. Выбирайте игру или тренировку и выходите на корт.</Label>
         </View>
-        <View style={feed.selectors}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Выбрать другой город" onPress={selectCity} style={[feed.selector, { flex: 0.45 }]}>
+        <View onLayout={event => setSelectorWidth(event.nativeEvent.layout.width)} style={[feed.selectors, stackedSelectors && { flexDirection: 'column' }]}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Выбрать другой город" onPress={selectCity} style={[feed.selector, stackedSelectors ? { flex: 0, alignSelf: 'stretch' } : { flex: 0.45 }]}>
             <View style={{ flex: 1, minWidth: 0 }}><Label style={feed.hint}>Где играем</Label><Label style={feed.value}>{cityFieldLabel({ hydrated, status: cities.state.status, city, savedCityId: preferences.cityId, emptyLabel: 'Не выбран' })}</Label></View><DiscoveryIcon name="chevron" />
           </Pressable>
-          <Pressable ref={dayTrigger} accessibilityRole="button" accessibilityLabel={`Когда: ${dayLabel}`} accessibilityState={{ expanded: sheet === 'day', disabled: !city }} disabled={!city} onPress={() => setSheet('day')} style={[feed.selector, { flex: 0.55 }]}>
+          <Pressable ref={dayTrigger} accessibilityRole="button" accessibilityLabel={`Когда: ${dayLabel}`} accessibilityState={{ expanded: sheet === 'day', disabled: !city }} disabled={!city} onPress={() => setSheet('day')} style={[feed.selector, stackedSelectors ? { flex: 0, alignSelf: 'stretch' } : { flex: 0.55 }]}>
             <View style={{ flex: 1, minWidth: 0 }}><Label style={feed.hint}>Когда</Label><Label style={feed.value}>{dayLabel}</Label></View><DiscoveryIcon name="chevron" />
           </Pressable>
         </View>
