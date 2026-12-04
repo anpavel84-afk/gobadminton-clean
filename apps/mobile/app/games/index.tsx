@@ -140,7 +140,7 @@ export default function GuestGames() {
           {trainer ? <Label accessibilityLiveRegion="polite" style={feed.body}>Тренировки выбранного тренера · {dayLabel}</Label> : null}
           {trainer ? <TextButton title="Все тренировки" onPress={clearTrainer} /> : null}
           {level && <Label accessibilityLiveRegion="polite" style={feed.body}>Уровень {skill?.label} · только загруженные игры (ntrp v1)</Label>}
-          {state.status === 'loading' && <TransitionSkeleton />}
+          {state.status === 'loading' && !state.data && <TransitionSkeleton />}
           {state.status === 'error' && <ErrorState error={state.error} retry={state.data?.nextCursor ? more : retry} />}
           {state.status === 'ready' && !items.length && <View style={{ gap: 12, alignItems: 'flex-start', paddingHorizontal: 24, paddingVertical: 36,
             borderWidth: 1, borderColor: colors.line, borderRadius: 18, backgroundColor: colors.card }} accessibilityLiveRegion="polite">
