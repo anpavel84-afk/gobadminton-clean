@@ -270,7 +270,7 @@ export class MessagesCoordinator {
     if (!this.snapshot.actor || !this.foreground || cursor && (this.snapshot.loadingMore || this.snapshot.filter !== filter || old?.nextCursor !== cursor)) return;
     if (!this.beginRead('inbox', safety)) return;
     const revision = this.revision, request = ++this.listRevision;
-    this.show({ filter, loadingMore: !!cursor, inboxStatus: cursor || quiet && old ? 'ready' : 'loading', inbox: cursor || quiet || safety ? old : null, inboxError: false });
+    this.show({ filter, loadingMore: !!cursor, inboxStatus: cursor || quiet && old ? 'ready' : 'loading', inbox: old, inboxError: false });
     try {
       const page = await this.port.inbox(filter,cursor);
       if (!this.valid(revision, safety) || request !== this.listRevision) return;

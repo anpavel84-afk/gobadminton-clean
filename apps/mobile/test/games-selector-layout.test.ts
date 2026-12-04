@@ -8,7 +8,7 @@ test('Games actual city/date selector layout adapts to measured width and font s
   const ts=await import('typescript');
   const source=readFileSync(new URL('../app/games/index.tsx',import.meta.url),'utf8');
   const cityStart=source.indexOf('<Pressable accessibilityRole="button" accessibilityLabel="Выбрать другой город"');
-  const start=source.lastIndexOf('<View ',cityStart),end=source.indexOf('<DiscoveryCreateBanner',cityStart);
+  const start=source.lastIndexOf('<View ',cityStart),end=source.indexOf('<View style={{minHeight: 18}}>',cityStart);
   assert.ok(cityStart>0 && start>=0 && end>start);
   const jsx=source.slice(start,end).trim();
   const decision=source.match(/const stackedSelectors = ([^;]+);/)?.[1] ?? 'false';
