@@ -183,7 +183,7 @@ export function CreateGame({ venueId, continuationToken }: { venueId?: string; c
       onBack={closeSheet}
       onClose={closeSheet}
     />}
-    <ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentInsetAdjustmentBehavior="never"
+    <ScrollView ref={scrollRef} nestedScrollEnabled={sheet && Platform.OS === 'android'} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentInsetAdjustmentBehavior="never"
       contentContainerStyle={{ flexGrow: 1, paddingTop: 16, paddingBottom: (opts?.footer ? 16 : insets.bottom + 24), paddingHorizontal: 16, gap: 16 }}>
       {!sheet && <BackLink title="← Все игры" onPress={() => router.canGoBack() ? router.back() : router.replace('/games')} />}
       {body}

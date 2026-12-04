@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { useAuth } from '../../src/auth.tsx';
 import { usePlayInterest } from '../../src/play-interest-runtime.tsx';
 import type { MatchIdentity } from '../../src/play-interest-coordinator.ts';
@@ -48,7 +48,7 @@ export default function BrowsePlayers() {
     } else if (detail.id === ownId && detail.status === 'error') setSelfMedia(null);
   }, [scope, ownId, own?.displayName, catalog.detail]);
   const close = () => { owner.exit(); if (router.canGoBack()) router.back(); else router.replace('/players'); };
-  return <PlayerBrowse owner={owner} state={state} self={self} focused={focused} placeLabel={placeLabel} cities={cities.state.data ?? []}
+  return <><Stack.Screen options={{gestureEnabled:false}} /><PlayerBrowse owner={owner} state={state} self={self} focused={focused} placeLabel={placeLabel} cities={cities.state.data ?? []}
     status={list?.status ?? (scope ? 'loading' : auth.status === 'signing-in' ? 'ready' : 'error')}
     loadingMore={list?.loadingMore ?? false} moreError={!!list?.moreError}
     onRetry={() => {void auth.players.loadList(state.filters);}}
@@ -56,5 +56,5 @@ export default function BrowsePlayers() {
     onClose={close} onLogin={() => {void auth.signIn('/players/browse');}}
     onProfileRetry={() => {void auth.profile.load();}}
     onDetail={id => {void auth.players.loadDetail(id);}}
-    detail={catalog.detail} />;
+    detail={catalog.detail} /></>;
 }

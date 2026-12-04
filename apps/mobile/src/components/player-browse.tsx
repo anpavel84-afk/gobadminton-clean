@@ -66,12 +66,16 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
   const entry = useRef<{peer:string; episode:number; actorKey:string}|null>(null);
   const gesture = useRef<BrowseGesture|null>(null), flying = useRef(false), closeFocus = useRef<ComponentRef<typeof View>>(null);
   const authorityKey = JSON.stringify([state.actor?.actorId,state.actor?.sessionId,state.actor?.generation]);
-  const live = useRef({peer:peer?.publicPlayerId,episode:state.episode,focused,authorityKey});
-  live.current={peer:peer?.publicPlayerId,episode:state.episode,focused,authorityKey};
+  const selfKey=self?.publicPlayerId;
+  const live = useRef({peer:peer?.publicPlayerId,episode:state.episode,focused,authorityKey,selfKey});
+  live.current={peer:peer?.publicPlayerId,episode:state.episode,focused,authorityKey,selfKey};
   const actorKey = tutorialStorageKey(state.actor?.actorId ?? null);
   const card = peer?.publicPlayerId, episode = state.episode;
-  const current = () => focused && live.current.focused && live.current.peer===card && live.current.episode===episode && live.current.authorityKey===authorityKey &&
-    owner.getSnapshot().active && owner.getSnapshot().foreground && owner.getSnapshot().episode===episode && owner.getSnapshot().selected===card;
+  const current = () => {
+    const snapshot=owner.getSnapshot();
+    const actor=JSON.stringify([snapshot.actor?.actorId,snapshot.actor?.sessionId,snapshot.actor?.generation]);
+    return focused && live.current.focused && live.current.peer===card && live.current.episode===episode && live.current.authorityKey===authorityKey && live.current.selfKey===selfKey && actor===authorityKey && snapshot.active && snapshot.foreground && snapshot.episode===episode && snapshot.selected===card;
+  };
   const blocked = !focused || !state.foreground || !!state.match || tutorialReady!==actorKey || tutorial!==0;
   const view = card ? state.states.get(card) : undefined;
   const expanded = card && detail.id===card && detail.status==='ready' ? detail.data : null;
@@ -135,11 +139,10 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
       if(owner.getSnapshot().match)owner.dismiss();
       else if(tutorial!==0)setTutorial(0);
       else if(info!==null)setInfo(null);
-      else onClose();
       return true;
     });
     return ()=>back.remove();
-  }, [focused,owner,tutorial,info,onClose]);
+  }, [focused,owner,tutorial,info]);
   useEffect(() => {
     setSkipped([]);setExhausted(false);
   }, [state.filters,state.actor?.actorId,state.actor?.sessionId,state.actor?.generation]);
@@ -179,15 +182,15 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
     const next=players.find(p=>!skipped.includes(p.publicPlayerId));
     if(next){owner.select(next.publicPlayerId,episode);setExhausted(false);}
   }, [exhausted,state.page,skipped,owner,episode]);
-  const exit = (dir:-1|1,velocity=0,dx=0,token:typeof motion.current=null) => {
+  const exit = (dir:-1|1,velocity=0,dx=0,token:typeof motion.current=null,smoothEntry=false,valid:()=>boolean=()=>true) => {
     if(!current() || flying.current || token && motion.current!==token)return;
     flying.current=true;
     const nowReduced=reducedRef.current;
-    const x=browseExitTranslationPx({dir,width:size.width,height:size.height,rotationDeg:browseDragRotationDeg(token ? dir*size.width : dx,size.width,nowReduced),currentX:dx});
+    const x=browseExitTranslationPx({dir,width:size.width,height:size.height,rotationDeg:browseDragRotationDeg(token || smoothEntry ? dir*size.width : dx,size.width,nowReduced),currentX:dx});
     Animated.timing(pose,{toValue:{x:nowReduced?0:x,y:0},duration:nowReduced?0:browseExitDurationMs(x-dx,velocity),useNativeDriver:true}).start(({finished})=>{
       if(token && motion.current!==token)return;
-      if(finished && current()){
-        if(token && !reducedRef.current){const index=players.findIndex(p=>p.publicPlayerId===card);const next=players.slice(index+1).find(p=>!skipped.includes(p.publicPlayerId));if(next){entry.current={peer:next.publicPlayerId,episode,actorKey:authorityKey};entryOpacity.setValue(0);}}
+      if(finished && current() && valid()){
+        if((token || smoothEntry) && !reducedRef.current){const index=players.findIndex(p=>p.publicPlayerId===card);const next=players.slice(index+1).find(p=>!skipped.includes(p.publicPlayerId));if(next){entry.current={peer:next.publicPlayerId,episode,actorKey:authorityKey};entryOpacity.setValue(0);}}
         advance();
       }
       if(token){motion.current=null;setHolding(false);}
@@ -221,6 +224,11 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
     if(kind==='request' || kind==='withdraw'){
       // Re-read the root owner: a second tap/swipe can arrive before React has rendered its reservation.
       const liveState=owner.getSnapshot(),reason=requestFeedback(liveState,kind);
+      const outgoingCurrent=()=>{const snapshot=owner.getSnapshot();return !!snapshot.actor && !!self && self.publicPlayerId!==card && !snapshot.command && !snapshot.reading && !snapshot.match && snapshot.states.get(card)?.relationship==='outgoing' && current();};
+      if(fromGesture && kind==='request' && outgoingCurrent()) {
+        exit(1,velocity,dx,null,true,outgoingCurrent);
+        return true;
+      }
       if(reason){
         if(kind==='request') {
           if(!liveState.actor)rightTrace('action:no_actor');

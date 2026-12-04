@@ -307,3 +307,25 @@ test('selected create venue cover follows ordinary, contextual and late changing
   const route={id:ids.route,cityId:ids.city,mainImage:image(ids.route)};assert.equal(render(state(ids.route),ids.route,{data:route}),'https://dev.gobadminton.ru'+route.mainImage);
   pending.get(ids.route)!.resolve(Response.json(dto(ids.route)));await new Promise(done=>setImmediate(done));resource.cancel();
 });
+
+test('contextual Android Create renders a nested scroll host while preserving keyboard and footer behavior', async () => {
+  const ts = await import('typescript');
+  const source = read('../src/components/create-game.tsx');
+  const start = source.indexOf('<ScrollView ref={scrollRef}');
+  const end = source.indexOf('>', start);
+  assert.ok(start >= 0 && end > start);
+  const tag = source.slice(start, end) + ' />';
+  const js = ts.transpileModule(`const render = (sheet, Platform, scrollRef, insets, opts) => (${tag}); render;`, {
+    compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+  const render = runInNewContext(js, { React: { createElement: (_host: unknown, props: unknown) => props }, ScrollView: 'ScrollView' }) as
+    (sheet: boolean, platform: { OS: string }, ref: object, insets: { bottom: number }, opts: { footer: object }) => { nestedScrollEnabled?: boolean; keyboardDismissMode: string; keyboardShouldPersistTaps: string; contentContainerStyle: { paddingBottom: number } };
+  const renderHost = (sheet: boolean, os: string) => render(sheet, { OS: os }, {}, { bottom: 20 }, { footer: {} });
+  const contextual = renderHost(true, 'android');
+  assert.equal(contextual.nestedScrollEnabled, true);
+  assert.equal(renderHost(false, 'android').nestedScrollEnabled, false);
+  assert.equal(renderHost(true, 'ios').nestedScrollEnabled, false);
+  assert.equal(contextual.keyboardDismissMode, 'on-drag');
+  assert.equal(contextual.keyboardShouldPersistTaps, 'handled');
+  assert.equal(contextual.contentContainerStyle.paddingBottom, 16);
+});

@@ -78,11 +78,20 @@ test('players name search mirrors web type="search" on iOS only', () => {
   assert.match(web, /aria-label="Найти игрока" type="search"/);
 });
 
-test('Android paths unchanged: no Android branches added, keyboard/inset owners intact, config pinned', () => {
+test('Android keyboard/inset owners intact with scoped Create nested scrolling, config pinned', () => {
   for (const file of touched) {
     const source = read(file);
-    assert.doesNotMatch(source, /Platform\.OS === 'android'|Platform\.OS !== 'ios'|Platform\.select\(/, file);
+    const nested = "nestedScrollEnabled={sheet && Platform.OS === 'android'}";
+    if (file === '../src/components/create-game.tsx') {
+      assert.equal(source.split(nested).length - 1, 1);
+      assert.match(source, /<ScrollView ref=\{scrollRef\} nestedScrollEnabled=\{sheet && Platform\.OS === 'android'\}/);
+    }
+    assert.doesNotMatch(file === '../src/components/create-game.tsx' ? source.replace(nested, '') : source,
+      /Platform\.OS === 'android'|Platform\.OS !== 'ios'|Platform\.select\(/, file);
   }
+  const create = read('../src/components/create-game.tsx');
+  assert.match(create, /const sheetKeyboardOffset = sheet && Platform\.OS === 'ios' \? windowHeight \* 0\.1 : undefined;/);
+  assert.match(create, /<ScreenFrame keyboard header=\{sheet \? undefined : <Header \/>\} keyboardVerticalOffset=\{sheetKeyboardOffset\}>/);
   const ui = read('../src/components/ui.tsx');
   assert.match(ui, /<KeyboardAvoidingView behavior=\{Platform\.OS === 'ios' && keyboard \? 'padding' : undefined\}\s*keyboardVerticalOffset=\{Platform\.OS === 'ios' \? keyboardVerticalOffset : undefined\}/);
   assert.match(ui, /paddingTop: insets\.top, paddingLeft: insets\.left, paddingRight: insets\.right/);

@@ -77,7 +77,7 @@ const screens = {
   browse: '../src/components/player-browse.tsx',
 } as const;
 
-test('Android hardwareBackPress handlers stay byte-identical in all four screens', () => {
+test('Android hardwareBackPress keeps existing layers and consumes base browse Back', () => {
   const profile = read(screens.profile);
   assert.ok(profile.includes(`function ProfileHardwareBack({ editing, onClose }: { editing: boolean; onClose: () => void }) {
   useFocusEffect(useCallback(() => {
@@ -113,11 +113,10 @@ test('Android hardwareBackPress handlers stay byte-identical in all four screens
       if(owner.getSnapshot().match)owner.dismiss();
       else if(tutorial!==0)setTutorial(0);
       else if(info!==null)setInfo(null);
-      else onClose();
       return true;
     });
     return ()=>back.remove();
-  }, [focused,owner,tutorial,info,onClose]);`));
+  }, [focused,owner,tutorial,info]);`));
 });
 
 test('iOS guard is bound to Platform.OS and wired with the same layers in all four screens', () => {
@@ -156,4 +155,17 @@ test('every iOS layer keeps a visible on-screen close/back control', () => {
   assert.match(browse, /accessibilityLabel="Закрыть подсказку" onPress=\{\(\)=>setTutorial\(0\)\}/);
   assert.match(browse, /info===0\?'К обложке':'Назад'/);
   assert.match(browse, /accessibilityLabel="Закрыть свайп и вернуться к игрокам" onPress=\{onClose\}/);
+});
+
+test('browse disables only its native stack edge gesture; explicit close still navigates',()=>{
+  const route=read('../app/players/browse.tsx');
+  assert.match(route,/<Stack\.Screen options=\{\{gestureEnabled:false\}\} \/>/);
+  const body=route.match(/const close = \(\) => \{([^\n]+)\};/)?.[1];assert.ok(body);
+  for(const canGoBack of [true,false]){
+    const calls:string[]=[];
+    const close=new Function('owner','router',body) as (owner:unknown,router:unknown)=>void;
+    close({exit:()=>calls.push('exit')},{canGoBack:()=>canGoBack,back:()=>calls.push('back'),replace:(path:string)=>calls.push(path)});
+    assert.deepEqual(calls,['exit',canGoBack?'back':'/players']);
+  }
+  assert.match(route,/onLogin=\{\(\) => \{void auth\.signIn\('\/players\/browse'\);\}\}/);
 });
