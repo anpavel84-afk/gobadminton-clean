@@ -41,7 +41,12 @@ test('Android KeyboardAvoidingView behavior stays undefined; sheet offset never 
 
   const create = read('../src/components/create-game.tsx');
   assert.match(create, /sheet && Platform\.OS === 'ios' \? windowHeight \* 0\.1 : undefined/);
-  assert.doesNotMatch(create, /Platform\.OS === 'android'|Platform\.select\(/);
+  // The Create body alone opts into Android nested scrolling; retain the
+  // no-other-Android-branch guard for the sheet and keyboard owners.
+  const nested = "nestedScrollEnabled={sheet && Platform.OS === 'android'}";
+  assert.equal(create.split(nested).length - 1, 1);
+  assert.match(create, /<ScrollView ref=\{scrollRef\} nestedScrollEnabled=\{sheet && Platform\.OS === 'android'\}/);
+  assert.doesNotMatch(create.replace(nested, ''), /Platform\.OS === 'android'|Platform\.select\(/);
 
   const layout = read('../app/_layout.tsx');
   assert.match(layout, /presentation: 'formSheet'/);
