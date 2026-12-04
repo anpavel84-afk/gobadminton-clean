@@ -13,7 +13,7 @@ test('messages inbox: iOS-only RefreshControl tintColor reuses brand purple', ()
   for (const name of ['AppState', 'FlatList', 'Image', 'Platform', 'Pressable', 'RefreshControl', 'TextInput', 'View']) {
     assert.match(rnImport, new RegExp(`\\b${name}\\b`));
   }
-  assert.match(messages, /refreshControl=\{<RefreshControl refreshing=\{state\.inboxStatus === 'loading'\} onRefresh=\{\(\) => \{ void owner\.loadInbox\(\); \}\}[\s\S]*?tintColor=\{Platform\.OS === 'ios' \? colors\.purple : undefined\} \/>\}/);
+  assert.match(messages, /refreshControl=\{<RefreshControl refreshing=\{false\} onRefresh=\{\(\) => \{ void owner\.loadInbox\(\); \}\}[\s\S]*?tintColor=\{Platform\.OS === 'ios' \? colors\.purple : undefined\} \/>\}/);
   assert.doesNotMatch(messages, /<FlatList[^>]*\brefreshing=/);
   assert.doesNotMatch(messages, /Platform\.OS === 'android'|Platform\.OS !== 'ios'|Platform\.select\(/);
   assert.doesNotMatch(messages, /colors=\{|progressBackgroundColor=/);
