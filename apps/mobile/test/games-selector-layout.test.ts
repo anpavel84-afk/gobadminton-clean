@@ -8,7 +8,7 @@ test('Games actual city/date selector layout adapts to measured width and font s
   const ts=await import('typescript');
   const source=readFileSync(new URL('../app/games/index.tsx',import.meta.url),'utf8');
   const cityStart=source.indexOf('<Pressable accessibilityRole="button" accessibilityLabel="Выбрать другой город"');
-  const start=source.lastIndexOf('<View ',cityStart),end=source.indexOf('<DiscoveryCreateBanner',cityStart);
+  const start=source.lastIndexOf('<View ',cityStart),end=source.indexOf('<View style={{minHeight: 18}}>',cityStart);
   assert.ok(cityStart>0 && start>=0 && end>start);
   const jsx=source.slice(start,end).trim();
   const decision=source.match(/const stackedSelectors = ([^;]+);/)?.[1] ?? 'false';
@@ -38,4 +38,20 @@ test('Games actual city/date selector layout adapts to measured width and font s
   assert.equal(selected.children[1]!.props.ref,context.dayTrigger);
   assert.equal(render(288,320,1.3,null,null,'Все ближайшие').children[1]!.props.disabled,true);
   assert.match(source,/returnFocusRef=\{dayTrigger\}/);assert.doesNotMatch(jsx,/numberOfLines|maxFontSizeMultiplier|allowFontScaling=\{false\}|ellipsizeMode/);
+});
+
+test('Games loading skeleton appears only before the first page, not above retained pagination', async () => {
+  const ts = await import('typescript');
+  const source = readFileSync(new URL('../app/games/index.tsx', import.meta.url), 'utf8');
+  const expression = source.match(/\{(state.status === 'loading'[^\n]*<TransitionSkeleton \/>)\}/)?.[1];
+  assert.ok(expression);
+  const compiled = ts.transpileModule(`const render = () => (${expression}); render()`, {
+    compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+  const render = (state: object) => runInNewContext(compiled, {
+    state, TransitionSkeleton: 'Skeleton', React: { createElement: (type: string) => ({ type }) },
+  });
+  assert.deepEqual(render({ status: 'loading' })?.type, 'Skeleton');
+  assert.equal(render({ status: 'loading', data: { items: [{ id: 'existing' }], nextCursor: 'next' } }), false);
+  assert.equal(render({ status: 'ready', data: { items: [] } }), false);
 });

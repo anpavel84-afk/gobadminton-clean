@@ -950,3 +950,37 @@ test('#522 APK54 QA1: successful full game source notifies with ready detail and
   assert.ok(observedReadyFresh >= 1, 'subscriber must observe ready matching detail with true freshness during the success notification');
   unsub();
 });
+
+test('focus refresh retains same-owner inbox until authoritative replacement, including an accepted empty page', async () => {
+  const { owner, port } = setup(); const root = owner.mount();
+  let focus = owner.leaseFocus('inbox'); await tick(); assert.equal(owner.getSnapshot().inbox?.items.length,4);
+  focus(); const pending = deferred<InboxPage>(); port.inbox = () => pending.promise;
+  focus = owner.leaseFocus('inbox'); assert.equal(owner.getSnapshot().inbox?.items.length,4);
+  pending.resolve({...page,items:[]}); await tick(); assert.equal(owner.getSnapshot().inbox?.items.length,0);
+  focus(); const again = deferred<InboxPage>(); port.inbox = () => again.promise;
+  focus = owner.leaseFocus('inbox'); assert.deepEqual(owner.getSnapshot().inbox?.items,[]);
+  again.resolve({...page,items:[page.items[0]!]}); await tick(); assert.equal(owner.getSnapshot().inbox?.items.length,1);
+  focus(); root();
+});
+
+test('retained inbox is fenced by session, filter and private denial during authoritative refresh', async () => {
+  const { owner, port } = setup();
+  await owner.loadInbox();
+  const old = deferred<InboxPage>(); port.inbox = () => old.promise;
+  const pending = owner.loadInbox();
+  assert.deepEqual(owner.getSnapshot().inbox, page);
+  owner.setActor({ ...actor, sessionId: 'session-b', generation: 2 });
+  assert.equal(owner.getSnapshot().inbox, null);
+  old.resolve(page); await pending;
+  assert.equal(owner.getSnapshot().inbox, null);
+  port.inbox = async () => page; await owner.loadInbox();
+  const filtered = deferred<InboxPage>(); port.inbox = () => filtered.promise;
+  const changing = owner.loadInbox('unread');
+  assert.equal(owner.getSnapshot().inbox, null);
+  filtered.resolve({ ...page, items: [] }); await changing;
+  assert.deepEqual(owner.getSnapshot().inbox?.items, []);
+  port.inbox = async () => { throw new MessagesError('private', 403); };
+  await owner.loadInbox('unread');
+  assert.equal(owner.getSnapshot().inbox, null);
+  assert.match(owner.getSnapshot().notice ?? '', /Доступ/);
+});

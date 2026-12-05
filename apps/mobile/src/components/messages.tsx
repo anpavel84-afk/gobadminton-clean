@@ -20,6 +20,8 @@ import { gamePath } from '../native-auth-protocol.ts';
 import type { Actor } from '../participation.ts';
 import { formatLabel, levelLabel } from '../presentation.ts';
 import { colors } from '../theme.ts';
+import { useDelayedLoading } from '../hooks.ts';
+import { TransitionSkeleton } from './transition-loading.tsx';
 import { DiscoveryIcon } from './discovery-icon.tsx';
 import { InvitationChooser } from './invitation-chooser.tsx';
 import { profileFromConversationPath } from '../profile-return.ts';
@@ -174,11 +176,13 @@ export function NativeMessagesInbox() {
   const [filter, setFilter] = useState<InboxFilter>('all');
   const [filterOpen, setFilterOpen] = useState(false);
   const filterTrigger = useRef<ComponentRef<typeof Pressable>>(null);
+  const currentActor = auth.status === 'authenticated' && !!auth.me && state.actor?.actorId === auth.me.id && state.actor?.sessionId === auth.me.session.id;
   useFocusEffect(useCallback(() => {
-    if (auth.status !== 'authenticated') return;
+    if (!currentActor) return;
     return owner.leaseFocus('inbox');
-  }, [owner, auth.status]));
-  const items = filterLoadedInbox(state.inbox?.items ?? [], filter);
+  }, [owner, currentActor, auth.me?.id, auth.me?.session.id]));
+  const items = filterLoadedInbox(currentActor ? state.inbox?.items ?? [] : [], filter);
+  const busyNotice = useDelayedLoading(currentActor && state.inboxStatus === 'loading');
   return <ScreenFrame header={<Header />}>
     <View style={{ paddingHorizontal: 16, paddingTop: 16, gap: 8 }}>
       <Label style={{ fontSize: 12, lineHeight: 16, color: colors.secondary, letterSpacing: 0.6, textTransform: 'uppercase' }}>Личные и игровые</Label>
@@ -198,11 +202,12 @@ export function NativeMessagesInbox() {
         <DiscoveryChip key={value} title={inboxFilterLabels[value]} selected={filter === value}
           onPress={() => { setFilter(value); setFilterOpen(false); }} />)}
     </DiscoverySheet>
-    {auth.status !== 'authenticated' ? <View style={{ padding: 16 }}><PrivateEntry /></View> : <>
+    {auth.status !== 'authenticated' ? <View style={{ padding: 16 }}><PrivateEntry /></View> : !currentActor ? <TransitionSkeleton /> : <>
+      <View style={{minHeight: 18, paddingHorizontal: 16}}>{busyNotice && <Label accessibilityLiveRegion="polite">{state.inbox ? 'Обновляем сообщения…' : 'Загружаем сообщения…'}</Label>}</View>
       <FlatList data={items} keyExtractor={i => `${i.kind}:${i.id}`} contentContainerStyle={{ padding: 16, gap: 0, flexGrow: 1 }}
-        refreshControl={<RefreshControl refreshing={state.inboxStatus === 'loading'} onRefresh={() => { void owner.loadInbox(); }}
+        refreshControl={<RefreshControl refreshing={false} onRefresh={() => { void owner.loadInbox(); }}
           tintColor={Platform.OS === 'ios' ? colors.purple : undefined} />}
-        ListEmptyComponent={<Label>{state.inboxStatus === 'loading' ? 'Загружаем сообщения…' : state.inboxStatus === 'error' ? 'Не удалось загрузить сообщения' : state.inboxStatus === 'ready' ? 'Здесь пока пусто. Здесь появятся переписки, приглашения и чаты ваших игр.' : 'Сообщения'}</Label>}
+        ListEmptyComponent={!state.inbox && (state.inboxStatus === 'loading' || state.inboxStatus === 'idle') ? <TransitionSkeleton /> : <Label>{state.inboxStatus === 'error' && !state.inbox ? 'Не удалось загрузить сообщения' : 'Здесь пока пусто. Здесь появятся переписки, приглашения и чаты ваших игр.'}</Label>}
         renderItem={({ item }) => <Pressable accessibilityRole="button" onPress={() => router.push(inboxDestination(item) as '/messages')}
           style={{ borderBottomColor: colors.line, borderBottomWidth: 1, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           {item.peer && <MessageAvatar peer={item.peer} />}
@@ -217,7 +222,7 @@ export function NativeMessagesInbox() {
           </View>
         </Pressable>}
         ListFooterComponent={<>{state.inboxError && <Label accessibilityRole="alert">Не удалось загрузить. Повторите обновление.</Label>}
-          {(state.inboxStatus === 'error' || state.notice) && <TextButton title="Повторить" onPress={() => { void owner.loadInbox(); }} />}
+          {(state.inboxStatus === 'error' || state.inboxError || state.notice) && <TextButton title="Повторить" onPress={() => { void owner.loadInbox(); }} />}
           {state.inbox?.nextCursor && <PrimaryButton disabled={state.loadingMore} title="Ещё сообщения" onPress={() => { void owner.loadInbox(state.filter, state.inbox!.nextCursor!); }} />}</>} />
     </>}
   </ScreenFrame>;

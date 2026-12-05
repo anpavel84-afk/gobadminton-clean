@@ -1,5 +1,7 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, AppState } from 'react-native';
+import { gamesCities } from './games-cities.ts';
+import type { City } from './public-api.ts';
 import { LatestResource } from './resource.ts';
 import type { ResourceState } from './resource.ts';
 import { futureItems, nextExpiryDelay } from './upcoming.ts';
@@ -39,4 +41,23 @@ export function useReduceMotion() {
     return () => { active = false; subscription.remove(); };
   }, []);
   return reduceMotion;
+}
+
+/** Delay only the feedback, never completion or the underlying request. */
+export function useDelayedLoading(active: boolean, delay = 250) {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!active) { setVisible(false); return; }
+    const timer = setTimeout(() => setVisible(true), delay);
+    return () => clearTimeout(timer);
+  }, [active, delay]);
+  return active && visible;
+}
+
+/** Only Games shares this public catalogue across route remounts; every read stays generation fenced. */
+export function useGamesCities(task: (signal: AbortSignal) => Promise<City[]>) {
+  const state = useSyncExternalStore(gamesCities.subscribe, gamesCities.getSnapshot, gamesCities.getSnapshot);
+  const cancel = useRef<(() => void) | null>(null);
+  useEffect(() => { cancel.current = gamesCities.start(task).cancel; return () => { cancel.current?.(); cancel.current = null; }; }, [task]);
+  return {state, retry: () => { cancel.current = gamesCities.start(task).cancel; }};
 }

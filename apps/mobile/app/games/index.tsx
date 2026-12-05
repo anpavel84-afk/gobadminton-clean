@@ -7,7 +7,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { gamesContext, gamesRoute, retainedGamesOffset } from '../../src/maps.ts';
 import type { GamesListBookmark } from '../../src/maps.ts';
 import { cityFieldLabel, selectedCity } from '../../src/entry.ts';
-import { useResource, useUpcomingItems } from '../../src/hooks.ts';
+import { useDelayedLoading, useGamesCities, useResource, useUpcomingItems } from '../../src/hooks.ts';
 import { gamesResourceKey, publicApi } from '../../src/public-api.ts';
 import type { GameFilters, GamePage, PublicGame } from '../../src/public-api.ts';
 import { appendUpcomingPage } from '../../src/upcoming.ts';
@@ -16,8 +16,9 @@ import { cityDate, discoveryCityHeading, discoveryDateLabel, discoveryDayBounds,
 import { colors } from '../../src/theme.ts';
 import { GameCard } from '../../src/components/game-card.tsx';
 import { NativeMapButton } from '../../components/NativeMapButton.tsx';
+import { TransitionSkeleton } from '../../src/components/transition-loading.tsx';
 import { DiscoveryIcon } from '../../src/components/discovery-icon.tsx';
-import { DiscoveryChip, DiscoveryCreateBanner, DiscoverySheet, ErrorState, Header, Label, Loading, PrimaryButton, ScreenFrame, TextButton, styles } from '../../src/components/ui.tsx';
+import { DiscoveryChip, DiscoveryCreateBanner, DiscoverySheet, ErrorState, Header, Label, PrimaryButton, ScreenFrame, TextButton, styles } from '../../src/components/ui.tsx';
 
 const noGames: PublicGame[] = [];
 const activities = [{ kind: 'all', label: 'Все' }, { kind: 'regular', label: 'Обычные' }, { kind: 'trainer_led', label: 'С тренером' }] as const;
@@ -40,7 +41,8 @@ export default function GuestGames() {
   const filterTrigger = useRef<ComponentRef<typeof Pressable>>(null), dayTrigger = useRef<ComponentRef<typeof Pressable>>(null);
   const [, tick] = useState(0);
   const citiesTask = useCallback((signal: AbortSignal) => publicApi.cities(signal), []);
-  const cities = useResource('cities', citiesTask);
+  const cities = useGamesCities(citiesTask);
+  const cityLoadingNotice = useDelayedLoading(cities.state.status === 'loading');
   const city = selectedCity(cities.state.data ?? [], context?.cityId ?? preferences.cityId);
   const cityId = city?.id ?? null, timezone = city?.defaultTimezone;
   useEffect(() => {
@@ -69,6 +71,7 @@ export default function GuestGames() {
   const gamesTask = useCallback((signal: AbortSignal): Promise<GamePage> => cityId
     ? publicApi.games(cityId, undefined, signal, listFilters) : Promise.resolve({ items: [], nextCursor: null }), [cityId, day, activityKind, timezone, trainer]);
   const { state, retry, resource } = useResource(key, gamesTask);
+  const gameLoadingNotice = useDelayedLoading(state.status === 'loading');
   // The raw upcoming list/cursor stays owned by the resource. Level never changes its key/task.
   useStartupContent('/games', initialGamesReady({ hydrated, cityStatus: cities.state.status, selectedCityId: cityId, gamesStatus: state.status, gamesKey: state.key, expectedGamesKey: key }));
   const items = useUpcomingItems(state.data?.items ?? noGames);
@@ -106,19 +109,20 @@ export default function GuestGames() {
         </View>
         <View onLayout={event => setSelectorWidth(event.nativeEvent.layout.width)} style={[feed.selectors, stackedSelectors && { flexDirection: 'column' }]}>
           <Pressable accessibilityRole="button" accessibilityLabel="Выбрать другой город" onPress={selectCity} style={[feed.selector, stackedSelectors ? { flex: 0, alignSelf: 'stretch' } : { flex: 0.45 }]}>
-            <View style={{ flex: 1, minWidth: 0 }}><Label style={feed.hint}>Где играем</Label><Label style={feed.value}>{cityFieldLabel({ hydrated, status: cities.state.status, city, savedCityId: preferences.cityId, emptyLabel: 'Не выбран' })}</Label></View><DiscoveryIcon name="chevron" />
+            <View style={{ flex: 1, minWidth: 0 }}><Label style={feed.hint}>Где играем</Label>{!cities.state.data && (cities.state.status === 'idle' || cities.state.status === 'loading') ? <View accessible={false} importantForAccessibility="no-hide-descendants" style={{width: 80, height: 18, borderRadius: 8, backgroundColor: colors.line}} /> : <Label style={feed.value}>{cityFieldLabel({ hydrated, status: cities.state.status, city, savedCityId: preferences.cityId, emptyLabel: 'Не выбран' })}</Label>}</View><DiscoveryIcon name="chevron" />
           </Pressable>
           <Pressable ref={dayTrigger} accessibilityRole="button" accessibilityLabel={`Когда: ${dayLabel}`} accessibilityState={{ expanded: sheet === 'day', disabled: !city }} disabled={!city} onPress={() => setSheet('day')} style={[feed.selector, stackedSelectors ? { flex: 0, alignSelf: 'stretch' } : { flex: 0.55 }]}>
             <View style={{ flex: 1, minWidth: 0 }}><Label style={feed.hint}>Когда</Label><Label style={feed.value}>{dayLabel}</Label></View><DiscoveryIcon name="chevron" />
           </Pressable>
         </View>
+        <View style={{minHeight: 18}}>{(cityLoadingNotice || gameLoadingNotice && !!city) && <Label accessibilityLiveRegion="polite">{cityLoadingNotice ? 'Обновляем города…' : 'Загружаем игры…'}</Label>}</View>
         <DiscoveryCreateBanner onPress={() => router.push('/games/create')} />
         <View style={feed.filters}>
           <View style={feed.chips}>{activities.map(a => <DiscoveryChip key={a.kind} title={a.label} selected={a.kind === activityKind} onPress={() => setActivityKind(a.kind)} />)}</View>
           <Pressable ref={filterTrigger} accessibilityRole="button" accessibilityLabel="Фильтры" accessibilityHint={skill ? `Уровень ${skill.label}` : undefined} accessibilityState={{ expanded: sheet === 'level' }} onPress={() => { setLevelChoices(false); setSheet('level'); }} style={[feed.iconButton, level ? { backgroundColor: colors.limeSoft } : undefined]}><DiscoveryIcon name="filter" /></Pressable>
         </View>
         {storageError && <Label>Настройки недоступны. Выбранный город действует в этом запуске.</Label>}
-        {(!hydrated || cities.state.status === 'loading') && <Loading title="Загружаем города…" />}
+        {(!hydrated || cities.state.status === 'idle' || cities.state.status === 'loading') && !cities.state.data && <TransitionSkeleton />}
         {cities.state.status === 'error' && <ErrorState error={cities.state.error} retry={cities.retry} />}
         {hydrated && cities.state.status === 'ready' && !city && <View style={styles.card}>
           <Label accessibilityRole="header" style={styles.subtitle}>{preferences.cityId ? 'Сохранённый город недоступен' : 'Сначала выберите город'}</Label>
@@ -136,7 +140,7 @@ export default function GuestGames() {
           {trainer ? <Label accessibilityLiveRegion="polite" style={feed.body}>Тренировки выбранного тренера · {dayLabel}</Label> : null}
           {trainer ? <TextButton title="Все тренировки" onPress={clearTrainer} /> : null}
           {level && <Label accessibilityLiveRegion="polite" style={feed.body}>Уровень {skill?.label} · только загруженные игры (ntrp v1)</Label>}
-          {state.status === 'loading' && <Loading />}
+          {state.status === 'loading' && !state.data && <TransitionSkeleton />}
           {state.status === 'error' && <ErrorState error={state.error} retry={state.data?.nextCursor ? more : retry} />}
           {state.status === 'ready' && !items.length && <View style={{ gap: 12, alignItems: 'flex-start', paddingHorizontal: 24, paddingVertical: 36,
             borderWidth: 1, borderColor: colors.line, borderRadius: 18, backgroundColor: colors.card }} accessibilityLiveRegion="polite">
