@@ -9,7 +9,7 @@
       "ios",
       "android"
     ],
-    "orientation": "default",
+    "orientation": "portrait",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": false,
@@ -50,7 +50,7 @@
           ]
         }
       ],
-      "versionCode": 90
+      "versionCode": 91
     },
     "plugins": [
       "expo-router",

@@ -1202,10 +1202,11 @@ async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:
   const trace=await import('../src/right-gesture-trace.ts');
   const source=readFileSync(new URL('../src/components/player-browse.tsx',import.meta.url),'utf8');
   const body=source.slice(source.indexOf('export function PlayerBrowse('),source.indexOf('  return <ScreenFrame>')).replace('export function','function')+
-    '  return {handlers,action,vertical,undo,finishTutorial,setSize,info,tutorial,blocked,card,view,intent,reopenTutorial,requestStatus,requestTitle,actionNotice};\n}';
+    '  return {handlers,action,confirmWithdraw,vertical,undo,finishTutorial,setSize,info,tutorial,blocked,card,view,intent,reopenTutorial,requestStatus,requestTitle,actionNotice};\n}';
   const cells:unknown[]=[],effects:{deps:unknown[];cleanup?:()=>void}[]=[];
   const jobs:(()=>void)[]=[],writes:{key:string;value:string}[]=[],details:string[]=[];
   const announcements:string[]=[];
+  const alerts:{text:string;onPress?:()=>void}[][]=[];
   let cursor=0,login=0,close=0,profileRetries=0,back:(()=>boolean)|undefined;
   const useState=(init:unknown)=>{
     const n=cursor++;if(!(n in cells))cells[n]=typeof init==='function'?(init as ()=>unknown)():init;
@@ -1223,12 +1224,13 @@ async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:
   const renderBody=runInNewContext(`(${stripTypeScriptTypes(body)})`,{
     ...pure,...trace,Constants:{expoConfig:{extra:{rightGestureTrace:options.trace===true},android:{package:'ru.gobadminton.mobile.dev'},slug:'gobadminton-mobile-dev'}},Platform:{OS:'android'},API_ORIGIN:'https://dev.gobadminton.ru',useState,useRef,useEffect:effect,useLayoutEffect:effect,useRouter:()=>({push:()=>{throw Error('Unexpected navigation');}}),
     useReduceMotion:()=>options.reduced===true,useSafeAreaInsets:()=>({bottom:16}),useWindowDimensions:()=>({height:780,width:360,fontScale:1}),playerMediaUrl:()=>null,
+    Alert:{alert:(_title:string,_message:string,buttons:{text:string;onPress?:()=>void}[])=>alerts.push(buttons)},
     findNodeHandle:()=>null,AccessibilityInfo:{announceForAccessibility:(line:string)=>announcements.push(line),setAccessibilityFocus:()=>{}},
     Animated:{ValueXY,Value,timing:(_value:unknown,config:{toValue:unknown;duration:number})=>({start:(done?:(result:{finished:boolean})=>void)=>{if(options.queued)animations.push({...config,done});else done?.({finished:true});}})},
     PanResponder:{create:(value:unknown)=>value},
     BackHandler:{addEventListener:(_name:string,fn:()=>boolean)=>{back=fn;return {remove:()=>{back=undefined;}};}},
     AsyncStorage:{getItem:async()=>options.tutorial?null:'complete',setItem:async(key:string,value:string)=>{writes.push({key,value});}},
-  }) as (props:object)=>{handlers:Record<string,(event:unknown,gesture?:unknown)=>unknown>;action:(kind:string)=>void;
+  }) as (props:object)=>{handlers:Record<string,(event:unknown,gesture?:unknown)=>unknown>;action:(kind:string)=>void;confirmWithdraw:()=>void;
     vertical:(up:boolean)=>void;undo:()=>void;finishTutorial:()=>void;setSize:(size:object)=>void;info:number|null;tutorial:number;blocked:boolean;card?:string;view?:{relationship:string;capabilities:{canWithdraw:boolean}};intent:string|null;reopenTutorial:()=>void;requestStatus:string|null;requestTitle:string;actionNotice:string|null};
   const render=()=>{
     cursor=0;
@@ -1239,12 +1241,12 @@ async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:
   };
   let value=render();await new Promise(done=>setImmediate(done));value=render();
   value.setSize({width:360,height:500});value=render();
-  return {render,writes,details,announcements,animations,positions,profileRetries:()=>profileRetries,login:()=>login,close:()=>close,back:()=>back!(),
+  return {render,writes,details,announcements,alerts,animations,positions,profileRetries:()=>profileRetries,login:()=>login,close:()=>close,back:()=>back!(),
     cleanup:()=>effects.forEach(e=>e.cleanup?.())};
 }
 test('fresh outgoing and mutual cards retain explicit, capability-gated withdrawal',async()=>{
   const source=readFileSync(new URL('../src/components/player-browse.tsx',import.meta.url),'utf8');
-  assert.match(source,/!holding && view\?\.capabilities\.canWithdraw && <View[^\n]*><TextButton light title="Отозвать предложение" onPress=\{\(\)=>action\('withdraw'\)\}/);
+  assert.match(source,/view\?\.capabilities\.canWithdraw \? <TextButton light title="Отозвать" onPress=\{confirmWithdraw\}/);
   const actor={actorId:'withdraw-actor',sessionId:'withdraw-session',generation:1};
   const peer={publicPlayerId:'peer',displayName:'Тест',cityId:null,areaKey:null,level:null,bio:null,trainer:false,lookingForGame:true};
   for(const relationship of ['outgoing','mutual'] as const) for(const canWithdraw of [true,false]) {
@@ -1254,10 +1256,30 @@ test('fresh outgoing and mutual cards retain explicit, capability-gated withdraw
     owner.setActor(actor);owner.stage({cityId:null,name:'',looking:false,trainer:false},{items:[peer],nextCursor:null});owner.enter();
     const ui=await mountBrowseEvents(owner);await new Promise(done=>setImmediate(done));const card=ui.render();
     assert.equal(card.card,'peer');assert.equal(card.view?.relationship,relationship);assert.equal(card.view?.capabilities.canWithdraw,canWithdraw);assert.equal(packets.length,0);
-    card.action('withdraw');await new Promise(done=>setImmediate(done));
+    card.confirmWithdraw();assert.equal(packets.length,0);
+    if(canWithdraw){assert.equal(ui.alerts.length,1);assert.equal(ui.alerts[0]![0]!.text,'Отмена');ui.alerts[0]![1]!.onPress!();}
+    else assert.equal(ui.alerts.length,0);
+    await new Promise(done=>setImmediate(done));
     assert.equal(packets.length,canWithdraw?1:0);
     if(canWithdraw){const packet=packets[0]!;if(packet.kind!=='withdraw')throw Error('wrong command');assert.equal(packet.path,`/play-interests/${interestReceipt.interestId}/withdraw`);assert.equal(packet.body.expectedVersion,'42');assert.equal(packet.key,'withdraw-key');assert.equal(owner.getSnapshot().notice,'Предложение отозвано.');}
     ui.cleanup();
+  }
+});
+
+test('withdraw confirmation cancellation and stale actor or card cannot dispatch',async()=>{
+  const actor={actorId:'withdraw-actor',sessionId:'withdraw-session',generation:1};
+  const peer={publicPlayerId:'peer',displayName:'Тест',cityId:null,areaKey:null,level:null,bio:null,trainer:false,lookingForGame:true};
+  for(const boundary of ['cancel','actor','card'] as const){
+    const packets:PlayInterestPacket[]=[];
+    const view={relationship:'outgoing' as const,interestId:interestReceipt.interestId,version:'42',capabilities:{canSend:false,canWithdraw:true}};
+    const owner=new PlayInterestCoordinator({read:async()=>({items:[view]}),send:async packet=>{packets.push(packet);return {...interestReceipt,outcome:'withdrawn'};},random:()=> 'withdraw-key'});
+    owner.setActor(actor);owner.stage({cityId:null,name:'',looking:false,trainer:false},{items:[peer,{...peer,publicPlayerId:'other'}],nextCursor:null});owner.enter();
+    const ui=await mountBrowseEvents(owner);await new Promise(done=>setImmediate(done));ui.render().confirmWithdraw();
+    assert.equal(ui.alerts.length,1);
+    if(boundary==='actor')owner.setActor({...actor,sessionId:'other',generation:2});
+    if(boundary==='card')owner.select('other',owner.getSnapshot().episode);
+    if(boundary!=='cancel')ui.alerts[0]![1]!.onPress!();
+    await new Promise(done=>setImmediate(done));assert.equal(packets.length,0);ui.cleanup();
   }
 });
 
@@ -1347,7 +1369,7 @@ test('actual guest component tutorial persists only after both steps for this ac
 
 test('right swipe reports deferred checking/sending and outgoing receipt advances once through the real owner/API',async()=>{
   const component=readFileSync(new URL('../src/components/player-browse.tsx',import.meta.url),'utf8');
-  assert.match(component,/state\.command \? requestStatus : actionNotice \?\? requestStatus/);
+  assert.match(component,/state\.command \? requestStatus : actionNotice \?\? state\.notice \?\? requestStatus/);
   const s=setup(sessionEnvelope());await s.auth.hydrate();
   const none={relationship:'none',interestId:null,version:null,capabilities:{canSend:true,canWithdraw:false}};
   const eligibility=deferred<unknown>(),send=deferred<unknown>();

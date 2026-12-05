@@ -12,7 +12,7 @@ test('player-browse tutorial Modal opts into iosModalOrientations (undefined on 
   assert.match(browse, /import \{ iosModalOrientations, Label, PrimaryButton, ScreenFrame, TextButton \} from '\.\/ui\.tsx';/);
   assert.match(browse, /<Modal transparent visible=\{focused && tutorialReady===actorKey && tutorial!==0 && !!peer && !match\} animationType="none" supportedOrientations=\{iosModalOrientations\} onRequestClose=\{\(\)=>setTutorial\(0\)\}>/);
   const ui = read('../src/components/ui.tsx');
-  assert.match(ui, /export const iosModalOrientations = Platform\.OS === 'ios' \? \(\['portrait', 'landscape'\] as const\) : undefined;/);
+  assert.match(ui, /export const iosModalOrientations = Platform\.OS === 'ios' \? \(\['portrait'\] as const\) : undefined;/);
 });
 
 test('ScreenFrame keyboardVerticalOffset is iOS-only; formSheet create path supplies it; ordinary path does not', () => {
