@@ -1,6 +1,6 @@
 import type { ComponentRef } from 'react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, BackHandler, findNodeHandle, Image, Modal, PanResponder, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, Alert, Animated, BackHandler, findNodeHandle, Image, Modal, PanResponder, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import type { GestureResponderEvent, PanResponderCallbacks, PanResponderGestureState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
@@ -30,6 +30,19 @@ const useIosBack = bindIosBack(Platform.OS, usePreventRemove);
 function BrowseIosBack({open,onBack}:{open:boolean;onBack:()=>void}) {
   useIosBack(open,onBack);
   return null;
+}
+
+/** Reserve the measured largest status at the actual width and font scale. */
+function BrowseStatusSlot({text}:{text:string|null}) {
+  const [heights,setHeights]=useState<number[]>([]);
+  const samples=['Проверяем доступность предложения…','Предложение уже отправлено.','Вы оба хотите сыграть.'];
+  return <View style={{minHeight:Math.max(0,...heights)}}>
+    {samples.map((sample,index)=><View key={sample} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+      style={{position:'absolute',left:0,right:0,top:0,opacity:0}} onLayout={event=>{const height=event.nativeEvent.layout.height;setHeights(old=>old[index]===height?old:Object.assign([...old],{[index]:height}));}}>
+      <Label style={{color:colors.card}}>{sample}</Label>
+    </View>)}
+    {!!text && <Label accessibilityLiveRegion="polite" style={{color:colors.card}}>{text}</Label>}
+  </View>;
 }
 
 // Exact existing canonical/ce252.svg fallback, shared visually with PlayerProfile.
@@ -77,6 +90,7 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
     return focused && live.current.focused && live.current.peer===card && live.current.episode===episode && live.current.authorityKey===authorityKey && live.current.selfKey===selfKey && actor===authorityKey && snapshot.active && snapshot.foreground && snapshot.episode===episode && snapshot.selected===card;
   };
   const blocked = !focused || !state.foreground || !!state.match || tutorialReady!==actorKey || tutorial!==0;
+  const blockedRef=useRef(blocked);blockedRef.current=blocked;
   const view = card ? state.states.get(card) : undefined;
   const expanded = card && detail.id===card && detail.status==='ready' ? detail.data : null;
   const display = expanded ?? peer;
@@ -266,6 +280,17 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
     motion.current=null;setHolding(false);
     exit(-1,velocity,dx);return false;
   };
+  const confirmWithdraw = () => {
+    if(!current() || blockedRef.current || !card || requestFeedback(owner.getSnapshot(),'withdraw'))return;
+    Alert.alert('Отозвать предложение?', 'Игрок больше не увидит это предложение.', [
+      {text:'Отмена',style:'cancel'},
+      {text:'Отозвать',style:'destructive',onPress:()=>{
+        const snapshot=owner.getSnapshot();
+        if(!current() || blockedRef.current || snapshot.match || snapshot.reading || snapshot.command || !snapshot.states.get(card)?.capabilities.canWithdraw)return;
+        action('withdraw');
+      }},
+    ]);
+  };
   const callbacks:PanResponderCallbacks = {
     onStartShouldSetPanResponder:(event:GestureResponderEvent)=>{
       if(!blocked && !flying.current && !motion.current && current()){
@@ -381,15 +406,13 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
             <Label style={{fontSize:24,lineHeight:32,fontWeight:'700',color:intent==='skip'?colors.card:colors.ink}}>{intent==='skip'?'← Пропустить':'Давай сыграем →'}</Label>
           </View>}
         </Animated.View>
-          {(requestStatus || actionNotice) && <View pointerEvents="none" style={{position:'absolute',top:64,left:16,right:16,backgroundColor:colors.ink,padding:8,borderRadius:8}}>
-            <Label accessibilityLiveRegion="polite" style={{color:colors.card}}>{state.command ? requestStatus : actionNotice ?? requestStatus}</Label>
-          </View>}
         {/* Fixed pager and action slots reserve their actual height before the cover grows. */}
         <ScrollView style={{flexGrow:0,maxHeight:'45%',backgroundColor:'#0f1c15'}} contentContainerStyle={{paddingHorizontal:12,paddingVertical:8,gap:8}}>
           <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8}}>
             <View style={{flex:1}}><TextButton light title={info===null?'Подробнее об игроке':info===0?'К обложке':'Назад'} onPress={()=>{if(blocked || !current())return;if(info===null)openInfo();else vertical(false);}} /></View>
             {info!==null && info<infoLast && <View style={{flex:1}}><TextButton light title="Ещё сведения" onPress={()=>{if(!blocked && current())vertical(true);}} /></View>}
           </View>
+          <BrowseStatusSlot text={state.command ? requestStatus : actionNotice ?? state.notice ?? requestStatus} />
           <View style={{flexDirection:'row',alignItems:'center',gap:8}}>
             <Pressable accessibilityRole="button" accessibilityLabel="Вернуть пропущенного игрока" accessibilityState={{disabled:!skipped.length || blocked}}
               disabled={!skipped.length || blocked} onPress={undo} style={{minWidth:48,minHeight:48,alignItems:'center',justifyContent:'center',opacity:skipped.length?1:.45}}>
@@ -398,22 +421,21 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
             <Pressable accessibilityRole="button" accessibilityLabel="Пропустить игрока" accessibilityState={{disabled:blocked}} disabled={blocked} onPress={()=>action('skip')}
               style={{flex:1,minHeight:48,alignItems:'center',justifyContent:'center',paddingHorizontal:6}}><Label style={{color:colors.card,textAlign:'center'}}>Пропустить</Label></Pressable>
             <View style={{flex:1.35,flexDirection:'row'}}>
-              <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none" style={{width:'100%',opacity:0}}><PrimaryButton title="Предложение отправлено" disabled /></View>
-              <View style={{width:'100%',marginLeft:'-100%',justifyContent:'center'}}><PrimaryButton title={holding || state.command?.packet.kind==='send' ? 'Давай сыграем' : requestTitle}
-                disabled={blocked || !!state.command || !!state.actor && !!self && (state.reading || !view?.capabilities.canSend)} onPress={()=>action('request')} /></View>
+              <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none" style={{width:'100%',opacity:0}}><PrimaryButton title="Давай сыграем" disabled /></View>
+              <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none" style={{width:'100%',marginLeft:'-100%',opacity:0}}><TextButton light title="Отозвать" onPress={()=>{}} /></View>
+              <View style={{width:'100%',marginLeft:'-100%',justifyContent:'center'}}>
+                {!holding && !state.reading && !state.command && view?.capabilities.canWithdraw ? <TextButton light title="Отозвать" onPress={confirmWithdraw} />
+                  : (!view || view.capabilities.canSend || state.reading || !!state.command || !state.actor || !self) ? <PrimaryButton title={holding || state.command ? 'Давай сыграем' : requestTitle}
+                    disabled={blocked || !!state.command || !!state.actor && !!self && (state.reading || !view?.capabilities.canSend)} onPress={()=>action('request')} /> : null}
+              </View>
             </View>
           </View>
           {info!==null && detail.id===card && detail.status==='loading' && <Label style={{color:colors.card}}>Загружаем подробности…</Label>}
           {info!==null && detail.id===card && detail.status==='error' && <TextButton light title="Повторить загрузку профиля" onPress={()=>onDetail(card!)} />}
-          <View>
-            <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none" style={{opacity:0}}><TextButton light title="Отозвать предложение" onPress={()=>{}} /></View>
-            {!holding && view?.capabilities.canWithdraw && <View style={{position:'absolute',top:0,bottom:0,left:0,right:0,justifyContent:'center'}}><TextButton light title="Отозвать предложение" onPress={()=>action('withdraw')} /></View>}
-          </View>
           {!view && state.actor && !state.reading && <TextButton light title="Проверить доступность предложения" onPress={()=>{if(card)void owner.refresh([card]);}} />}
           {view?.relationship==='unavailable' && <Label style={{color:colors.card}}>Предложение сейчас недоступно.</Label>}
           {state.actor && !self && <TextButton light title="Проверить свой игровой профиль" onPress={onProfileRetry} />}
           {status==='error' && <TextButton light title="Повторить загрузку каталога" onPress={onRetry} />}
-          {state.notice && <Label accessibilityLiveRegion="polite" style={{color:colors.card}}>{state.notice}</Label>}
           {state.command?.status==='unknown' && <PrimaryButton title="Проверить результат исходного запроса" onPress={()=>{void owner.reconcile();}} />}
         </ScrollView>
       </> : <ScrollView contentContainerStyle={{flexGrow:1,justifyContent:'center',padding:24,paddingTop:72,gap:16}}>
