@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { URL, fileURLToPath } from 'node:url';
+import type { Node } from 'typescript';
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -16,24 +17,41 @@ const modalOwners = [
   '../src/components/venue-community.tsx',
   '../src/components/friendly-match.tsx',
   '../src/components/player-browse.tsx',
+  '../src/components/game-recommendation.tsx',
+  '../src/components/public-role-reviews.tsx',
+  '../src/components/own-venue-reviews.tsx',
+  '../src/components/game-comments.tsx',
+  '../src/components/venue-experience-composer.tsx',
+  '../src/components/friendships.tsx',
   '../app/players/index.tsx',
 ] as const;
 const touched = [...modalOwners, '../src/components/create-game.tsx'] as const;
 
-test('iOS Modal orientations: shared constant is iOS-only and matches the rotating app', () => {
+test('iOS Modal orientations: shared constant is iOS-only and matches the portrait app', () => {
   assert.ok(root.includes('mobile'));
   const ui = read('../src/components/ui.tsx');
-  assert.match(ui, /export const iosModalOrientations = Platform\.OS === 'ios' \? \(\['portrait', 'landscape'\] as const\) : undefined;/);
+  assert.match(ui, /export const iosModalOrientations = Platform\.OS === 'ios' \? \(\['portrait'\] as const\) : undefined;/);
   const app = JSON.parse(read('../app.json')) as { expo: { orientation: string } };
-  assert.equal(app.expo.orientation, 'default');
+  assert.equal(app.expo.orientation, 'portrait');
 });
 
-test('iOS Modal orientations: every Modal in scope opts in, so landscape is not forced back to portrait', () => {
+test('iOS Modal orientations: every Modal in scope uses the portrait policy', async () => {
+  const ts = await import('typescript');
   for (const file of modalOwners) {
     const source = read(file);
-    const modals = source.match(/<Modal\b[^>]*>/g) ?? [];
-    assert.ok(modals.length > 0, `${file} renders a Modal`);
-    for (const modal of modals) assert.match(modal, /supportedOrientations=\{iosModalOrientations\}/, `${file}: ${modal}`);
+    const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    let count = 0;
+    const visit = (node: Node) => {
+      if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText(parsed) === 'Modal') {
+        count++;
+        const orientation = node.attributes.properties.find(prop => ts.isJsxAttribute(prop) && prop.name.getText(parsed) === 'supportedOrientations');
+        assert.ok(orientation && ts.isJsxAttribute(orientation), `${file}: Modal must specify orientation`);
+        assert.equal(orientation.initializer?.getText(parsed), '{iosModalOrientations}', file);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(parsed);
+    assert.ok(count > 0, `${file} renders a Modal`);
   }
 });
 

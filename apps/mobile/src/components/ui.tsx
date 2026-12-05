@@ -77,8 +77,8 @@ export function OutlineButton({ title, onPress, disabled = false, align = 'left'
     <Label style={{ fontWeight: '700', textAlign: align }}>{title}</Label>
   </Pressable>;
 }
-/** iPhone Modal defaults to portrait-only; the app itself rotates (orientation "default"). */
-export const iosModalOrientations = Platform.OS === 'ios' ? (['portrait', 'landscape'] as const) : undefined;
+/** Keep native iPhone modals aligned with the portrait-only app orientation. */
+export const iosModalOrientations = Platform.OS === 'ios' ? (['portrait'] as const) : undefined;
 /** iOS pageSheet/formSheet starts below the status bar: re-measure insets for the sheet's own view. */
 export function IosSheetSafeArea({ children }: PropsWithChildren) {
   return Platform.OS === 'ios' ? <SafeAreaProvider>{children}</SafeAreaProvider> : <>{children}</>;
