@@ -977,7 +977,8 @@ test('permanent Header profile action preserves only typed venue intent through 
     .replace('export default function','function') + `  return (${returnHandler});\n}`;
   const returned: string[] = [];
   const render = runInNewContext(`(${stripTypeScriptTypes(profileBody)})`, {
-    useAuth:() => ({...s.auth.getSnapshot(),gameManagement:s.auth.gameManagement}),
+    useAuth:() => ({...s.auth.getSnapshot(),gameManagement:s.auth.gameManagement,loadAuthMethods:s.auth.loadAuthMethods,retireAuthMethods:s.auth.retireAuthMethods}),
+    useCallback: (callback: unknown) => callback, useFocusEffect: (effect: () => unknown) => effect(),
     useRouter:() => ({replace:(path: string) => returned.push(path)}),
     usePreferences:() => ({preferences:{cityId:'search-city'}}),useLocalSearchParams:() => destination.params,
     useState:() => [false,() => {}],useRef:() => ({current:false}),canonicalReturnPath,
@@ -3596,7 +3597,7 @@ const ownMethods = { items: [
 test('#522 own methods: real masked DTO is allowlisted, empty and unknown OAuth stay truthful; malformed private data rejected', () => {
   assert.deepEqual(parseOwnAuthMethods({ items: ownMethods.items.map(item => ({ ...item, email: 'private@example.test', accessToken: 'secret', identityId: 'private-id' })) }), ownMethods.items);
   assert.deepEqual(parseOwnAuthMethods({ items: [] }), []);
-  assert.equal(parseOwnAuthMethods({ items: [{ ...ownMethods.items[0], method: 'future_provider' }] })[0].method, 'future_provider');
+  assert.equal(parseOwnAuthMethods({ items: [{ ...ownMethods.items[0], method: 'future_provider' }] })[0]?.method, 'future_provider');
   for (const items of [
     [{ ...ownMethods.items[1], maskedEmail: 'private@example.test' }],
     [{ ...ownMethods.items[1], maskedEmail: 'a***@example.test\nsecret' }],
@@ -3616,7 +3617,7 @@ test('#522 own methods: explicit authenticated GET only, bearer/no-store/omit, n
   await s.auth.loadAuthMethods();
   assert.deepEqual(s.auth.getSnapshot().authMethods, { status: 'ready', items: ownMethods.items });
   assert.equal(s.stored(), stored); assert.equal(s.calls.length, 1);
-  const request = s.calls[0]; assert.equal(request.path, '/me/auth-methods');
+  const request = s.calls[0]; assert.ok(request); assert.equal(request.path, '/me/auth-methods');
   assert.equal(request.init.method, 'GET'); assert.equal(request.init.body, undefined);
   assert.equal(request.init.credentials, 'omit'); assert.equal(request.init.cache, 'no-store');
   assert.equal(request.init.redirect, 'error');
@@ -3698,4 +3699,28 @@ test('#522 own methods: expired access uses owned refresh; retired view cannot f
   await s.auth.loadAuthMethods();
   assert.equal(s.calls.at(-1)?.path, '/me/auth-methods');
   assert.deepEqual(s.auth.getSnapshot().authMethods, { status: 'ready', items: ownMethods.items });
+});
+
+test('#522 own methods: real Profile focus callback loads only open settings and retires on blur/unmount/close', async () => {
+  const s = setup(sessionEnvelope()); await s.auth.hydrate();
+  const source = readFileSync(new URL('../app/profile.tsx', import.meta.url), 'utf8');
+  const body = source.slice(source.indexOf('export default function Profile()'), source.indexOf('  return <Page'))
+    .replace('export default function', 'function') + '  return null;\n}';
+  let open = false, state = 0, focus!: () => void | (() => void);
+  const render = runInNewContext(`(${stripTypeScriptTypes(body)})`, {
+    useAuth: () => ({ ...s.auth.getSnapshot(), loadAuthMethods: s.auth.loadAuthMethods, retireAuthMethods: s.auth.retireAuthMethods }),
+    useRouter: () => ({}), usePreferences: () => ({ preferences: {} }), useLocalSearchParams: () => ({}), canonicalReturnPath,
+    useState: () => [++state === 3 ? open : false, () => {}], useRef: () => ({ current: null }),
+    useCallback: (callback: unknown) => callback, useFocusEffect: (effect: typeof focus) => { focus = effect; },
+  }) as () => void;
+  const before = s.calls.length; render(); focus(); assert.equal(s.calls.length, before);
+  for (const lifecycle of ['blur', 'unmount', 'close']) {
+    const reply = deferred<unknown>(); s.setHandler(async () => reply.promise);
+    open = true; state = 0; render(); const cleanup = focus(); assert.equal(typeof cleanup, 'function', lifecycle);
+    await new Promise(done => setImmediate(done)); assert.equal(s.calls.at(-1)?.path, '/me/auth-methods');
+    cleanup!(); assert.deepEqual(s.auth.getSnapshot().authMethods, { status: 'idle', items: [] });
+    if (lifecycle === 'close') { open = false; state = 0; render(); focus(); }
+    reply.resolve(ownMethods); await new Promise(done => setImmediate(done));
+    assert.deepEqual(s.auth.getSnapshot().authMethods, { status: 'idle', items: [] });
+  }
 });
