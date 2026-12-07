@@ -36,13 +36,14 @@ import type { Actor } from './participation.ts';
 import type { NativeMe } from '@gobadminton/contracts/native-auth';
 import type { NativeApi } from './native-api.ts';
 import { NATIVE_CLIENT_ID, NATIVE_REDIRECT, SECURE_AUTH_KEY, NativeAuthError, canonicalReturnPath,
-  parseCallback, parseCredentials, parseNativeMe, parsePublicRoleLocalGoal, parseSecureEnvelope, parseSessions,
+  parseCallback, parseCredentials, parseNativeMe, parseOwnAuthMethods, parsePublicRoleLocalGoal, parseSecureEnvelope, parseSessions,
   parseTransaction, publicRoleGoalPath } from './native-auth-protocol.ts';
-import type { PendingLogin, PublicRoleLocalGoal, SecureEnvelope, SecureSession, NativeSessionRow } from './native-auth-protocol.ts';
+import type { PendingLogin, PublicRoleLocalGoal, SecureEnvelope, SecureSession, NativeSessionRow, OwnAuthMethod } from './native-auth-protocol.ts';
 
 export type AuthSnapshot = {
   status: 'hydrating' | 'guest' | 'signing-in' | 'authenticated' | 'unverifiable';
   me: NativeMe | null; sessions: NativeSessionRow[]; returnPath: string | null;
+  authMethods: { status: 'idle' | 'loading' | 'ready' | 'error'; items: OwnAuthMethod[] };
   notice: 'unavailable' | 'signin' | 'storage' | 'network' | 'cancelled' | 'remote-unconfirmed' | null;
 };
 type Store = { getItem: (key: string) => Promise<string | null>; setItem: (key: string, value: string) => Promise<void> };
@@ -70,7 +71,9 @@ export class AuthCoordinator {
   private validation: Promise<void> | null = null;
   private writable = true;
   private starting: Promise<{ url: string; generation: string } | null> | null = null;
-  private snapshot: AuthSnapshot = { status: 'hydrating', me: null, sessions: [], returnPath: null, notice: null };
+  private snapshot: AuthSnapshot = { status: 'hydrating', me: null, sessions: [], returnPath: null, notice: null, authMethods: { status: 'idle', items: [] } };
+  private authMethodsRead = 0;
+  private authMethodsView = false;
   /** Root FriendshipsProvider binds here — same authority lifecycle as contact/safety owners. */
   private friendshipsLifecycle: { setActor: (actor: Actor | null) => void; forget: () => void } | null = null;
   readonly players = new PlayersCoordinator();
@@ -639,7 +642,13 @@ export class AuthCoordinator {
     lifecycle: { setActor: (actor: Actor | null) => void; forget: () => void } | null,
   ) => { this.friendshipsLifecycle = lifecycle; };
   private show(patch: Partial<AuthSnapshot>) {
+    const previous = this.snapshot.me;
     this.snapshot = { ...this.snapshot, ...patch };
+    if (this.snapshot.status !== 'authenticated' || !this.snapshot.me || previous?.id !== this.snapshot.me.id
+      || previous.session.id !== this.snapshot.me.session.id) {
+      ++this.authMethodsRead; this.authMethodsView = false;
+      this.snapshot.authMethods = { status: 'idle', items: [] };
+    }
     if (this.snapshot.status === 'authenticated' && this.snapshot.me) {
       this.participation.setActor({ actorId: this.snapshot.me.id, sessionId: this.snapshot.me.session.id, generation: this.epoch });
     } else if (this.snapshot.status !== 'hydrating') {
@@ -1018,6 +1027,36 @@ export class AuthCoordinator {
     this.validation = work;
     void work.finally(() => { if (this.validation === work) this.validation = null; });
     return work;
+  };
+  /** Profile view lifetime is distinct from the authentication epoch; closing retires late reads too. */
+  retireAuthMethods = () => {
+    ++this.authMethodsRead; this.authMethodsView = false;
+    if (this.snapshot.authMethods.status !== 'idle' || this.snapshot.authMethods.items.length) {
+      this.show({ authMethods: { status: 'idle', items: [] } });
+    }
+  };
+  loadAuthMethods = async () => {
+    const actor = this.snapshot.me;
+    if (this.snapshot.status !== 'authenticated' || !actor || !this.envelope?.session) {
+      this.retireAuthMethods(); return;
+    }
+    const epoch = this.epoch, read = ++this.authMethodsRead;
+    this.authMethodsView = true;
+    const current = () => this.authMethodsView && read === this.authMethodsRead && epoch === this.epoch
+      && this.snapshot.status === 'authenticated' && this.snapshot.me?.id === actor.id
+      && this.snapshot.me.session.id === actor.session.id && this.envelope?.session?.actorId === actor.id
+      && this.envelope.session.sessionId === actor.session.id;
+    this.show({ authMethods: { status: 'loading', items: [] } });
+    try {
+      const access = await this.token(epoch);
+      if (!current()) return;
+      const items = parseOwnAuthMethods(await this.deps.api.ownAuthMethods(access));
+      if (current()) this.show({ authMethods: { status: 'ready', items } });
+    } catch (error) {
+      if (!current()) return;
+      if (error instanceof NativeAuthError && ['authority', 'expired'].includes(error.kind)) await this.fail(epoch, error);
+      else this.show({ authMethods: { status: 'error', items: [] } });
+    }
   };
   loadSessions = async () => {
     const epoch = this.epoch;

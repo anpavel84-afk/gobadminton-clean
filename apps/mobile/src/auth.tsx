@@ -17,6 +17,7 @@ import type { AuthSnapshot } from './auth-coordinator.ts';
 type AuthContext = AuthSnapshot & { postgame: typeof nativeAuth.postgame; safety: typeof nativeAuth.safety; contact: typeof nativeAuth.contact; profile: typeof nativeAuth.profile; avatar: typeof nativeAuth.avatar; cover: typeof nativeAuth.cover; gameManagement: typeof nativeAuth.gameManagement; gameCover: typeof nativeAuth.gameCover; players: PlayersCoordinator; messages: MessagesCoordinator; participation: ParticipationCoordinator; privateGameVenueContacts: PrivateGameVenueContactsCoordinator; signIn: (returnPath?: string | null, goal?: PublicRoleLocalGoal | null) => Promise<void>; signInUnavailable: string | null;
   claimPublicRoleGoal: () => Promise<PublicRoleLocalGoal | null>;
   logout: () => Promise<void>; cancel: () => Promise<void>; validate: () => Promise<void>;
+  loadAuthMethods: () => Promise<void>; retireAuthMethods: () => void;
   loadSessions: () => Promise<void>; revokeSession: (id: string | null) => Promise<void> };
 const Context = createContext<AuthContext | null>(null);
 const iosSignInUnavailable = Platform.OS === 'ios' && !iosAuthSessionSupported(Platform.Version) ? IOS_AUTH_UNSUPPORTED : null;
@@ -65,7 +66,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
     } finally { browserBusy.current = false; }
   }
   return <Context.Provider value={{ ...snapshot, postgame: nativeAuth.postgame, safety: nativeAuth.safety, contact: nativeAuth.contact, profile: nativeAuth.profile, avatar: nativeAuth.avatar, cover: nativeAuth.cover, gameManagement: nativeAuth.gameManagement, gameCover: nativeAuth.gameCover, players: nativeAuth.players, messages: nativeAuth.messages, participation: nativeAuth.participation, privateGameVenueContacts: nativeAuth.privateGameVenueContacts, signIn, claimPublicRoleGoal: nativeAuth.claimPublicRoleGoal, signInUnavailable: iosSignInUnavailable, logout: () => nativeAuth.logout(), cancel: () => nativeAuth.cancelLogin(),
-    validate: nativeAuth.validate, loadSessions: nativeAuth.loadSessions, revokeSession: nativeAuth.revokeSession }}>{children}</Context.Provider>;
+    validate: nativeAuth.validate, loadAuthMethods: nativeAuth.loadAuthMethods, retireAuthMethods: nativeAuth.retireAuthMethods, loadSessions: nativeAuth.loadSessions, revokeSession: nativeAuth.revokeSession }}>{children}</Context.Provider>;
 }
 export function useAuth() {
   const context = useContext(Context); if (!context) throw new Error('AuthProvider missing'); return context;

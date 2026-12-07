@@ -15,7 +15,7 @@ import { colors } from '../src/theme.ts';
 import { Header, Label, Loading, ScreenFrame as Page, TextButton, styles } from '../src/components/ui.tsx';
 
 const providerNames: Record<string, string> = { vk: 'VK', yandex: 'Яндекс', email: 'Email' };
-const providerLabel = (method: string) => providerNames[method] ?? method;
+const providerLabel = (method: string) => providerNames[method] ?? 'Другой подключённый способ';
 const useIosBack = bindIosBack(Platform.OS, usePreventRemove);
 
 function ProfileHardwareBack({ editing, onClose }: { editing: boolean; onClose: () => void }) {
@@ -65,6 +65,12 @@ export default function Profile() {
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const settingsY = useRef(0);
   const scrollSettingsOnLayout = useRef(false);
+  const { loadAuthMethods, retireAuthMethods } = auth;
+  useFocusEffect(useCallback(() => {
+    if (!settingsOpen || auth.status !== 'authenticated') { retireAuthMethods(); return; }
+    void loadAuthMethods();
+    return retireAuthMethods;
+  }, [settingsOpen, auth.status, auth.me?.id, auth.me?.session.id, loadAuthMethods, retireAuthMethods]));
   async function act(work: () => Promise<void>) {
     if (locked.current) return;
     locked.current = true; setBusy(true);
@@ -143,7 +149,17 @@ export default function Profile() {
           }}>
             <Label accessibilityRole="header" style={styles.subtitle}>Вход в аккаунт</Label>
             <Label>Язык: {auth.me.locale}</Label>
-            <Label>Связанные провайдеры: {auth.me.linkedProviders.length ? auth.me.linkedProviders.map(providerLabel).join(', ') : 'Нет связанных провайдеров'}</Label>
+            <Label accessibilityRole="header" style={styles.subtitle}>Способы входа</Label>
+            {(auth.authMethods.status === 'idle' || auth.authMethods.status === 'loading') && <Loading title="Загружаем способы входа…" />}
+            {auth.authMethods.status === 'error' && <Label accessibilityRole="alert">Не удалось загрузить способы входа. Попробуйте ещё раз.</Label>}
+            {auth.authMethods.status === 'ready' && !auth.authMethods.items.length && <Label>Нет подключённых способов входа.</Label>}
+            {auth.authMethods.status === 'ready' && auth.authMethods.items.map(item => <View key={`${item.type}:${item.method}`} style={{ gap: 4 }}>
+              <Label>{item.type === 'email_code' ? 'Email' : providerLabel(item.method)}</Label>
+              {item.type === 'email_code' && <Label>{item.maskedEmail}</Label>}
+              <Label style={{ color: colors.secondary }}>Подключён</Label>
+            </View>)}
+            {auth.authMethods.status !== 'loading' && auth.authMethods.status !== 'idle' && <TextButton title={auth.authMethods.status === 'error' ? 'Повторить загрузку способов входа' : 'Обновить способы входа'} onPress={() => void loadAuthMethods()} />}
+            <Label style={{ color: colors.secondary }}>Изменить способы входа можно в веб-версии.</Label>
           </View>
           <View style={styles.card}>
             <Label accessibilityRole="header" style={styles.subtitle}>Сессии</Label>
