@@ -83,7 +83,7 @@ run("native auth atomic handoff and refresh foundation",()=>{
   it("returns only the authenticated native account's masked methods and preserves browser inventory",async()=>{
     const a=await browser(),b=await browser(),empty=await browser();
     const emailA=await connected(a),emailB=await connected(b,"yandex");
-    for(const [actor,email,provider] of [[a,emailA,"vk"],[b,emailB,"yandex"]] as const) {
+    for(const [actor,,provider] of [[a,emailA,"vk"],[b,emailB,"yandex"]] as const) {
       const issued=await login(actor),headers={authorization:`Bearer ${issued.accessToken}`};
       const response=await app.inject({url:inventoryUrl,headers});
       expect(response.statusCode,response.body).toBe(200);
