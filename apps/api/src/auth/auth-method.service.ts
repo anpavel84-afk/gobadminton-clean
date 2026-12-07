@@ -1,5 +1,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { Pool, PoolClient } from "pg";
+import { ActorFenceService } from "../common/actor-fence.service";
+import type { AuthenticatedConsumer } from "./consumer-auth.service";
 import { DATABASE_POOL } from "../tokens";
 import { forbidden, unauthorized } from "./problem";
 import { maskEmail } from "./email-security";
@@ -34,19 +36,35 @@ export async function usableAuthMethodCount(client: PoolClient, userId: string):
 export class AuthMethodService {
     constructor(
     @Inject(DATABASE_POOL)
-    private readonly pool: Pool) { }
-    async inventory(userId: string) {
-        const oauth = await this.pool.query<{
-            provider_key: string;
-            linked_at: Date;
-        }>("SELECT provider_key, min(created_at) AS linked_at FROM external_identities WHERE user_id=$1 GROUP BY provider_key ORDER BY provider_key", [userId]);
-        const email = await this.pool.query<{
-            email_display: string;
-            verified_at: Date;
-        }>("SELECT email_display, verified_at FROM email_auth_methods WHERE user_id=$1 AND status='active'", [userId]);
-        return { items: [
-                ...oauth.rows.map(row => ({ method: row.provider_key, type: "oauth", status: "connected", linkedAt: row.linked_at.toISOString() })),
-                ...email.rows.map(row => ({ method: "email", type: "email_code", status: "connected", maskedEmail: maskEmail(row.email_display), linkedAt: row.verified_at.toISOString() })),
-            ] };
+    private readonly pool: Pool,
+    private readonly fence: ActorFenceService) { }
+    async inventory(principal: AuthenticatedConsumer) {
+        const client = await this.pool.connect();
+        try {
+            await client.query("BEGIN");
+            // Hold the existing User fence through both reads and COMMIT. Revocation,
+            // account disable and credential writers serialize before authorization.
+            await this.fence.assertActiveConsumerInTransaction(client, { actorId: principal.userId, sessionId: principal.sessionId });
+            const userId = principal.userId;
+            const oauth = await client.query<{
+                provider_key: string;
+                linked_at: Date;
+            }>("SELECT provider_key, min(created_at) AS linked_at FROM external_identities WHERE user_id=$1 GROUP BY provider_key ORDER BY provider_key", [userId]);
+            const email = await client.query<{
+                email_display: string;
+                verified_at: Date;
+            }>("SELECT email_display, verified_at FROM email_auth_methods WHERE user_id=$1 AND status='active'", [userId]);
+            const inventory = { items: [
+                    ...oauth.rows.map(row => ({ method: row.provider_key, type: "oauth", status: "connected", linkedAt: row.linked_at.toISOString() })),
+                    ...email.rows.map(row => ({ method: "email", type: "email_code", status: "connected", maskedEmail: maskEmail(row.email_display), linkedAt: row.verified_at.toISOString() })),
+                ] };
+            await client.query("COMMIT");
+            return inventory;
+        } catch (error) {
+            await client.query("ROLLBACK");
+            throw error;
+        } finally {
+            client.release();
+        }
     }
 }
