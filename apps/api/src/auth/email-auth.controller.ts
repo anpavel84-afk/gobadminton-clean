@@ -13,7 +13,7 @@ export class EmailAuthController {
     @Header("Cache-Control", "no-store")
     async inventory(
     @Req()
-    request: FastifyRequest) { return this.methods.inventory((await this.consumer.requireSession(request)).userId); }
+    request: FastifyRequest) { return this.methods.inventory(await this.consumer.requirePrincipal(request)); }
     @Post("auth/email/challenges")
     @HttpCode(202)
     @Header("Cache-Control", "no-store")

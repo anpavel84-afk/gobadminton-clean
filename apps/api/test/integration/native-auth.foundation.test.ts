@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { AuthModule } from "../../src/auth/auth.module";
+import { AuthMethodService } from "../../src/auth/auth-method.service";
 import { SessionService } from "../../src/auth/session.service";
 import { NativeSessionService } from "../../src/auth/native-session.service";
 import { NativeAuthService } from "../../src/auth/native-auth.service";
@@ -64,6 +65,94 @@ run("native auth atomic handoff and refresh foundation",()=>{
     const payload=await handoff(actor),response=await app.inject({method:"POST",url:"/v1/auth/native/exchange",payload});
     expect(response.statusCode).toBe(200);return response.json() as {accessToken:string;refreshToken:string;sessionId:string};
   }
+  const inventoryUrl="/v1/me/auth-methods";
+  async function connected(actor:Awaited<ReturnType<typeof browser>>,provider="vk") {
+    const email=`private-${randomUUID()}@example.test`;
+    await pool.query("INSERT INTO external_identities(user_id,provider_key,issuer_namespace,subject) VALUES($1,$2,'inventory-test',$3)",[actor.id,provider,randomUUID()]);
+    await pool.query("INSERT INTO email_auth_methods(user_id,email_canonical,email_display) VALUES($1,$2,$2)",[actor.id,email]);
+    return email;
+  }
+  async function waitForLock(pid:number,queryFragment?:string) {
+    for(let i=0;i<200;i++) {
+      const row=(await pool.query("SELECT wait_event_type,query FROM pg_stat_activity WHERE pid=$1",[pid])).rows[0];
+      if(row?.wait_event_type==="Lock" && (!queryFragment || row.query.includes(queryFragment))) return;
+      await new Promise(resolve=>setTimeout(resolve,10));
+    }
+    throw Error("Expected real PostgreSQL lock wait");
+  }
+  it("returns only the authenticated native account's masked methods and preserves browser inventory",async()=>{
+    const a=await browser(),b=await browser(),empty=await browser();
+    const emailA=await connected(a),emailB=await connected(b,"yandex");
+    for(const [actor,,provider] of [[a,emailA,"vk"],[b,emailB,"yandex"]] as const) {
+      const issued=await login(actor),headers={authorization:`Bearer ${issued.accessToken}`};
+      const response=await app.inject({url:inventoryUrl,headers});
+      expect(response.statusCode,response.body).toBe(200);
+      expect(response.headers["cache-control"]).toBe("no-store");
+      const items=response.json().items;
+      expect(items).toEqual([
+        {method:provider,type:"oauth",status:"connected",linkedAt:expect.any(String)},
+        {method:"email",type:"email_code",status:"connected",maskedEmail:"p***@example.test",linkedAt:expect.any(String)},
+      ]);
+      for(const secret of [emailA,emailB,a.id,b.id,issued.accessToken,issued.refreshToken,issued.sessionId]) expect(response.body).not.toContain(secret);
+      const cookie=await app.inject({url:inventoryUrl,headers:{cookie:actor.cookie}});
+      expect(cookie.statusCode).toBe(200);expect(cookie.json()).toEqual(response.json());expect(cookie.headers["cache-control"]).toBe("no-store");
+      expect((await app.inject({url:inventoryUrl,headers:{...headers,cookie:actor.cookie}})).statusCode).toBe(403);
+      // Other provider routes retain their existing cookie-only policy.
+      expect((await app.inject({url:"/v1/me/linked-providers",headers})).statusCode).toBe(401);
+      await sessions.revokeSession(issued.sessionId);
+      expect((await app.inject({url:inventoryUrl,headers})).statusCode).toBe(401);
+    }
+    const issued=await login(empty);
+    expect((await app.inject({url:inventoryUrl,headers:{authorization:`Bearer ${issued.accessToken}`}})).json()).toEqual({items:[]});
+    expect((await app.inject({url:inventoryUrl})).statusCode).toBe(401);
+    expect((await app.inject({url:inventoryUrl,headers:{authorization:"Bearer invalid"}})).statusCode).toBe(401);
+    await pool.query("UPDATE native_access_tokens SET expires_at=now()-interval '1 second' WHERE session_id=$1",[issued.sessionId]);
+    expect((await app.inject({url:inventoryUrl,headers:{authorization:`Bearer ${issued.accessToken}`}})).statusCode).toBe(401);
+  });
+  it.each(["revoke","disable"] as const)("refuses inventory when %s commits before the waiting actor fence",async(action)=>{
+    const actor=await browser(),issued=await login(actor);await connected(actor);
+    const principal=await native.lookup(issued.accessToken),blocker=await pool.connect();
+    const inventoryPool=new Pool({connectionString:env.DATABASE_URL,max:1});
+    const service=new AuthMethodService(inventoryPool,app.get(ActorFenceService));
+    let outcome:Promise<unknown>|undefined;
+    try {
+      const pid=(await inventoryPool.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
+      await blocker.query("BEGIN");await blocker.query("SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE",[actor.id]);
+      outcome=service.inventory(principal).then(value=>value,error=>error);
+      await waitForLock(pid);
+      if(action==="revoke") await blocker.query("UPDATE app_sessions SET revoked_at=clock_timestamp() WHERE id=$1",[issued.sessionId]);
+      else await blocker.query("UPDATE users SET status='disabled' WHERE id=$1",[actor.id]);
+      await blocker.query("COMMIT");
+      expect(await outcome).toMatchObject({status:401});
+      expect((await app.inject({url:inventoryUrl,headers:{authorization:`Bearer ${issued.accessToken}`}})).statusCode).toBe(401);
+    } finally {await blocker.query("ROLLBACK");blocker.release();await outcome;await inventoryPool.end();}
+  });
+  it("holds the authorized actor through both real reads before session revocation can commit",async()=>{
+    const actor=await browser(),issued=await login(actor);await connected(actor);
+    const principal=await native.lookup(issued.accessToken),blocker=await pool.connect();
+    const inventoryPool=new Pool({connectionString:env.DATABASE_URL,max:1});
+    const revokePool=new Pool({connectionString:env.DATABASE_URL,max:1});
+    const service=new AuthMethodService(inventoryPool,app.get(ActorFenceService));
+    let reading:ReturnType<AuthMethodService["inventory"]>|undefined,revoking:Promise<void>|undefined;
+    try {
+      const readPid=(await inventoryPool.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
+      const revokePid=(await revokePool.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
+      await blocker.query("BEGIN");await blocker.query("LOCK TABLE email_auth_methods IN ACCESS EXCLUSIVE MODE");
+      reading=service.inventory(principal);
+      await waitForLock(readPid,"SELECT email_display");
+      revoking=new SessionService(revokePool,env).revokeSession(issued.sessionId);
+      await waitForLock(revokePid,"FOR NO KEY UPDATE");
+      await blocker.query("COMMIT");
+      const result=await reading;expect(result.items.map(item=>item.method)).toEqual(["vk","email"]);
+      await revoking;
+      await expect(service.inventory(principal)).rejects.toMatchObject({status:401});
+      const other=await browser();
+      await expect(service.inventory({userId:other.id,sessionId:issued.sessionId})).rejects.toMatchObject({status:401});
+    } finally {
+      await blocker.query("ROLLBACK");blocker.release();
+      await Promise.allSettled([reading,revoking]);await inventoryPool.end();await revokePool.end();
+    }
+  });
   it("consumes a handoff atomically, enforces verifier, stores hashes, separates browser/native and owned routes",async()=>{
     const actor=await browser(),grant=await handoff(actor);
     expect((await app.inject({method:"POST",url:"/v1/auth/native/exchange",payload:{...grant,verifier:"wrong".repeat(10)}})).statusCode).toBe(401);

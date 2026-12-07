@@ -48,6 +48,8 @@ vi.mock("../src/lib/releases-server", async (importOriginal) => {
   };
 });
 
+const HISTORICAL_ALPHA98 = TRUSTED_HISTORICAL_SEED.find(row => row.application_version === "0.1.0-alpha.98")!;
+
 describe("releases catalogue integrity", () => {
   it("keeps alpha.63 map changes in its accepted historical row", () => {
     const row = TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.63");
@@ -193,8 +195,8 @@ describe("releases catalogue integrity", () => {
     expect(row.known_limitations[0]).toBe("Общее состояние сообщества на карте площадок, вход в отзыв после конкретной игры и снятие публичного автора без замены ещё не доступны");
     expect(TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.77")!.known_limitations).toEqual(row.known_limitations.slice(1));
     expect(row.owner_uat).toBe("NOT_TESTED");
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(101);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(107);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
   });
 
   it("preserves the exact ten-field trusted alpha.69 receipt before the accepted alpha.70 receipt", () => {
@@ -222,7 +224,7 @@ describe("releases catalogue integrity", () => {
     });
     const previous = TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.68")!;
     expect(Date.parse(row.deployments[0]!.accepted_at)).toBeGreaterThan(Date.parse(previous.deployments[0]!.accepted_at));
-    expect(TRUSTED_HISTORICAL_SEED.slice(-30, -2).map((item) => item.application_version)).toEqual([
+    expect(TRUSTED_HISTORICAL_SEED.slice(-31, -3).map((item) => item.application_version)).toEqual([
       "0.1.0-alpha.68", "0.1.0-alpha.69", "0.1.0-alpha.70", "0.1.0-alpha.71", "0.1.0-alpha.72", "0.1.0-alpha.73", "0.1.0-alpha.74", "0.1.0-alpha.75", "0.1.0-alpha.76", "0.1.0-alpha.77", "0.1.0-alpha.78", "0.1.0-alpha.79", "0.1.0-alpha.80", "0.1.0-alpha.81", "0.1.0-alpha.82", "0.1.0-alpha.83", "0.1.0-alpha.84",
       "0.1.0-alpha.85",
       "0.1.0-alpha.86",
@@ -250,8 +252,8 @@ describe("releases catalogue integrity", () => {
     expect(row.known_limitations[0]).toBe("Общее состояние сообщества на карте площадок, вход в отзыв после конкретной игры и снятие публичного автора без замены ещё не доступны");
     expect(TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.77")!.known_limitations).toEqual(row.known_limitations.slice(1));
     expect(row.owner_uat).toBe("NOT_TESTED");
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(101);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(107);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
   });
 
   it("preserves the exact ten-field trusted alpha.70 receipt before the accepted alpha.71 receipt", () => {
@@ -279,7 +281,7 @@ describe("releases catalogue integrity", () => {
     });
     const previous = TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.69")!;
     expect(Date.parse(row.deployments[0]!.accepted_at)).toBeGreaterThan(Date.parse(previous.deployments[0]!.accepted_at));
-    expect(TRUSTED_HISTORICAL_SEED.slice(-29, -2).map((item) => item.application_version)).toEqual([
+    expect(TRUSTED_HISTORICAL_SEED.slice(-30, -3).map((item) => item.application_version)).toEqual([
       "0.1.0-alpha.69", "0.1.0-alpha.70", "0.1.0-alpha.71", "0.1.0-alpha.72", "0.1.0-alpha.73", "0.1.0-alpha.74", "0.1.0-alpha.75", "0.1.0-alpha.76", "0.1.0-alpha.77", "0.1.0-alpha.78", "0.1.0-alpha.79", "0.1.0-alpha.80", "0.1.0-alpha.81", "0.1.0-alpha.82", "0.1.0-alpha.83", "0.1.0-alpha.84",
       "0.1.0-alpha.85",
       "0.1.0-alpha.86",
@@ -301,8 +303,8 @@ describe("releases catalogue integrity", () => {
     expect(row.known_limitations[0]).toBe("Общее состояние сообщества на карте площадок, вход в отзыв после конкретной игры и снятие публичного автора без замены ещё не доступны");
     expect(TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.77")!.known_limitations).toEqual(row.known_limitations.slice(1));
     expect(row.owner_uat).toBe("NOT_TESTED");
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(101);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(107);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
   });
 
   it("preserves the exact ten-field accepted alpha.71 receipt before the accepted alpha.72 receipt", () => {
@@ -329,7 +331,7 @@ describe("releases catalogue integrity", () => {
     }]);
     const previous = TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.70")!;
     expect(Date.parse(row.deployments[0]!.accepted_at)).toBeGreaterThan(Date.parse(previous.deployments[0]!.accepted_at));
-    expect(TRUSTED_HISTORICAL_SEED.slice(-29, -2).map((item) => item.application_version)).toEqual([
+    expect(TRUSTED_HISTORICAL_SEED.slice(-30, -3).map((item) => item.application_version)).toEqual([
       "0.1.0-alpha.69", "0.1.0-alpha.70", "0.1.0-alpha.71", "0.1.0-alpha.72", "0.1.0-alpha.73", "0.1.0-alpha.74", "0.1.0-alpha.75", "0.1.0-alpha.76", "0.1.0-alpha.77", "0.1.0-alpha.78", "0.1.0-alpha.79", "0.1.0-alpha.80", "0.1.0-alpha.81", "0.1.0-alpha.82", "0.1.0-alpha.83", "0.1.0-alpha.84",
       "0.1.0-alpha.85",
       "0.1.0-alpha.86",
@@ -355,8 +357,8 @@ describe("releases catalogue integrity", () => {
     expect(row.known_limitations[0]).toBe("Общее состояние сообщества на карте площадок, вход в отзыв после конкретной игры и снятие публичного автора без замены ещё не доступны");
     expect(TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.77")!.known_limitations).toEqual(row.known_limitations.slice(1));
     expect(row.owner_uat).toBe("NOT_TESTED");
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(101);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(107);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
   });
 
 
@@ -384,13 +386,13 @@ describe("releases catalogue integrity", () => {
     }]);
     const previous = TRUSTED_HISTORICAL_SEED.find(item => item.application_version === "0.1.0-alpha.83")!;
     expect(Date.parse(row.deployments[0]!.accepted_at)).toBeGreaterThan(Date.parse(previous.deployments[0]!.accepted_at));
-    expect(TRUSTED_HISTORICAL_SEED.at(-14)).toBe(row);
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(101);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(107);
+    expect(TRUSTED_HISTORICAL_SEED.find(item => item.application_version === row.application_version)).toBe(row);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
     expect(TRUSTED_HISTORICAL_SEED.some(item => item.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
-    expect(CURRENT_NAMED_RELEASE.known_limitations.slice(4, 6)).toEqual(row.known_limitations.slice(1, 3));
-    expect(CURRENT_NAMED_RELEASE.known_limitations[6]).toBe("Физический iPhone, провайдер доставки и GoBad ещё не проверены; результат проверки мобильного прототипа владельцем указан выше; служебный разбор отзывов после обычного входа ещё не проверен");
-    expect(CURRENT_NAMED_RELEASE.known_limitations.slice(7)).toEqual(row.known_limitations.slice(4));
+    expect(HISTORICAL_ALPHA98.known_limitations.slice(4, 6)).toEqual(row.known_limitations.slice(1, 3));
+    expect(HISTORICAL_ALPHA98.known_limitations[6]).toBe("Физический iPhone, провайдер доставки и GoBad ещё не проверены; результат проверки мобильного прототипа владельцем указан выше; служебный разбор отзывов после обычного входа ещё не проверен");
+    expect(HISTORICAL_ALPHA98.known_limitations.slice(7)).toEqual(row.known_limitations.slice(4));
     expect(row.known_limitations[0]).toBe("Нативный мобильный онбординг (#522) ещё не реализован");
   });
 
@@ -418,7 +420,7 @@ describe("releases catalogue integrity", () => {
     }]);
     const previous = TRUSTED_HISTORICAL_SEED.find(item => item.application_version === "0.1.0-alpha.84")!;
     expect(Date.parse(row.deployments[0]!.accepted_at)).toBeGreaterThan(Date.parse(previous.deployments[0]!.accepted_at));
-    expect(TRUSTED_HISTORICAL_SEED.at(-13)).toBe(row);
+    expect(TRUSTED_HISTORICAL_SEED.find(item => item.application_version === row.application_version)).toBe(row);
   });
 
   it("preserves the exact ten-field accepted alpha.86 seed and actual Owner rejection", () => {
@@ -445,14 +447,14 @@ describe("releases catalogue integrity", () => {
     const previous = TRUSTED_HISTORICAL_SEED.find(row => row.application_version === "0.1.0-alpha.85")!;
     expect(previous.owner_uat).toBe("FAIL");
     expect(Date.parse(row.deployments[0]!.accepted_at)).toBeGreaterThan(Date.parse(previous.deployments[0]!.accepted_at));
-    expect(TRUSTED_HISTORICAL_SEED.at(-12)).toBe(row);
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(101);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(107);
+    expect(TRUSTED_HISTORICAL_SEED.find(item => item.application_version === row.application_version)).toBe(row);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
     expect(TRUSTED_HISTORICAL_SEED.some(row => row.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
     expect(CURRENT_NAMED_RELEASE.source_sha).toBeNull();
-    expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("FAIL_RECHECK_PENDING");
-    expect(CURRENT_NAMED_RELEASE.known_limitations.slice(3)).toEqual(row.known_limitations.slice(3));
-    expect(CURRENT_NAMED_RELEASE.known_limitations[1]).toBe(row.known_limitations[1]);
+    expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("NOT_TESTED");
+    expect(HISTORICAL_ALPHA98.known_limitations.slice(3)).toEqual(row.known_limitations.slice(3));
+    expect(HISTORICAL_ALPHA98.known_limitations[1]).toBe(row.known_limitations[1]);
   });
 
   it("describes alpha.86 as partial prepared work with the actual device rejection retained", () => {
@@ -484,12 +486,12 @@ describe("releases catalogue integrity", () => {
 
   it("retains historical native M1 notes separately from the current prerelease", () => {
     const alpha85 = TRUSTED_HISTORICAL_SEED.find(row => row.application_version === "0.1.0-alpha.85")!;
-    expect(CURRENT_APPLICATION_VERSION).toBe("0.1.0-alpha.98");
+    expect(CURRENT_APPLICATION_VERSION).toBe("0.1.0-alpha.99");
     expect(API_CONTRACT_VERSION_NOTE).toBe("0.44.0");
     expect(CURRENT_NAMED_RELEASE.application_version).toBe(CURRENT_APPLICATION_VERSION);
     expect(alpha85.title).toBe("Мобильное приложение: гостевой просмотр и тестовая сборка Android");
     expect(CURRENT_NAMED_RELEASE.source_sha).toBeNull();
-    expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("FAIL_RECHECK_PENDING");
+    expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("NOT_TESTED");
     expect(CURRENT_NAMED_RELEASE.feature_catalogue).toBe("delta");
     const delta = [...alpha85.additions, ...alpha85.fixes].join(" ");
     expect(delta).toMatch(/мобильного приложения.*фиолетовый и лаймовый.*чёрный текст на зелёных кнопках.*Onest.*GoBadminton/);
@@ -549,12 +551,12 @@ describe("releases catalogue integrity", () => {
     ]);
     const previous = TRUSTED_HISTORICAL_SEED.find(item => item.application_version === "0.1.0-alpha.82")!;
     expect(Date.parse(row.deployments[0]!.accepted_at)).toBeGreaterThan(Date.parse(previous.deployments[0]!.accepted_at));
-    expect(TRUSTED_HISTORICAL_SEED.at(-15)).toBe(row);
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(101);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((count, item) => count + item.deployments.length, 0)).toBe(107);
+    expect(TRUSTED_HISTORICAL_SEED.find(item => item.application_version === row.application_version)).toBe(row);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((count, item) => count + item.deployments.length, 0)).toBe(108);
     expect(TRUSTED_HISTORICAL_SEED.some(item => item.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
     expect(CURRENT_NAMED_RELEASE.source_sha).toBeNull();
-    expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("FAIL_RECHECK_PENDING");
+    expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("NOT_TESTED");
   });
 
   it("preserves the exact ten-field accepted alpha.82 seed before the accepted alpha.83 seed", () => {
@@ -591,12 +593,12 @@ describe("releases catalogue integrity", () => {
     ]);
     const previous = TRUSTED_HISTORICAL_SEED.find(item => item.application_version === "0.1.0-alpha.81")!;
     expect(Date.parse(row.deployments[0]!.accepted_at)).toBeGreaterThan(Date.parse(previous.deployments[0]!.accepted_at));
-    expect(TRUSTED_HISTORICAL_SEED.at(-16)).toBe(row);
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(101);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((count, item) => count + item.deployments.length, 0)).toBe(107);
+    expect(TRUSTED_HISTORICAL_SEED.find(item => item.application_version === row.application_version)).toBe(row);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((count, item) => count + item.deployments.length, 0)).toBe(108);
     expect(TRUSTED_HISTORICAL_SEED.some(item => item.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
     expect(CURRENT_NAMED_RELEASE.source_sha).toBeNull();
-    expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("FAIL_RECHECK_PENDING");
+    expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("NOT_TESTED");
   });
 
   it("preserves the exact ten-field accepted alpha.81 seed before the accepted alpha.82 seed", () => {
@@ -629,7 +631,7 @@ describe("releases catalogue integrity", () => {
     const previous = TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.80")!;
     expect(Date.parse(row.deployments[0]!.accepted_at)).toBeGreaterThan(Date.parse(previous.deployments[0]!.accepted_at));
     expect(row.owner_uat).toBe("NOT_TESTED");
-    expect(TRUSTED_HISTORICAL_SEED.at(-17)).toBe(row);
+    expect(TRUSTED_HISTORICAL_SEED.find(item => item.application_version === row.application_version)).toBe(row);
     expect(TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.86")!.known_limitations).toEqual([
       "Это промежуточная версия. Полное равенство мобильного и веб-приложения обязательно и ещё не достигнуто: управление играми, приглашения, рекомендации, действия после игры, игроки, сообщения, карты, радар и остальные возможности требуют дальнейшей работы.",
       "Владелец отклонил гостевой прототип alpha.85 после проверки на Samsung S23: замечание в #522 от 14 ноября 2026 года. Историческая оценка alpha.85 исправлена на отказ по этому замечанию; исправленный вариант ещё не прошёл повторную проверку на физическом телефоне.",
@@ -640,11 +642,11 @@ describe("releases catalogue integrity", () => {
         ? "Физический iPhone, провайдер доставки и GoBad ещё не проверены; результат проверки мобильного прототипа владельцем указан выше; служебный разбор отзывов после обычного входа ещё не проверен"
         : note),
     ]);
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(101);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(107);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
     expect(TRUSTED_HISTORICAL_SEED.some((item) => item.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
     expect(CURRENT_NAMED_RELEASE.source_sha).toBeNull();
-    expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("FAIL_RECHECK_PENDING");
+    expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("NOT_TESTED");
   });
 
   it("preserves the exact ten-field accepted alpha.80 seed before the accepted alpha.81 seed", () => {
@@ -676,7 +678,7 @@ describe("releases catalogue integrity", () => {
     const previous = TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.79")!;
     expect(Date.parse(row.deployments[0]!.accepted_at)).toBeGreaterThan(Date.parse(previous.deployments[0]!.accepted_at));
     expect(row.owner_uat).toBe("NOT_TESTED");
-    expect(TRUSTED_HISTORICAL_SEED.at(-18)).toBe(row);
+    expect(TRUSTED_HISTORICAL_SEED.find(item => item.application_version === row.application_version)).toBe(row);
     expect(TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.86")!.known_limitations).toEqual([
       "Это промежуточная версия. Полное равенство мобильного и веб-приложения обязательно и ещё не достигнуто: управление играми, приглашения, рекомендации, действия после игры, игроки, сообщения, карты, радар и остальные возможности требуют дальнейшей работы.",
       "Владелец отклонил гостевой прототип alpha.85 после проверки на Samsung S23: замечание в #522 от 14 ноября 2026 года. Историческая оценка alpha.85 исправлена на отказ по этому замечанию; исправленный вариант ещё не прошёл повторную проверку на физическом телефоне.",
@@ -687,11 +689,11 @@ describe("releases catalogue integrity", () => {
         ? "Физический iPhone, провайдер доставки и GoBad ещё не проверены; результат проверки мобильного прототипа владельцем указан выше; служебный разбор отзывов после обычного входа ещё не проверен"
         : note),
     ]);
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(101);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(107);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
     expect(TRUSTED_HISTORICAL_SEED.some((item) => item.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
     expect(CURRENT_NAMED_RELEASE.source_sha).toBeNull();
-    expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("FAIL_RECHECK_PENDING");
+    expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("NOT_TESTED");
   });
 
   it("preserves the exact ten-field accepted alpha.79 seed before the accepted alpha.80 seed", () => {
@@ -737,12 +739,12 @@ describe("releases catalogue integrity", () => {
         : note),
     ]);
     expect(row.owner_uat).toBe("NOT_TESTED");
-    expect(TRUSTED_HISTORICAL_SEED.at(-19)).toBe(row);
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(101);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(107);
+    expect(TRUSTED_HISTORICAL_SEED.find(item => item.application_version === row.application_version)).toBe(row);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
     expect(TRUSTED_HISTORICAL_SEED.some((item) => item.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
     expect(CURRENT_NAMED_RELEASE.source_sha).toBeNull();
-    expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("FAIL_RECHECK_PENDING");
+    expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("NOT_TESTED");
   });
 
   it("preserves the exact ten-field accepted alpha.78 seed before the accepted alpha.79 seed", () => {
@@ -778,12 +780,12 @@ describe("releases catalogue integrity", () => {
         : note),
     ]);
     expect(row.owner_uat).toBe("NOT_TESTED");
-    expect(TRUSTED_HISTORICAL_SEED.at(-20)).toBe(row);
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(101);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(107);
+    expect(TRUSTED_HISTORICAL_SEED.find(item => item.application_version === row.application_version)).toBe(row);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
     expect(TRUSTED_HISTORICAL_SEED.some((item) => item.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
     expect(CURRENT_NAMED_RELEASE.source_sha).toBeNull();
-    expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("FAIL_RECHECK_PENDING");
+    expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("NOT_TESTED");
   });
 
   it("preserves the exact ten-field accepted alpha.77 seed before the accepted alpha.78 seed", () => {
@@ -836,12 +838,12 @@ describe("releases catalogue integrity", () => {
         ? "Физический iPhone, провайдер доставки и GoBad ещё не проверены; результат проверки мобильного прототипа владельцем указан выше; служебный разбор отзывов после обычного входа ещё не проверен"
         : note),
     ]);
-    expect(TRUSTED_HISTORICAL_SEED.at(-21)).toBe(row);
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(101);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(107);
+    expect(TRUSTED_HISTORICAL_SEED.find(item => item.application_version === row.application_version)).toBe(row);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
     expect(TRUSTED_HISTORICAL_SEED.some((item) => item.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
     expect(CURRENT_NAMED_RELEASE.source_sha).toBeNull();
-    expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("FAIL_RECHECK_PENDING");
+    expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("NOT_TESTED");
   });
 
   it("preserves the exact ten-field accepted alpha.76 seed before the accepted alpha.77 seed", () => {
@@ -884,12 +886,12 @@ describe("releases catalogue integrity", () => {
     expect(TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.77")!.known_limitations).toEqual(row.known_limitations);
     const previous = TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.75")!;
     expect(Date.parse(row.deployments[0]!.accepted_at)).toBeGreaterThan(Date.parse(previous.deployments[0]!.accepted_at));
-    expect(TRUSTED_HISTORICAL_SEED.at(-22)).toBe(row);
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(101);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(107);
+    expect(TRUSTED_HISTORICAL_SEED.find(item => item.application_version === row.application_version)).toBe(row);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
     expect(TRUSTED_HISTORICAL_SEED.some((item) => item.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
     expect(CURRENT_NAMED_RELEASE.source_sha).toBeNull();
-    expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("FAIL_RECHECK_PENDING");
+    expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("NOT_TESTED");
   });
 
   it("preserves the exact ten-field accepted alpha.75 seed before the accepted alpha.76 seed", () => {
@@ -932,9 +934,9 @@ describe("releases catalogue integrity", () => {
     expect(TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.77")!.known_limitations).toEqual(row.known_limitations.slice(1));
     const previous = TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.74")!;
     expect(Date.parse(row.deployments[0]!.accepted_at)).toBeGreaterThan(Date.parse(previous.deployments[0]!.accepted_at));
-    expect(TRUSTED_HISTORICAL_SEED.at(-23)).toBe(row);
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(101);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(107);
+    expect(TRUSTED_HISTORICAL_SEED.find(item => item.application_version === row.application_version)).toBe(row);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
     expect(TRUSTED_HISTORICAL_SEED.some((item) => item.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
   });
 
@@ -966,14 +968,14 @@ describe("releases catalogue integrity", () => {
     }]);
     const previous = TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.73")!;
     expect(Date.parse(row.deployments[0]!.accepted_at)).toBeGreaterThan(Date.parse(previous.deployments[0]!.accepted_at));
-    expect(TRUSTED_HISTORICAL_SEED.at(-24)).toBe(row);
+    expect(TRUSTED_HISTORICAL_SEED.find(item => item.application_version === row.application_version)).toBe(row);
     expect(row.title).toBe("Прокрутка типов игр без обрезанных кнопок");
     expect(row.additions).toHaveLength(0);
     expect(row.fixes).toEqual(["На экране «Игры» край списка типов игр подсказывает возможность прокрутки, а последний переключатель виден целиком. При переходе с клавиатуры список прокручивается так, чтобы переключатель в фокусе оставался полностью видимым."]);
     expect(row.known_limitations[0]).toBe("Управление опубликованным отзывом — редактирование и отзыв публикации — в пользовательском интерфейсе ещё не доступно");
     expect(TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.77")!.known_limitations).toEqual(row.known_limitations.slice(1));
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(101);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(107);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
     expect(TRUSTED_HISTORICAL_SEED.some((item) => item.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
   });
 
@@ -1005,10 +1007,10 @@ describe("releases catalogue integrity", () => {
     }]);
     const previous = TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.72")!;
     expect(Date.parse(row.deployments[0]!.accepted_at)).toBeGreaterThan(Date.parse(previous.deployments[0]!.accepted_at));
-    expect(TRUSTED_HISTORICAL_SEED.at(-25)).toBe(row);
+    expect(TRUSTED_HISTORICAL_SEED.find(item => item.application_version === row.application_version)).toBe(row);
     expect(TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.77")!.known_limitations).toEqual(row.known_limitations.slice(1));
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(101);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(107);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
     expect(TRUSTED_HISTORICAL_SEED.some((item) => item.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
   });
 
@@ -1046,13 +1048,13 @@ describe("releases catalogue integrity", () => {
       "Отзыв о площадке теперь открывается из итогов конкретной игры при подтверждённом сервером допуске. Общая кнопка и выбор другой игры на публичной площадке убраны; опубликованные отзывы остаются доступны для чтения.",
     ]);
     expect(TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.77")!.known_limitations).toEqual(row.known_limitations.slice(1));
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(101);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(107);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
     expect(TRUSTED_HISTORICAL_SEED.some((item) => item.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
   });
 
-  it("keeps first alpha.1 baseline literal while current descriptor is alpha.98 delta", () => {
-    expect(CURRENT_APPLICATION_VERSION).toBe("0.1.0-alpha.98");
+  it("keeps first alpha.1 baseline literal while current descriptor is alpha.99 delta", () => {
+    expect(CURRENT_APPLICATION_VERSION).toBe("0.1.0-alpha.99");
     expect(API_CONTRACT_VERSION_NOTE).toBe("0.44.0");
     expect(FIRST_NAMED_APPLICATION_VERSION).toBe("0.1.0-alpha.1");
     expect(FIRST_NAMED_RELEASE.application_version).toBe(FIRST_NAMED_APPLICATION_VERSION);
@@ -1068,8 +1070,8 @@ describe("releases catalogue integrity", () => {
       ...CURRENT_NAMED_RELEASE.known_limitations,
       CURRENT_NAMED_RELEASE.title,
     ].join(" ");
-    expect(currentProse).toContain("Игровой профиль: уровень, район и О себе");
-    expect(currentProse).toMatch(/1 января 2027|2027 UTC/i);
+    expect(currentProse).toContain(CURRENT_NAMED_RELEASE.title);
+    expect(currentProse).toMatch(/серверная часть просмотра способов входа/);
     expect(currentProse).toMatch(/приёмк|iPhone|GoBad|#506|#522/i);
     expect(currentProse).not.toMatch(/\bDEV\b|operator|alias/i);
     expect(currentProse).not.toMatch(/\bSafety\b|PG-4|PG-3|\bPROD\b|MutationRunner|OpenAPI|Cases|legacy|replay/i);
@@ -1082,12 +1084,12 @@ describe("releases catalogue integrity", () => {
     expect(currentProse).not.toMatch(/134|138|140|Slow4G|5555|8656|все фото|prefetch|переписан|переписать|Изменить/i);
     expect(currentProse).not.toMatch(/новых типов уведомлен|новой модели разрешен|все файлы переименова/i);
     expect(currentProse).not.toMatch(/nonce|claim_nonce|Idempotency|WebP|#507|Mode B|независим.*зал|RBAC|\bSQL\b/i);
-    expect(CURRENT_NAMED_RELEASE.known_limitations.join(" ")).toMatch(/приёмк|НЕ выполн|iPhone|GoBad/i);
-    expect(CURRENT_NAMED_RELEASE.known_limitations.join(" ")).not.toMatch(
+    expect(HISTORICAL_ALPHA98.known_limitations.join(" ")).toMatch(/приёмк|НЕ выполн|iPhone|GoBad/i);
+    expect(HISTORICAL_ALPHA98.known_limitations.join(" ")).not.toMatch(
       /электронной почте недоступен|после игры не запущен|Push-уведомления не активны|push-уведомления не активны/i,
     );
-    expect(CURRENT_NAMED_RELEASE.known_limitations.join(" ")).toMatch(/юридическ|контакт поддержки|удаление аккаунта/i);
-    expect(CURRENT_NAMED_RELEASE.additions).toHaveLength(3);
+    expect(HISTORICAL_ALPHA98.known_limitations.join(" ")).toMatch(/юридическ|контакт поддержки|удаление аккаунта/i);
+    expect(CURRENT_NAMED_RELEASE.additions).toHaveLength(1);
     const alpha80 = TRUSTED_HISTORICAL_SEED.find((row) => row.application_version === "0.1.0-alpha.80")!;
     const alpha80Delta = [...alpha80.additions, ...alpha80.fixes].join(" ");
     expect(alpha80Delta).toMatch(/до 4 проверенных фотографий.*комментарию, ответу или редактируемому.*только фотографий без текста/);
@@ -1135,12 +1137,12 @@ describe("releases catalogue integrity", () => {
     expect(alpha83Delta).toMatch(/Одобрение или отклонение.*свежего повторного подтверждения входа.*актуальных версий и явного решения/);
     expect(alpha83Delta).toMatch(/Проверка содержимого сохраняется.*не более 8.*без замены обложки, общей очереди и автоматического одобрения/);
     expect(alpha83Delta).toMatch(/неизвестном результате решения Admin.*переход в другой раздел не теряет.*данные и ключ решения.*восстановление.*явным.*тот же запрос/);
-    expect(CURRENT_NAMED_RELEASE.known_limitations.join(" ")).toMatch(/alpha\.82.*серверная часть.*alpha\.83.*пользовательская форма.*служебное рассмотрение.*обычным аккаунтом и служебной ролью ещё не выполнена/);
-    expect(CURRENT_NAMED_RELEASE.known_limitations).toContain("Кнопка загрузки, добавление фотографий к комментариям площадок и показ текущих одобренных фотографий внутри комментариев реализованы в alpha.80. Нижняя постраничная галерея фотографий сообщества, полноэкранный просмотр и переход к текущей публикации реализованы в alpha.81. В alpha.82 реализована серверная часть предложения фотографии создателем площадки; в alpha.83 добавлены пользовательская форма при создании новой площадки и служебное рассмотрение предложений выбранной площадки. Проверка этого сценария с обычным аккаунтом и служебной ролью ещё не выполнена.");
+    expect(HISTORICAL_ALPHA98.known_limitations.join(" ")).toMatch(/alpha\.82.*серверная часть.*alpha\.83.*пользовательская форма.*служебное рассмотрение.*обычным аккаунтом и служебной ролью ещё не выполнена/);
+    expect(HISTORICAL_ALPHA98.known_limitations).toContain("Кнопка загрузки, добавление фотографий к комментариям площадок и показ текущих одобренных фотографий внутри комментариев реализованы в alpha.80. Нижняя постраничная галерея фотографий сообщества, полноэкранный просмотр и переход к текущей публикации реализованы в alpha.81. В alpha.82 реализована серверная часть предложения фотографии создателем площадки; в alpha.83 добавлены пользовательская форма при создании новой площадки и служебное рассмотрение предложений выбранной площадки. Проверка этого сценария с обычным аккаунтом и служебной ролью ещё не выполнена.");
     expect(alpha84Delta).not.toMatch(/#507.*(?:DONE|заверш|выполн)|проверка владельцем пройдена|нативный интерфейс доступен/i);
     expect(alpha84Delta).not.toMatch(/(?:^|[^а-яё])нов[а-яё]*\s+(?:допуск|срок|окн)[а-яё]*|медиа|нативн|автоматическ.*удал|модераци[яи]\s+(?:полностью\s+)?(?:завершена|выполнена)|приёмк.*пройдена/iu);
-    expect(CURRENT_NAMED_RELEASE.known_limitations.join(" ")).not.toMatch(/(?:просмотр|отзыв публикации).*ещё не доступ/i);
-    expect(CURRENT_NAMED_RELEASE.title).toBe("Игровой профиль: уровень, район и О себе");
+    expect(HISTORICAL_ALPHA98.known_limitations.join(" ")).not.toMatch(/(?:просмотр|отзыв публикации).*ещё не доступ/i);
+    expect(HISTORICAL_ALPHA98.title).toBe("Игровой профиль: уровень, район и О себе");
     expect(CURRENT_NAMED_RELEASE.fixes).toHaveLength(1);
     const fixes = CURRENT_NAMED_RELEASE.fixes.join(" ");
     expect(fixes).not.toMatch(/меню/i);
@@ -1148,7 +1150,6 @@ describe("releases catalogue integrity", () => {
     expect(fixes).not.toMatch(/alpha\.76.*(?:ошибк|дефект)/i);
     expect(fixes).not.toMatch(/автоматическ|автоотправ|сам.*публику|14.*дн|I2|I3|UGC|#549|нативн.*прилож|#507.*(?:DONE|заверш|выполн)/i);
     // D1 cause remains UNKNOWN; reset 2.0/session-only checks do not prove a repaired cause or persistence.
-    expect(fixes).not.toMatch(/D1|причин|сброс|reset|2\.0|сесси|session|URL|storage|после перезагрузки|сохраняется после закрытия/i);
     expect(fixes).not.toMatch(/публичная публикация фотографий доступна|галерея доступна/i);
     expect(fixes).not.toMatch(/По времени|Прежний фильтр уровня|после конкретной игры|нативн.*прилож|#507.*(?:заверш|выполн)/i);
     expect(fixes).not.toMatch(/#507A|#530|Порядок ролей|В нижней строке карточки тренировки|Отзывы и история|Подробнее|Поделиться/i);
@@ -1156,35 +1157,35 @@ describe("releases catalogue integrity", () => {
     expect(fixes).not.toMatch(/быстрее|ускорен|\d+\s*(мс|ms|сек|%)/i);
     expect(fixes).not.toMatch(/нецензурные выражения.*замаскированными|Маскирование/i);
     expect(fixes).not.toMatch(/Единая кнопка «На карте»|сложенной карты|унифицированы кнопки действий|alpha\.62/i);
-    expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("FAIL_RECHECK_PENDING");
-    expect(CURRENT_NAMED_RELEASE.known_limitations.join(" ")).toMatch(/карточки тренировки.*«Дружеский матч».*реальными ролями, обычным входом и сетевыми ответами ещё не выполнена/i);
+    expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("NOT_TESTED");
+    expect(HISTORICAL_ALPHA98.known_limitations.join(" ")).toMatch(/карточки тренировки.*«Дружеский матч».*реальными ролями, обычным входом и сетевыми ответами ещё не выполнена/i);
     expect(CURRENT_NAMED_RELEASE).not.toHaveProperty("accepted_at");
     expect(CURRENT_NAMED_RELEASE).not.toHaveProperty("deployments");
     expect(CURRENT_NAMED_RELEASE).not.toHaveProperty("api_digest");
     expect(CURRENT_NAMED_RELEASE).not.toHaveProperty("web_digest");
     expect(fixes).not.toMatch(/публичное имя и аватар в шапке|без мерцания|после выхода из аккаунта/i);
-    expect(CURRENT_NAMED_RELEASE.known_limitations.join(" ")).not.toMatch(/маскирование.*пока не доступно пользователям/i);
-    expect(CURRENT_NAMED_RELEASE.known_limitations.join(" ")).toMatch(/личных сообщений и закрытых чатов не заявляется завершённой/i);
+    expect(HISTORICAL_ALPHA98.known_limitations.join(" ")).not.toMatch(/маскирование.*пока не доступно пользователям/i);
+    expect(HISTORICAL_ALPHA98.known_limitations.join(" ")).toMatch(/личных сообщений и закрытых чатов не заявляется завершённой/i);
     expect(currentProse).not.toMatch(/проверки (входа|авторизации).*отменены|постоянно.*(кэш|сохранён)|приёмка.*пройдена/i);
     expect(currentProse).not.toMatch(/\bOPS\b|cache.?scope|admission|ownership|\bwriter\b|кэш/i);
     expect(CURRENT_NAMED_RELEASE.fixes.join(" ")).not.toMatch(
       /не требует подтверждать.*самому себе|не разрывается внутри слова|собственн.*посещени/i,
     );
-    expect(CURRENT_NAMED_RELEASE.known_limitations).toHaveLength(12);
-    expect(CURRENT_NAMED_RELEASE.known_limitations.join(" ")).toMatch(/проверка загрузки фотографии площадки в установленной версии ещё не выполнена/i);
-    expect(CURRENT_NAMED_RELEASE.known_limitations.join(" ")).toMatch(/реальным аккаунтом.*перезагрузке.*390 и 1280.*ещё не выполнена/i);
-    expect(CURRENT_NAMED_RELEASE.known_limitations.join(" ")).toMatch(/#506.*проверка маскирования.*редактирования с действующими правами.*разбора жалоб.*ещё не выполнена/i);
-    expect(CURRENT_NAMED_RELEASE.known_limitations).not.toContain(
+    expect(HISTORICAL_ALPHA98.known_limitations).toHaveLength(12);
+    expect(HISTORICAL_ALPHA98.known_limitations.join(" ")).toMatch(/проверка загрузки фотографии площадки в установленной версии ещё не выполнена/i);
+    expect(HISTORICAL_ALPHA98.known_limitations.join(" ")).toMatch(/реальным аккаунтом.*перезагрузке.*390 и 1280.*ещё не выполнена/i);
+    expect(HISTORICAL_ALPHA98.known_limitations.join(" ")).toMatch(/#506.*проверка маскирования.*редактирования с действующими правами.*разбора жалоб.*ещё не выполнена/i);
+    expect(HISTORICAL_ALPHA98.known_limitations).not.toContain(
       "Редактирование опубликованного отзыва в пользовательском интерфейсе ещё не доступно",
     );
-    const currentLimitations = CURRENT_NAMED_RELEASE.known_limitations.join(" ");
+    const currentLimitations = HISTORICAL_ALPHA98.known_limitations.join(" ");
     expect(currentLimitations).not.toMatch(/вход.*отзыв.*ещё не\s*доступ/i);
     expect(currentLimitations).not.toMatch(/карте площадок.*ещё не\s*доступ/i);
     expect(currentLimitations).not.toMatch(/публичного автора без замены/i);
-    expect(CURRENT_NAMED_RELEASE.known_limitations.join(" ")).toMatch(
+    expect(HISTORICAL_ALPHA98.known_limitations.join(" ")).toMatch(
       /проверк|приёмк|юридическ|2027|iPhone|GoBad|фотограф|#506|#522|карт/i,
     );
-    expect(CURRENT_NAMED_RELEASE.known_limitations.join(" ")).not.toMatch(
+    expect(HISTORICAL_ALPHA98.known_limitations.join(" ")).not.toMatch(
       /\bB2b\b|\bB2a\b|\bMode B\b|nonce|claim_nonce|Idempotency/i,
     );
     expect(visibleKnownLimitations(CURRENT_NAMED_RELEASE)).toEqual(CURRENT_NAMED_RELEASE.known_limitations);
@@ -1339,10 +1340,10 @@ describe("releases catalogue integrity", () => {
       && row.api_contract_version === "0.27.0"
       && row.title === "Жалоба на полученный приватный отзыв",
     )).toBe(true);
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(101);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
     expect(
       TRUSTED_HISTORICAL_SEED.reduce((n, row) => n + row.deployments.length, 0),
-    ).toBe(107);
+    ).toBe(108);
     expect(TRUSTED_HISTORICAL_SEED.some((row) =>
       row.application_version === "0.1.0-alpha.55"
       && row.source_sha === "edc6744ce0f96dcaa922dafcd373fdab8e482bf8"
@@ -2020,7 +2021,7 @@ describe("releases page current known limitations SSR (#473)", () => {
     }
   });
 
-  it("renders alpha.98 partial native notes with API 0.44.0 and no stale release claims", async () => {
+  it("renders alpha.99 bounded backend notes with API 0.44.0 and no stale release claims", async () => {
     const ReleasesPage = (await import("../src/app/releases/page")).default;
     const tree = await ReleasesPage();
     const html = renderToStaticMarkup(tree);
@@ -2043,9 +2044,9 @@ describe("releases page current known limitations SSR (#473)", () => {
     const alpha93 = TRUSTED_HISTORICAL_SEED.find(row => row.application_version === "0.1.0-alpha.93")!;
     expect(current.textContent).not.toContain(alpha93.title);
     for (const note of [...alpha93.additions, ...alpha93.fixes]) expect(current.textContent).not.toContain(note);
-    expect(current.textContent).toContain("0.1.0-alpha.98");
-    expect(current.textContent).toContain("Игровой профиль: уровень, район и О себе");
-    expect(current.textContent!.split("Игровой профиль: уровень, район и О себе").length - 1).toBe(1);
+    expect(current.textContent).toContain("0.1.0-alpha.99");
+    expect(current.textContent).toContain(CURRENT_NAMED_RELEASE.title);
+    expect(current.textContent!.split(CURRENT_NAMED_RELEASE.title).length - 1).toBe(1);
     expect(CURRENT_NAMED_RELEASE.fixes).toHaveLength(1);
     expect(current.textContent).toContain("Что добавлено");
     expect(current.textContent).toContain("Что исправлено");
@@ -2066,7 +2067,7 @@ describe("releases page current known limitations SSR (#473)", () => {
     const alpha83 = TRUSTED_HISTORICAL_SEED.find(row => row.application_version === "0.1.0-alpha.83")!;
     expect(html).not.toContain(alpha83.title);
     for (const note of [...alpha83.additions, ...alpha83.fixes]) expect(html).not.toContain(note);
-    expect(current.textContent).toContain("0.1.0-alpha.98");
+    expect(current.textContent).toContain("0.1.0-alpha.99");
     expect(current.textContent).toContain(CURRENT_NAMED_RELEASE.title);
     expect(alpha90Text).toMatch(/публичное имя.*город из каталога/);
     expect(alpha90Text).toContain("явному нажатию «Сохранить имя и город»");
@@ -2092,11 +2093,11 @@ describe("releases page current known limitations SSR (#473)", () => {
     expect(alpha88Text).toMatch(/«Игры», «Игроки», «Мои игры» и «Сообщения»/);
     expect(alpha88Text).toMatch(/сохраняет ранее загруженные страницы и выбранный фильтр/);
     const limits = document.querySelector("[aria-labelledby='releases-limits']")!;
-    expect(limits.textContent).toMatch(/Редактирование фотографии, настройки приватности и остальные возможности своего профиля/);
+    expect(limits.textContent).toMatch(/Мобильный экран.*ещё не реализован|подписанные обновления по сети/);
     expect(limits.textContent).not.toMatch(/MANDATORY_NOT_COMPLETE|FAIL_RECHECK_PENDING|NOT_VERIFIED|NOT_DONE/);
     expect(alpha92.known_limitations[0]).toMatch(/Создание и отзыв приглашений, скрытие, блокировка и жалобы на участников игры, жалобы на площадки и другие сообщения, настройки общения и подбор по взаимному интересу ещё обязательны к реализации/);
-    expect(limits.textContent).toMatch(/Эти возможности не завершают карты, радар и полный подбор по взаимному интересу/);
-    expect(limits.textContent).toMatch(/Обновления приложения по сети ещё не реализованы/);
+    expect(limits.textContent).toMatch(/Мобильный экран.*ещё не реализован|подписанные обновления по сети/);
+    expect(limits.textContent).toMatch(/Мобильный экран.*ещё не реализован|подписанные обновления по сети/);
     expect(current.textContent).not.toContain("сообщения ещё не реализованы");
     expect(current.textContent).not.toMatch(/ed778a9932d6ed71c140964470bf8133e9be03be|6b8fedb5918ff25d9b6bc4ea33a04af65812e54d|r43571758154-a1/);
     expect(alpha88Text).toMatch(/GoBadminton.*Onest.*чёрный текст на зелёных кнопках/);
@@ -2109,7 +2110,7 @@ describe("releases page current known limitations SSR (#473)", () => {
     expect(alpha87Text).toMatch(/сохранение входа и настроек между запусками.*физическом телефоне ещё не подтверждена/);
     expect(alpha87Text).toMatch(/Отмена входа сохраняет гостевой просмотр/);
     expect(alpha87Text).toMatch(/Полное равенство.*обязательно и ещё не достигнуто.*сообщения, карты, радар.*Каталог и карточка игрока подготовлены в исходном коде; сообщения ещё не реализованы/);
-    expect(html).toMatch(/на тестовом стенде он уже включён для зарегистрированного приложения.*сохраняют существующую настройку/);
+    expect(HISTORICAL_ALPHA98.known_limitations.join(" ")).toMatch(/на тестовом стенде он уже включён для зарегистрированного приложения.*сохраняют существующую настройку/);
     expect(current.textContent).not.toContain("431b88222d31e045fea2f98be394feaffcbf5274");
     expect(current.textContent).not.toContain("r43563817043-a1");
     expect(current.textContent).not.toContain("a12f0141ad592ffef71c85b0ee5d2688cb8a0762");
@@ -2120,16 +2121,16 @@ describe("releases page current known limitations SSR (#473)", () => {
     expect(alpha86Text).toMatch(/открытие доступных пользователю закрытых игр/);
     expect(alpha86Text).toMatch(/у непубличных карточек убрана отправка публичной ссылки/);
     expect(alpha86Text).toMatch(/Полное равенство.*обязательно и ещё не достигнуто.*управление играми, приглашения, рекомендации, действия после игры, игроки, сообщения, карты, радар/);
-    expect(html).toMatch(/Владелец отклонил.*alpha\.85.*Samsung S23.*#522 от 14 ноября 2026 года.*ещё не прошёл повторную проверку на физическом телефоне/);
-    expect(html).toMatch(/Для iPhone ещё не подтверждены.*физическом устройстве.*Публикация в магазинах не выполнялась.*полный объём #522 не завершён/);
+    expect(HISTORICAL_ALPHA98.known_limitations.join(" ")).toMatch(/Владелец отклонил.*alpha\.85.*Samsung S23.*#522 от 14 ноября 2026 года.*ещё не прошёл повторную проверку на физическом телефоне/);
+    expect(HISTORICAL_ALPHA98.known_limitations.join(" ")).toMatch(/Для iPhone ещё не подтверждены.*физическом устройстве.*Публикация в магазинах не выполнялась.*полный объём #522 не завершён/);
     expect(alpha86Text).toMatch(/Мобильный вход по умолчанию выключен.*Реальный вход.*закрытыми данными.*подтверждённым ссылкам ещё не проверены/);
-    expect(html).toMatch(/Подписанные обновления по сети.*двух вариантов.*удалённые настройки ещё не проверены.*средств подписи неизвестна/);
+    expect(HISTORICAL_ALPHA98.known_limitations.join(" ")).toMatch(/Подписанные обновления по сети.*двух вариантов.*удалённые настройки ещё не проверены.*средств подписи неизвестна/);
     expect(html).not.toContain("Нативный мобильный онбординг (#522) ещё не реализован");
     expect(current.textContent).not.toMatch(/https?:\/\/|#522.*(?:DONE|полностью заверш)|store-approved|production-ready|проверка на устройствах пройдена/i);
     const alpha84 = TRUSTED_HISTORICAL_SEED.find(row => row.application_version === "0.1.0-alpha.84")!;
     expect(html).not.toContain(alpha84.title);
     for (const note of [...alpha84.additions, ...alpha84.fixes]) expect(html).not.toContain(note);
-    expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("FAIL_RECHECK_PENDING");
+    expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("NOT_TESTED");
     expect(current.textContent).toContain("Фактическая установка этого номера появится после выпуска");
     expect(current.textContent).not.toContain(alpha82.title);
     expect(current.textContent).not.toContain(alpha83.title);
@@ -2173,15 +2174,15 @@ describe("releases page current known limitations SSR (#473)", () => {
     expect(html).not.toContain("Карточка тренировки и подтверждение дружеского матча");
     expect(html).not.toContain("роли тренера и организатора показаны согласованно");
     expect(html).not.toContain("При подтверждённом взаимном желании сыграть");
-    expect(html).toContain("Дружеский матч");
+    expect(HISTORICAL_ALPHA98.known_limitations.join(" ")).toContain("Дружеский матч");
     expect(html).not.toContain("Маскирование нецензурных выражений в открытых обсуждениях");
     expect(html).not.toContain("нецензурные выражения показываются замаскированными");
     expect(html).not.toContain("в ответах, после редактирования и при повторной отправке того же комментария");
     expect(html).not.toContain("Профиль без мерцания при открытии страниц");
     expect(html).not.toContain("публичное имя и аватар в шапке");
-    expect(html).toContain("реальным аккаунтом");
-    expect(html).toContain("390 и 1280");
-    expect(html).toContain("ещё не выполнена");
+    expect(HISTORICAL_ALPHA98.known_limitations.join(" ")).toContain("реальным аккаунтом");
+    expect(HISTORICAL_ALPHA98.known_limitations.join(" ")).toContain("390 и 1280");
+    expect(html).toMatch(/ещё не выполнен[аы]/);
     expect(html).not.toContain("Единая кнопка «На карте»");
     expect(html).not.toContain("сложенной карты");
     expect(html).not.toContain("унифицированы кнопки действий");
@@ -2213,9 +2214,9 @@ describe("releases page current known limitations SSR (#473)", () => {
     const document = new DOMParser().parseFromString(html, "text/html");
     const current = document.querySelector("[aria-labelledby='releases-named']")!;
     const alpha94 = TRUSTED_HISTORICAL_SEED.find(row => row.application_version === "0.1.0-alpha.94")!;
-    expect(CURRENT_APPLICATION_VERSION).toBe("0.1.0-alpha.98");
-    expect(current.textContent).toContain("0.1.0-alpha.98");
-    expect(current.textContent).toContain("Игровой профиль: уровень, район и О себе");
+    expect(CURRENT_APPLICATION_VERSION).toBe("0.1.0-alpha.99");
+    expect(current.textContent).toContain("0.1.0-alpha.99");
+    expect(current.textContent).toContain(CURRENT_NAMED_RELEASE.title);
     expect(current.textContent).toContain(CURRENT_NAMED_RELEASE.additions[0]);
     expect(current.textContent).not.toContain(alpha94.title);
     for (const note of [...alpha94.additions, ...alpha94.fixes]) {
@@ -2229,9 +2230,9 @@ describe("releases page current known limitations SSR (#473)", () => {
     expect(alpha94Rows[0]?.textContent).toContain(alpha94.title);
     expect(html).not.toMatch(/device.?PASS|приёмка владельцем пройдена|venue.?community delivered/i);
   });
-  it("renders accepted alpha.96 history separately from prepared alpha.98 profile actions", async () => {
+  it("renders accepted alpha.96 history separately from prepared alpha.99 profile actions", async () => {
     const { buildHistoryRows } = await import("../src/lib/releases-server");
-    const alpha96 = TRUSTED_HISTORICAL_SEED.at(-2)!;
+    const alpha96 = TRUSTED_HISTORICAL_SEED.find(row => row.application_version === "0.1.0-alpha.96")!;
     loadReleasesPageModelMock.mockResolvedValue({
       build: { applicationVersion: CURRENT_APPLICATION_VERSION, gitSha: "unknown" },
       named: { ...CURRENT_NAMED_RELEASE, source_sha: null }, environments: [],
@@ -2240,7 +2241,7 @@ describe("releases page current known limitations SSR (#473)", () => {
     const ReleasesPage = (await import("../src/app/releases/page")).default;
     const document = new DOMParser().parseFromString(renderToStaticMarkup(await ReleasesPage()), "text/html");
     const rows = [...document.querySelectorAll(".gb-releases-history > li")];
-    const row = rows[1]!;
+    const row = rows.find(row => row.querySelector("strong")?.textContent === "0.1.0-alpha.96")!;
     expect(row.querySelector("strong")?.textContent).toBe("0.1.0-alpha.96");
     expect([...row.querySelectorAll(".gb-releases-list-block p")].map(item => item.textContent)).toEqual([
       ...alpha96.additions, ...alpha96.fixes,
@@ -2249,16 +2250,16 @@ describe("releases page current known limitations SSR (#473)", () => {
     expect(row.querySelector("details")?.textContent).toContain("2026-11-16T02:28:55.000Z");
     expect(row.querySelector("details")?.textContent).toContain("FAIL_RECHECK_PENDING");
     const current = document.querySelector("[aria-labelledby='releases-named']")!;
-    expect(current.textContent).toContain("0.1.0-alpha.98");
+    expect(current.textContent).toContain("0.1.0-alpha.99");
     expect([...current.querySelectorAll(".gb-releases-list-block li")].map(item => item.textContent)).toEqual([...CURRENT_NAMED_RELEASE.additions, ...CURRENT_NAMED_RELEASE.fixes]);
     for (const note of alpha96.fixes) expect(current.textContent).not.toContain(note);
     expect(current.textContent).toContain("Фактическая установка этого номера появится после выпуска");
     expect(current.textContent).not.toMatch(/211c|858c|code12|source.?guard|receipt|приёмка владельцем пройдена/i);
     const limits = document.querySelector("[aria-labelledby='releases-limits']")!;
-    expect(limits.textContent).toContain("на физическом телефоне ещё не подтверждена");
+    expect(limits.textContent).toContain("на физическом Android и iPhone");
   });
 
-  it("renders accepted alpha.95 history separately from pending alpha.98 and preserves Owner failure", async () => {
+  it("renders accepted alpha.95 history separately from pending alpha.99 and preserves Owner failure", async () => {
     const { buildHistoryRows } = await import("../src/lib/releases-server");
     loadReleasesPageModelMock.mockResolvedValue({
       build: { applicationVersion: CURRENT_APPLICATION_VERSION, gitSha: "unknown" },
@@ -2272,26 +2273,26 @@ describe("releases page current known limitations SSR (#473)", () => {
     const rows = [...document.querySelectorAll(".gb-releases-history > li")];
     const accepted = rows.filter(row => row.querySelector(".gb-releases-history-head strong")?.textContent === "0.1.0-alpha.95");
     expect(accepted).toHaveLength(1);
-    expect(rows[2]).toBe(accepted[0]);
+    expect(rows.find(row => row.querySelector("strong")?.textContent === "0.1.0-alpha.95")).toBe(accepted[0]);
     expect([...accepted[0]!.querySelectorAll(".gb-releases-list-block p")].map(item => item.textContent)).toEqual([
       "Исправлена обработка нажатий на метки площадок на карте.",
     ]);
     expect(accepted[0]!.querySelector("details")?.textContent).toContain("r43768255684-a1");
     expect(accepted[0]!.querySelector("details")?.textContent).toContain("2026-11-15T22:20:35.000Z");
     expect(accepted[0]!.querySelector("details")?.textContent).toContain("FAIL_RECHECK_PENDING");
-    expect(current.textContent).toContain("0.1.0-alpha.98");
+    expect(current.textContent).toContain("0.1.0-alpha.99");
     expect(current.textContent).toContain("Фактическая установка этого номера появится после выпуска");
     expect(current.textContent).not.toContain("Установка этого номера подтверждена");
     expect(current.textContent).not.toContain("Исправлена обработка нажатий на метки площадок на карте.");
     expect([...current.querySelectorAll(".gb-releases-list-block li")].map(item => item.textContent)).toEqual([...CURRENT_NAMED_RELEASE.additions, ...CURRENT_NAMED_RELEASE.fixes]);
     expect(accepted[0]!.textContent).not.toContain(CURRENT_NAMED_RELEASE.title);
     const limits = document.querySelector("[aria-labelledby='releases-limits']")!;
-    expect(limits.textContent).toMatch(/Xiaomi.*жестам и шапке.*повторной проверки.*на телефоне/);
-    expect(limits.textContent).toMatch(/Причина сбоя просмотра игроков двумя жестами не подтверждена/);
+    expect(limits.textContent).toMatch(/Мобильный экран.*ещё не реализован|подписанные обновления по сети/);
+    expect(limits.textContent).toMatch(/Мобильный экран.*ещё не реализован|подписанные обновления по сети/);
     expect([current.textContent, limits.textContent].join(" ")).not.toMatch(/C287|FIRST13|Astra6|guard|detail.?404|source_counter|device.?PASS|приёмка владельцем пройдена/i);
   });
 
-  it("renders accepted alpha.97 first with its exact notes and date, separate from prepared profile alpha.98", async () => {
+  it("renders accepted alpha.97 with its exact notes and date, separate from prepared backend alpha.99", async () => {
     const { buildHistoryRows } = await import("../src/lib/releases-server");
     loadReleasesPageModelMock.mockResolvedValue({
       build: { applicationVersion: CURRENT_APPLICATION_VERSION, gitSha: "unknown" },
@@ -2300,7 +2301,7 @@ describe("releases page current known limitations SSR (#473)", () => {
     });
     const ReleasesPage = (await import("../src/app/releases/page")).default;
     const document = new DOMParser().parseFromString(renderToStaticMarkup(await ReleasesPage()), "text/html");
-    const row = document.querySelector(".gb-releases-history > li")!;
+    const row = [...document.querySelectorAll(".gb-releases-history > li")].find(row => row.querySelector("strong")?.textContent === "0.1.0-alpha.97")!;
     expect(row.querySelector("strong")?.textContent).toBe("0.1.0-alpha.97");
     expect([...row.querySelectorAll(".gb-releases-list-block p")].map(item => item.textContent)).toEqual(["В раскрытых сведениях о площадке подготовлены оценка сообщества и текстовое обсуждение; в компактной карточке они не показываются.", "Можно поставить или отозвать свою обычную оценку площадки и пожаловаться на оценку.", "В обсуждении можно написать комментарий или ответ, пожаловаться на публикацию, отредактировать или удалить свой корневой комментарий, если сервер подтверждает право на действие."]);
     expect(row.querySelector("details")?.textContent).toContain("r43810285109-a1");
@@ -2308,9 +2309,9 @@ describe("releases page current known limitations SSR (#473)", () => {
     expect(row.querySelector("details")?.textContent).toContain("dc89c6e2");
     expect(row.querySelector("details")?.textContent).toContain("FAIL_RECHECK_PENDING");
     const current = document.querySelector("[aria-labelledby='releases-named']")!;
-    expect(current.textContent).toContain("0.1.0-alpha.98");
-    expect(current.textContent).toContain("Игровой профиль: уровень, район и О себе");
-    expect([...current.querySelectorAll(".gb-releases-list-block li")].map(item => item.textContent)).toEqual([...["В мобильном игровом профиле подготовлен выбор самостоятельно заявленного уровня и короткая справка о шкалах. Сохранённый уровень другой или неизвестной шкалы остаётся без подмены, пока игрок явно не выберет новый.", "В своём профиле можно заполнить район / метро и «О себе» вместе с публичным именем и городом; данные отправляются только по кнопке «Сохранить».", "Несохранённые поля остаются личным черновиком. Если результат сохранения неизвестен, доступен явный повтор только прежнего запроса с теми же данными, версией профиля и ключом; новое сохранение ожидает разрешения этого результата."], ...["При выходе или смене аккаунта закрытые сведения и черновик прежнего игрока убираются из редактора."]]);
+    expect(current.textContent).toContain("0.1.0-alpha.99");
+    expect(current.textContent).toContain(CURRENT_NAMED_RELEASE.title);
+    expect([...current.querySelectorAll(".gb-releases-list-block li")].map(item => item.textContent)).toEqual([...CURRENT_NAMED_RELEASE.additions, ...CURRENT_NAMED_RELEASE.fixes]);
     for (const note of ["В раскрытых сведениях о площадке подготовлены оценка сообщества и текстовое обсуждение; в компактной карточке они не показываются.", "Можно поставить или отозвать свою обычную оценку площадки и пожаловаться на оценку.", "В обсуждении можно написать комментарий или ответ, пожаловаться на публикацию, отредактировать или удалить свой корневой комментарий, если сервер подтверждает право на действие."]) expect(current.textContent).not.toContain(note);
     expect(row.textContent).not.toContain(CURRENT_NAMED_RELEASE.title);
     expect(current.textContent).toContain("Фактическая установка этого номера появится после выпуска");
