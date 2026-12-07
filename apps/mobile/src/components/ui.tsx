@@ -30,9 +30,10 @@ export function BrandLockup({ launch = false, light = false }: { launch?: boolea
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.mark, !light && !launch && { width: 112, height: 64 }, launch && { width: 168, height: 96 }]}>
       <SvgXml xml={brandMarkXml} width={launch ? 168 : light ? 47 : 112} height={launch ? 96 : light ? 32 : 63.7} style={!light && !launch ? { transform: [{ translateX: -7.71 }] } : undefined} accessible={false} />
     </View>
-    {!launch && light && <Text accessible={false} allowFontScaling={false} style={[styles.brandName, light && { color: colors.onPurple }]}>
-      <Text style={{ fontWeight: '700' }}>Go</Text><Text style={{ fontWeight: '500' }}>Badminton</Text>
-    </Text>}
+    {!launch && light && <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: 'row', flexShrink: 0 }}>
+      <Text accessible={false} allowFontScaling={false} style={[styles.brandName, { fontWeight: '700', color: colors.onPurple }]}>Go</Text>
+      <Text accessible={false} allowFontScaling={false} style={[styles.brandName, { fontWeight: '500', color: colors.onPurple }]}>Badminton</Text>
+    </View>}
   </View>;
 }
 export function PrimaryButton({ title, onPress, disabled = false, align = 'center', trailingArrow = false }: {
@@ -236,7 +237,7 @@ export const styles = StyleSheet.create({
   subtitle: { fontSize: 21, lineHeight: 29, fontWeight: '700' },
   brand: { flexDirection: 'row', alignItems: 'center', gap: 9, flexShrink: 1 },
   mark: { width: 47, height: 32, borderRadius: 6, overflow: 'hidden', backgroundColor: '#FFFFFF' },
-  brandName: { fontFamily: 'Onest', fontSize: 17, lineHeight: 21, letterSpacing: -0.45, color: colors.ink },
+  brandName: { fontFamily: 'Onest', fontSize: 17, lineHeight: 21, flexShrink: 0, color: colors.ink },
   header: { gap: 4 },
   headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 64 },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 0 },
