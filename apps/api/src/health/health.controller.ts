@@ -52,6 +52,7 @@ export class HealthController {
       gitSha: this.env.GIT_SHA,
       publicOrigin: this.env.PUBLIC_API_ORIGIN,
       contract: contractMeta,
+      nativeConfig: { version: 1, messages: { inboxCountsPollMs: this.env.MOBILE_MESSAGES_INBOX_COUNTS_POLL_MS } },
     };
   }
 }

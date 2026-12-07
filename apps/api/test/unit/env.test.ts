@@ -148,3 +148,14 @@ describe("loadEnv", () => {
     expect(() => loadEnv({ ...friendsRuntime, ...extra })).toThrow(/FRIENDS_INTERNAL_ENABLED|Friends production runtime/);
   });
 });
+
+
+describe("finite public mobile messages timing", () => {
+  const base = { DATABASE_URL: "postgres://local:test@127.0.0.1/test", PUBLIC_API_ORIGIN: "http://127.0.0.1:3000" };
+  it("defaults to15s and accepts only exact15s or30s", () => {
+    expect(loadEnv(base).MOBILE_MESSAGES_INBOX_COUNTS_POLL_MS).toBe(15000);
+    for (const value of ["15000", "30000"]) expect(loadEnv({ ...base, MOBILE_MESSAGES_INBOX_COUNTS_POLL_MS: value }).MOBILE_MESSAGES_INBOX_COUNTS_POLL_MS).toBe(Number(value));
+    for (const value of ["", "0", "3000", "15000.0", " 30000", "Infinity", "https://evil.test", "30001"])
+      expect(() => loadEnv({ ...base, MOBILE_MESSAGES_INBOX_COUNTS_POLL_MS: value })).toThrow(/MOBILE_MESSAGES_INBOX_COUNTS_POLL_MS/);
+  });
+});

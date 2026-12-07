@@ -1,3 +1,5 @@
+import { DEFAULT_INBOX_COUNTS_POLL_MS } from './remote-config.ts';
+import type { InboxCountsPollMs } from './remote-config.ts';
 import { MessagesError, mergeMessages, mutationPath, parseInvitation, seq } from './messages.ts';
 import type { Conversation, DirectMessage, GameChat, GameChatMember, GameInvitation, InboxCounts, InboxFilter, InboxItem, InboxPage, MessageResource, MessageAction, MessageBody, MessagePage } from './messages.ts';
 import type { Actor } from './participation.ts';
@@ -70,6 +72,7 @@ export class MessagesCoordinator {
   private detailDue = 0;
   private listDue = 0;
   private countsDue = 0;
+  private inboxCountsPollMs: InboxCountsPollMs = DEFAULT_INBOX_COUNTS_POLL_MS;
   private readonly clock: MessagesClock;
   private readonly port: MessagesPort;
   private readonly random: () => string;
@@ -92,11 +95,18 @@ export class MessagesCoordinator {
     const lease = this.focusLease;
     return () => { if (lease === this.focusLease) this.focus(null); };
   };
+  /** Finite public timing only; no read, mutation or authority transition is granted. */
+  setInboxCountsPollMs = (interval: InboxCountsPollMs) => {
+    if ((interval !== 15000 && interval !== 30000) || interval === this.inboxCountsPollMs) return;
+    this.inboxCountsPollMs = interval;
+    this.listDue = this.countsDue = this.clock.now() + interval;
+    this.schedule();
+  };
   private blocked() { return Object.keys(this.snapshot.pending).length > 0; }
   private resetDue() {
     const now = this.clock.now();
     this.detailDue = now + (this.focusResource?.kind === 'direct' ? 3000 : 15000);
-    this.listDue = this.countsDue = now + 15000;
+    this.listDue = this.countsDue = now + this.inboxCountsPollMs;
   }
   private canPoll() { return this.roots.size > 0 && !!this.snapshot.actor && this.foreground && !!this.focused && !this.blocked(); }
   private schedule() {
@@ -120,15 +130,15 @@ export class MessagesCoordinator {
         if (detail?.status === 'ready') await this.catchUp(resource); else await this.loadDetail(resource);
       }
       if (current() && this.focused === 'inbox' && now >= this.listDue) {
-        this.listDue = now + 15000; await this.loadInbox(this.snapshot.filter,undefined,true);
+        this.listDue = now + this.inboxCountsPollMs; await this.loadInbox(this.snapshot.filter,undefined,true);
       }
-      if (current() && now >= this.countsDue) { this.countsDue = now + 15000; await this.loadCounts(); }
+      if (current() && now >= this.countsDue) { this.countsDue = now + this.inboxCountsPollMs; await this.loadCounts(); }
     } finally {
       // Missed ticks coalesce: never replay a backlog after a slow read.
       const end = this.clock.now();
       if (this.detailDue <= end) this.detailDue = end + (this.focusResource?.kind === 'direct' ? 3000 : 15000);
-      if (this.listDue <= end) this.listDue = end + 15000;
-      if (this.countsDue <= end) this.countsDue = end + 15000;
+      if (this.listDue <= end) this.listDue = end + this.inboxCountsPollMs;
+      if (this.countsDue <= end) this.countsDue = end + this.inboxCountsPollMs;
       this.polling = false; this.schedule();
     }
   }

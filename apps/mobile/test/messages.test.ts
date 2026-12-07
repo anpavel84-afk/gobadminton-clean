@@ -1,3 +1,6 @@
+import { stripTypeScriptTypes } from 'node:module';
+import { runInNewContext } from 'node:vm';
+import { readNativeConfig } from '../src/remote-config.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -983,4 +986,63 @@ test('retained inbox is fenced by session, filter and private denial during auth
   await owner.loadInbox('unread');
   assert.equal(owner.getSnapshot().inbox, null);
   assert.match(owner.getSnapshot().notice ?? '', /Доступ/);
+});
+
+
+test('finite remote30s changes inbox/counts only; direct3s and game15s stay intact with one timer', async () => {
+  const time = fakeClock(); let inbox = 0, badge = 0, direct = 0, game = 0;
+  const { owner, sent } = setup({ inbox: async () => { inbox++; return page; }, counts: async () => { badge++; return counts; }, direct: async () => { direct++; return header; },
+    game: async () => { game++; return { id: 'chat-a', gameId: 'game-a', kind: 'game', lifecycleState: 'active', version: 1, lastMessageSeq: '0', readThroughSeq: '0', unreadCount: 0, memberRole: 'member' }; }, history: async () => ({ items: [], nextCursor: null }) }, time.clock);
+  const root = owner.mount(), focus = owner.leaseFocus('inbox'); await tick(); owner.setInboxCountsPollMs(30000);
+  await time.advance(15000); assert.equal(inbox, 1); assert.equal(badge, 0); assert.equal(time.size(), 1);
+  await time.advance(15000); assert.equal(inbox, 2); assert.equal(badge, 1);
+  const dm = owner.leaseFocus(resource); focus(); await tick(); await time.advance(3000); assert.equal(direct, 2);
+  const chat = owner.leaseFocus({ kind: 'game', id: 'game-a' }); dm(); await tick(); const before = badge;
+  await time.advance(15000); assert.equal(game, 2); assert.equal(badge, before);
+  await time.advance(15000); assert.equal(game, 3); assert.equal(badge, before + 1);
+  assert.deepEqual(sent, []); chat(); root(); assert.equal(time.size(), 0);
+});
+test('interval change during occupied inbox never overlaps or replays missed ticks; background and pending gates hold', async () => {
+  const time = fakeClock(), reply = deferred<InboxPage>(); let reads = 0, active = 0, maximum = 0;
+  const { owner, sent } = setup({ inbox: async () => { reads++; maximum = Math.max(maximum, ++active); try { return reads === 2 ? await reply.promise : page; } finally { active--; } }, send: async () => { throw new MessagesError('network'); } }, time.clock);
+  const root = owner.mount(); let focus = owner.leaseFocus('inbox'); await tick();
+  await time.advance(15000); assert.equal(reads, 2); owner.setInboxCountsPollMs(30000);
+  await time.advance(60000); assert.equal(reads, 2); assert.equal(time.size(), 0);
+  reply.resolve(page); await tick(); assert.equal(maximum, 1); assert.equal(time.size(), 1);
+  await time.advance(29999); assert.equal(reads, 2); await time.advance(1); assert.equal(reads, 3);
+  owner.setForeground(false); owner.setInboxCountsPollMs(15000); await time.advance(60000); assert.equal(reads, 3); assert.equal(time.size(), 0);
+  owner.setForeground(true); focus(); focus = owner.leaseFocus(resource); await tick(); owner.draft(resource, 'pending'); await owner.act(resource, 'send');
+  owner.setInboxCountsPollMs(30000); focus(); focus = owner.leaseFocus('inbox'); const blocked = reads; await time.advance(60000);
+  assert.equal(reads, blocked); assert.equal(time.size(), 0); assert.equal(sent.length, 0);
+  focus(); root();
+});
+
+test('real MessagesOwner starts no config read at mount; only first authenticated inbox focus requests public meta', async () => {
+  const { owner } = setup(); let metas = 0, stores = 0;
+  const source = readFileSync(new URL('../src/components/messages.tsx', import.meta.url), 'utf8');
+  const rootBody = source.slice(source.indexOf('export function MessagesOwner('), source.indexOf('  return <Owner.Provider'))
+    .replace('export function', 'function') + '  return readConfig;\n}';
+  const cleanups: (() => void)[] = [];
+  const renderRoot = runInNewContext(`(${stripTypeScriptTypes(rootBody)})`, {
+    useAuth: () => ({ status: 'authenticated', messages: owner }), useRef: (initial: unknown) => ({ current: initial }),
+    useCallback: (callback: unknown) => callback, useEffect: (effect: () => (() => void) | void) => { const cleanup = effect(); if (cleanup) cleanups.push(cleanup); },
+    AppState: { currentState: 'active', addEventListener: () => ({ remove: () => {} }) }, AbortController, Date, readNativeConfig,
+    AsyncStorage: { getItem: async () => { stores++; return null; }, setItem: async () => {} },
+    publicApi: { meta: async () => { metas++; return { nativeConfig: { version: 1, messages: { inboxCountsPollMs: 30000 } } }; } },
+  }) as (props: object) => () => () => void;
+  const readConfig = renderRoot({}); await tick(); assert.equal(stores, 0); assert.equal(metas, 0);
+  const inboxBody = source.slice(source.indexOf('export function NativeMessagesInbox()'), source.indexOf('  return <ScreenFrame header={<Header />}>', source.indexOf('export function NativeMessagesInbox()')))
+    .replace('export function', 'function') + '  return null;\n}';
+  let authenticated = false, focus!: () => (() => void) | void;
+  const renderInbox = runInNewContext(`(${stripTypeScriptTypes(inboxBody)})`, {
+    useMessages: () => ({ owner, state: owner.getSnapshot(), readConfig }),
+    useAuth: () => ({ status: authenticated ? 'authenticated' : 'guest', me: authenticated ? { id: actor.actorId, session: { id: actor.sessionId } } : null }),
+    useRouter: () => ({}), useState: () => ['all', () => {}], useRef: () => ({ current: null }),
+    useCallback: (callback: unknown) => callback, useFocusEffect: (callback: typeof focus) => { focus = callback; },
+    filterLoadedInbox: () => [], useDelayedLoading: () => false,
+  }) as () => void;
+  renderInbox(); focus(); await tick(); assert.equal(metas, 0);
+  authenticated = true; renderInbox(); const blur = focus(); await tick(); assert.equal(stores, 1); assert.equal(metas, 1);
+  blur!(); renderInbox(); const close = focus(); await tick(); assert.equal(metas, 1); close!();
+  cleanups.reverse().forEach(cleanup => cleanup());
 });

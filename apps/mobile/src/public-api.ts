@@ -1,3 +1,4 @@
+import { parseNativeConfig } from './remote-config.ts';
 import { CommunityError, commentsPath, id as communityId, isCommunityPhotoPage } from './venue-community.ts';
 import type { Query as CommunityQuery } from './venue-community.ts';
 import { gameCommentsPath } from './game-comments.ts';
@@ -179,9 +180,10 @@ export function createPublicApi(fetcher: typeof fetch = fetch, now: () => number
       return {items:r.items.map(value => parseMapVenue(value,cityId)),nextCursor:r.nextCursor as string | null};
     },
     async meta(signal?: AbortSignal) {
-      const row = object(await get('/meta', signal));
+      const row = object(await get('/meta', signal, true));
       if (!text(row.apiVersion)) throw new PublicApiError('invalid');
-      return { apiVersion: row.apiVersion };
+      const nativeConfig = parseNativeConfig(row.nativeConfig);
+      return { apiVersion: row.apiVersion, ...(nativeConfig ? { nativeConfig } : {}) };
     },
     async cities(signal?: AbortSignal) { return parseCities(await get('/cities', signal)); },
     async games(cityId: string, cursor?: string, signal?: AbortSignal, filters: GameFilters = {}, queryTime = now()) {
