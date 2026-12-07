@@ -83,7 +83,8 @@ export default function RootLayout() {
     </Page>}
     </View>
     {cover && <View onLayout={event => setCoverLayout(event.nativeEvent.layout.width > 0 && event.nativeEvent.layout.height > 0)} style={{position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, backgroundColor: colors.purple, alignItems: 'center', justifyContent: 'center', padding: 24}}>
-      <BrandLockup light />
+      {/* Font registration follows the first cover render; re-measure the brand with Onest. */}
+      <BrandLockup key={font === 'ready' ? 'brand-onest' : 'brand-fallback'} light />
       <TrajectoryArtwork key={artAttempt} diameter={Math.min(width * 0.6, height * 0.35, 260)} onLoad={() => { if (artGeneration.current === artAttempt) setArt('ready'); }} onError={() => { if (artGeneration.current === artAttempt) setArt('error'); }} />
       {font === 'error' || art === 'error' || storageFailed || delayed ? <Label accessibilityLiveRegion="polite" style={{color: 'white', textAlign: 'center'}}>{font === 'error' ? 'Не удалось загрузить шрифт приложения.' : art === 'error' ? 'Изображение загрузки недоступно.' : storageFailed ? 'Не удалось прочитать настройки приложения.' : art === 'loading' || retryStorage ? 'Не удалось завершить запуск. Повторите попытку.' : 'Не удалось завершить запуск. Закройте приложение и откройте снова.'}</Label> : <ActivityIndicator color={colors.lime} accessible accessibilityLabel="Загрузка GoBadminton" accessibilityLiveRegion="polite" />}
       {(font === 'error' || art === 'error' || storageFailed || (delayed && (art === 'loading' || retryStorage))) && <PrimaryButton title="Повторить" onPress={() => { setDelayed(false); setWatchdogAttempt(value => value + 1); if (retryStorage) retryStorage(); if (art === 'error' || art === 'loading') { artGeneration.current += 1; setArt('loading'); setArtAttempt(artGeneration.current); } if (font === 'error') { fontGeneration.current += 1; setFont('loading'); setAttempt(value => value + 1); } }} />}
