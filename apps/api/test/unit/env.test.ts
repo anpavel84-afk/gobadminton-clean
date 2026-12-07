@@ -151,7 +151,7 @@ describe("loadEnv", () => {
 
 
 describe("finite public mobile messages timing", () => {
-  const base = { DATABASE_URL: "postgres://local:test@127.0.0.1/test", PUBLIC_API_ORIGIN: "http://127.0.0.1:3000" };
+  const base = { NODE_ENV: "test", APP_ENV: "local", DATABASE_URL: "postgres://local:test@127.0.0.1/test", PUBLIC_API_ORIGIN: "http://127.0.0.1:3000" };
   it("defaults to15s and accepts only exact15s or30s", () => {
     expect(loadEnv(base).MOBILE_MESSAGES_INBOX_COUNTS_POLL_MS).toBe(15000);
     for (const value of ["15000", "30000"]) expect(loadEnv({ ...base, MOBILE_MESSAGES_INBOX_COUNTS_POLL_MS: value }).MOBILE_MESSAGES_INBOX_COUNTS_POLL_MS).toBe(Number(value));
