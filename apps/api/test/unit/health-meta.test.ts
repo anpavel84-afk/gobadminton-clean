@@ -16,7 +16,7 @@ describe("public meta native tuning", () => {
       expect(old).toEqual({ service: env.SERVICE_NAME, apiVersion: contractMeta.version, appEnv: env.APP_ENV, nodeEnv: env.NODE_ENV, gitSha: env.GIT_SHA, publicOrigin: env.PUBLIC_API_ORIGIN, contract: contractMeta });
       expect(JSON.stringify(meta)).not.toContain(env.AUTH_PEPPER);
     }
-    const spec = JSON.parse(readFileSync(new URL("../../../../packages/contracts/openapi.json", import.meta.url), "utf8"));
+    const spec = JSON.parse(readFileSync(__dirname + "/../../../../packages/contracts/openapi.json", "utf8"));
     const schema = spec.paths["/meta"].get.responses["200"].content["application/json"].schema;
     expect(schema.required).not.toContain("nativeConfig");
     expect(schema.properties.nativeConfig.properties.version.enum).toEqual([1]);
