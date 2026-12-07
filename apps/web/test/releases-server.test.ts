@@ -358,8 +358,8 @@ describe("history seed integrity", () => {
     expect(row.known_limitations[0]).toBe("Общее состояние сообщества на карте площадок, вход в отзыв после конкретной игры и снятие публичного автора без замены ещё не доступны");
     expect(TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.77")!.known_limitations).toEqual(row.known_limitations.slice(1));
     expect(row.owner_uat).toBe("NOT_TESTED");
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(103);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(109);
   });
 
   it("preserves the exact ten-field trusted alpha.69 receipt before the accepted alpha.70 receipt", () => {
@@ -387,7 +387,7 @@ describe("history seed integrity", () => {
     });
     const previous = TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.68")!;
     expect(Date.parse(row.deployments[0]!.accepted_at)).toBeGreaterThan(Date.parse(previous.deployments[0]!.accepted_at));
-    expect(TRUSTED_HISTORICAL_SEED.slice(-31, -3).map((item) => item.application_version)).toEqual([
+    expect(TRUSTED_HISTORICAL_SEED.slice(-32, -4).map((item) => item.application_version)).toEqual([
       "0.1.0-alpha.68", "0.1.0-alpha.69", "0.1.0-alpha.70", "0.1.0-alpha.71", "0.1.0-alpha.72", "0.1.0-alpha.73", "0.1.0-alpha.74", "0.1.0-alpha.75", "0.1.0-alpha.76", "0.1.0-alpha.77", "0.1.0-alpha.78", "0.1.0-alpha.79", "0.1.0-alpha.80", "0.1.0-alpha.81", "0.1.0-alpha.82", "0.1.0-alpha.83", "0.1.0-alpha.84",
       "0.1.0-alpha.85",
       "0.1.0-alpha.86",
@@ -415,8 +415,8 @@ describe("history seed integrity", () => {
     expect(row.known_limitations[0]).toBe("Общее состояние сообщества на карте площадок, вход в отзыв после конкретной игры и снятие публичного автора без замены ещё не доступны");
     expect(TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.77")!.known_limitations).toEqual(row.known_limitations.slice(1));
     expect(row.owner_uat).toBe("NOT_TESTED");
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(103);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(109);
   });
 
   it("preserves the exact ten-field trusted alpha.70 receipt before the accepted alpha.71 receipt", () => {
@@ -444,7 +444,7 @@ describe("history seed integrity", () => {
     });
     const previous = TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.69")!;
     expect(Date.parse(row.deployments[0]!.accepted_at)).toBeGreaterThan(Date.parse(previous.deployments[0]!.accepted_at));
-    expect(TRUSTED_HISTORICAL_SEED.slice(-30, -3).map((item) => item.application_version)).toEqual([
+    expect(TRUSTED_HISTORICAL_SEED.slice(-31, -4).map((item) => item.application_version)).toEqual([
       "0.1.0-alpha.69", "0.1.0-alpha.70", "0.1.0-alpha.71", "0.1.0-alpha.72", "0.1.0-alpha.73", "0.1.0-alpha.74", "0.1.0-alpha.75", "0.1.0-alpha.76", "0.1.0-alpha.77", "0.1.0-alpha.78", "0.1.0-alpha.79", "0.1.0-alpha.80", "0.1.0-alpha.81", "0.1.0-alpha.82", "0.1.0-alpha.83", "0.1.0-alpha.84",
       "0.1.0-alpha.85",
       "0.1.0-alpha.86",
@@ -466,8 +466,8 @@ describe("history seed integrity", () => {
     expect(row.known_limitations[0]).toBe("Общее состояние сообщества на карте площадок, вход в отзыв после конкретной игры и снятие публичного автора без замены ещё не доступны");
     expect(TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.77")!.known_limitations).toEqual(row.known_limitations.slice(1));
     expect(row.owner_uat).toBe("NOT_TESTED");
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(103);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(109);
   });
 
   it("preserves the exact ten-field accepted alpha.71 receipt before the accepted alpha.72 receipt", () => {
@@ -494,7 +494,7 @@ describe("history seed integrity", () => {
     }]);
     const previous = TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.70")!;
     expect(Date.parse(row.deployments[0]!.accepted_at)).toBeGreaterThan(Date.parse(previous.deployments[0]!.accepted_at));
-    expect(TRUSTED_HISTORICAL_SEED.slice(-30, -3).map((item) => item.application_version)).toEqual([
+    expect(TRUSTED_HISTORICAL_SEED.slice(-31, -4).map((item) => item.application_version)).toEqual([
       "0.1.0-alpha.69", "0.1.0-alpha.70", "0.1.0-alpha.71", "0.1.0-alpha.72", "0.1.0-alpha.73", "0.1.0-alpha.74", "0.1.0-alpha.75", "0.1.0-alpha.76", "0.1.0-alpha.77", "0.1.0-alpha.78", "0.1.0-alpha.79", "0.1.0-alpha.80", "0.1.0-alpha.81", "0.1.0-alpha.82", "0.1.0-alpha.83", "0.1.0-alpha.84",
       "0.1.0-alpha.85",
       "0.1.0-alpha.86",
@@ -520,8 +520,8 @@ describe("history seed integrity", () => {
     expect(row.known_limitations[0]).toBe("Общее состояние сообщества на карте площадок, вход в отзыв после конкретной игры и снятие публичного автора без замены ещё не доступны");
     expect(TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.77")!.known_limitations).toEqual(row.known_limitations.slice(1));
     expect(row.owner_uat).toBe("NOT_TESTED");
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(103);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(109);
   });
 
 
@@ -550,8 +550,8 @@ describe("history seed integrity", () => {
     const previous = TRUSTED_HISTORICAL_SEED.find(item => item.application_version === "0.1.0-alpha.83")!;
     expect(Date.parse(row.deployments[0]!.accepted_at)).toBeGreaterThan(Date.parse(previous.deployments[0]!.accepted_at));
     expect(TRUSTED_HISTORICAL_SEED.find(item => item.application_version === row.application_version)).toBe(row);
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(103);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(109);
     expect(TRUSTED_HISTORICAL_SEED.some(item => item.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
     expect(HISTORICAL_ALPHA98.known_limitations.slice(4, 6)).toEqual(row.known_limitations.slice(1, 3));
     expect(HISTORICAL_ALPHA98.known_limitations[6]).toBe("Физический iPhone, провайдер доставки и GoBad ещё не проверены; результат проверки мобильного прототипа владельцем указан выше; служебный разбор отзывов после обычного входа ещё не проверен");
@@ -611,8 +611,8 @@ describe("history seed integrity", () => {
     expect(previous.owner_uat).toBe("FAIL");
     expect(Date.parse(row.deployments[0]!.accepted_at)).toBeGreaterThan(Date.parse(previous.deployments[0]!.accepted_at));
     expect(TRUSTED_HISTORICAL_SEED.find(item => item.application_version === row.application_version)).toBe(row);
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(103);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(109);
     expect(TRUSTED_HISTORICAL_SEED.some(row => row.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
     expect(CURRENT_NAMED_RELEASE.source_sha).toBeNull();
     expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("NOT_TESTED");
@@ -649,7 +649,7 @@ describe("history seed integrity", () => {
 
   it("retains historical native M1 notes separately from the current prerelease", () => {
     const alpha85 = TRUSTED_HISTORICAL_SEED.find(row => row.application_version === "0.1.0-alpha.85")!;
-    expect(CURRENT_APPLICATION_VERSION).toBe("0.1.0-alpha.99");
+    expect(CURRENT_APPLICATION_VERSION).toBe("0.1.0-alpha.100");
     expect(API_CONTRACT_VERSION_NOTE).toBe("0.44.0");
     expect(CURRENT_NAMED_RELEASE.application_version).toBe(CURRENT_APPLICATION_VERSION);
     expect(alpha85.title).toBe("Мобильное приложение: гостевой просмотр и тестовая сборка Android");
@@ -715,8 +715,8 @@ describe("history seed integrity", () => {
     const previous = TRUSTED_HISTORICAL_SEED.find(item => item.application_version === "0.1.0-alpha.82")!;
     expect(Date.parse(row.deployments[0]!.accepted_at)).toBeGreaterThan(Date.parse(previous.deployments[0]!.accepted_at));
     expect(TRUSTED_HISTORICAL_SEED.find(item => item.application_version === row.application_version)).toBe(row);
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((count, item) => count + item.deployments.length, 0)).toBe(108);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(103);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((count, item) => count + item.deployments.length, 0)).toBe(109);
     expect(TRUSTED_HISTORICAL_SEED.some(item => item.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
     expect(CURRENT_NAMED_RELEASE.source_sha).toBeNull();
     expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("NOT_TESTED");
@@ -757,8 +757,8 @@ describe("history seed integrity", () => {
     const previous = TRUSTED_HISTORICAL_SEED.find(item => item.application_version === "0.1.0-alpha.81")!;
     expect(Date.parse(row.deployments[0]!.accepted_at)).toBeGreaterThan(Date.parse(previous.deployments[0]!.accepted_at));
     expect(TRUSTED_HISTORICAL_SEED.find(item => item.application_version === row.application_version)).toBe(row);
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((count, item) => count + item.deployments.length, 0)).toBe(108);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(103);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((count, item) => count + item.deployments.length, 0)).toBe(109);
     expect(TRUSTED_HISTORICAL_SEED.some(item => item.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
     expect(CURRENT_NAMED_RELEASE.source_sha).toBeNull();
     expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("NOT_TESTED");
@@ -805,8 +805,8 @@ describe("history seed integrity", () => {
         ? "Физический iPhone, провайдер доставки и GoBad ещё не проверены; результат проверки мобильного прототипа владельцем указан выше; служебный разбор отзывов после обычного входа ещё не проверен"
         : note),
     ]);
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(103);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(109);
     expect(TRUSTED_HISTORICAL_SEED.some((item) => item.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
     expect(CURRENT_NAMED_RELEASE.source_sha).toBeNull();
     expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("NOT_TESTED");
@@ -852,8 +852,8 @@ describe("history seed integrity", () => {
         ? "Физический iPhone, провайдер доставки и GoBad ещё не проверены; результат проверки мобильного прототипа владельцем указан выше; служебный разбор отзывов после обычного входа ещё не проверен"
         : note),
     ]);
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(103);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(109);
     expect(TRUSTED_HISTORICAL_SEED.some((item) => item.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
     expect(CURRENT_NAMED_RELEASE.source_sha).toBeNull();
     expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("NOT_TESTED");
@@ -903,8 +903,8 @@ describe("history seed integrity", () => {
     ]);
     expect(row.owner_uat).toBe("NOT_TESTED");
     expect(TRUSTED_HISTORICAL_SEED.find(item => item.application_version === row.application_version)).toBe(row);
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(103);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(109);
     expect(TRUSTED_HISTORICAL_SEED.some((item) => item.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
     expect(CURRENT_NAMED_RELEASE.source_sha).toBeNull();
     expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("NOT_TESTED");
@@ -944,8 +944,8 @@ describe("history seed integrity", () => {
     ]);
     expect(row.owner_uat).toBe("NOT_TESTED");
     expect(TRUSTED_HISTORICAL_SEED.find(item => item.application_version === row.application_version)).toBe(row);
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(103);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(109);
     expect(TRUSTED_HISTORICAL_SEED.some((item) => item.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
     expect(CURRENT_NAMED_RELEASE.source_sha).toBeNull();
     expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("NOT_TESTED");
@@ -1002,8 +1002,8 @@ describe("history seed integrity", () => {
         : note),
     ]);
     expect(TRUSTED_HISTORICAL_SEED.find(item => item.application_version === row.application_version)).toBe(row);
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(103);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(109);
     expect(TRUSTED_HISTORICAL_SEED.some((item) => item.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
     expect(CURRENT_NAMED_RELEASE.source_sha).toBeNull();
     expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("NOT_TESTED");
@@ -1050,8 +1050,8 @@ describe("history seed integrity", () => {
     const previous = TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.75")!;
     expect(Date.parse(row.deployments[0]!.accepted_at)).toBeGreaterThan(Date.parse(previous.deployments[0]!.accepted_at));
     expect(TRUSTED_HISTORICAL_SEED.find(item => item.application_version === row.application_version)).toBe(row);
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(103);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(109);
     expect(TRUSTED_HISTORICAL_SEED.some((item) => item.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
     expect(CURRENT_NAMED_RELEASE.source_sha).toBeNull();
     expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("NOT_TESTED");
@@ -1098,8 +1098,8 @@ describe("history seed integrity", () => {
     const previous = TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.74")!;
     expect(Date.parse(row.deployments[0]!.accepted_at)).toBeGreaterThan(Date.parse(previous.deployments[0]!.accepted_at));
     expect(TRUSTED_HISTORICAL_SEED.find(item => item.application_version === row.application_version)).toBe(row);
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(103);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(109);
     expect(TRUSTED_HISTORICAL_SEED.some((item) => item.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
   });
 
@@ -1137,8 +1137,8 @@ describe("history seed integrity", () => {
     expect(row.fixes).toEqual(["На экране «Игры» край списка типов игр подсказывает возможность прокрутки, а последний переключатель виден целиком. При переходе с клавиатуры список прокручивается так, чтобы переключатель в фокусе оставался полностью видимым."]);
     expect(row.known_limitations[0]).toBe("Управление опубликованным отзывом — редактирование и отзыв публикации — в пользовательском интерфейсе ещё не доступно");
     expect(TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.77")!.known_limitations).toEqual(row.known_limitations.slice(1));
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(103);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(109);
     expect(TRUSTED_HISTORICAL_SEED.some((item) => item.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
   });
 
@@ -1172,8 +1172,8 @@ describe("history seed integrity", () => {
     expect(Date.parse(row.deployments[0]!.accepted_at)).toBeGreaterThan(Date.parse(previous.deployments[0]!.accepted_at));
     expect(TRUSTED_HISTORICAL_SEED.find(item => item.application_version === row.application_version)).toBe(row);
     expect(TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.77")!.known_limitations).toEqual(row.known_limitations.slice(1));
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(103);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(109);
     expect(TRUSTED_HISTORICAL_SEED.some((item) => item.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
   });
 
@@ -1211,14 +1211,14 @@ describe("history seed integrity", () => {
       "Отзыв о площадке теперь открывается из итогов конкретной игры при подтверждённом сервером допуске. Общая кнопка и выбор другой игры на публичной площадке убраны; опубликованные отзывы остаются доступны для чтения.",
     ]);
     expect(TRUSTED_HISTORICAL_SEED.find((item) => item.application_version === "0.1.0-alpha.77")!.known_limitations).toEqual(row.known_limitations.slice(1));
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(103);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(109);
     expect(TRUSTED_HISTORICAL_SEED.some((item) => item.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
   });
 
-  it("keeps 108 confirmed seed deployments including both accepted alpha.93 deployments and dedupes identical live rows", () => {
+  it("keeps 109 confirmed seed deployments including both accepted alpha.93 deployments and dedupes identical live rows", () => {
     const seedCount = TRUSTED_HISTORICAL_SEED.reduce((n, row) => n + row.deployments.length, 0);
-    expect(seedCount).toBe(108);
+    expect(seedCount).toBe(109);
     const alpha63 = buildHistoryRows(TRUSTED_HISTORICAL_SEED, []).filter(
       (row) => row.application_version === "0.1.0-alpha.63",
     );
@@ -1292,7 +1292,8 @@ describe("history seed integrity", () => {
       origin: "seed",
     }]);
     const ordered = buildHistoryRows(TRUSTED_HISTORICAL_SEED, []);
-    expect(ordered.slice(0, 31).map((row) => row.application_version)).toEqual([
+    expect(ordered.slice(0, 32).map((row) => row.application_version)).toEqual([
+      "0.1.0-alpha.99",
       "0.1.0-alpha.98",
       "0.1.0-alpha.97",
       "0.1.0-alpha.96",
@@ -1316,7 +1317,7 @@ describe("history seed integrity", () => {
       owner_uat: "FAIL_RECHECK_PENDING", origin: "seed",
     });
     const alpha93 = TRUSTED_HISTORICAL_SEED.find(row => row.application_version === "0.1.0-alpha.93")!;
-    expect(ordered.slice(5, 7).map(row => [row.release_id, row.accepted_at, row.owner_uat])).toEqual([
+    expect(ordered.slice(6, 8).map(row => [row.release_id, row.accepted_at, row.owner_uat])).toEqual([
       ["r43712227701-a1", "2026-11-15T12:21:01.000Z", "FAIL_RECHECK_PENDING"],
       ["r43707786262-a1", "2026-11-15T11:26:35.000Z", "FAIL_RECHECK_PENDING"],
     ]);
@@ -1327,8 +1328,8 @@ describe("history seed integrity", () => {
           ...deployment, source_sha: alpha93.source_sha, finished_at: deployment.accepted_at,
         },
       }]);
-      expect(withLive93).toHaveLength(108);
-      expect(withLive93.filter(row => row.application_version === "0.1.0-alpha.93")).toEqual(ordered.slice(5, 7));
+      expect(withLive93).toHaveLength(109);
+      expect(withLive93.filter(row => row.application_version === "0.1.0-alpha.93")).toEqual(ordered.slice(6, 8));
     }
     expect(ordered.find(row => row.application_version === "0.1.0-alpha.92" )).toMatchObject({
       application_version: "0.1.0-alpha.92",
@@ -1500,8 +1501,8 @@ describe("history seed integrity", () => {
         web_digest: receipt73.web_digest,
       },
     }]);
-    expect(withLive73).toHaveLength(108);
-    expect(withLive73.filter((row) => row.application_version === "0.1.0-alpha.73")).toEqual([ordered[26]]);
+    expect(withLive73).toHaveLength(109);
+    expect(withLive73.filter((row) => row.application_version === "0.1.0-alpha.73")).toEqual([ordered[27]]);
     expect(ordered.find(row => row.application_version === "0.1.0-alpha.72" )).toMatchObject({
       application_version: "0.1.0-alpha.72",
       source_sha: "ff3cb00c62c1206530bcc95aba13d196d5266474",
@@ -1538,7 +1539,7 @@ describe("history seed integrity", () => {
       owner_uat: "NOT_TESTED",
       origin: "seed",
     });
-    expect(ordered[31]).toMatchObject({
+    expect(ordered[32]).toMatchObject({
       source_sha: "2c33ce49d5b8ad704bf78524b8149c94e4d3e62e",
       release_id: "r42627002935-a1",
       accepted_at: "2026-11-09T13:42:50.000Z",
@@ -1546,7 +1547,7 @@ describe("history seed integrity", () => {
       owner_uat: "NOT_TESTED",
       origin: "seed",
     });
-    expect(ordered[32]).toMatchObject({
+    expect(ordered[33]).toMatchObject({
       source_sha: "04fdc58b53e79996ccdb21a7396c5d1525cfbd10",
       release_id: "r42613449482-a1",
       accepted_at: "2026-11-09T12:05:53.000Z",
@@ -1557,7 +1558,7 @@ describe("history seed integrity", () => {
     expect(buildHistoryRows(TRUSTED_HISTORICAL_SEED, []).some(
       (row) => row.application_version === CURRENT_APPLICATION_VERSION,
     )).toBe(false);
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(103);
     const live = {
       environment: "dev" as const,
       observed_at: "2026-11-01T00:06:00Z",
@@ -1672,7 +1673,8 @@ describe("history seed integrity", () => {
       || row.application_version === "0.1.0-alpha.95"
       || row.application_version === "0.1.0-alpha.96"
       || row.application_version === "0.1.0-alpha.97"
-      || row.application_version === "0.1.0-alpha.98",
+      || row.application_version === "0.1.0-alpha.98"
+      || row.application_version === "0.1.0-alpha.99",
     )).toBe(true);
     expect(TRUSTED_HISTORICAL_SEED.some((row) =>
       row.application_version === "0.1.0-alpha.55"
@@ -1749,13 +1751,13 @@ describe("history seed integrity", () => {
       && row.deployments[0]?.release_id === "r42449222181-a1"
       && row.deployments[0]?.accepted_at === "2026-11-08T05:18:57Z",
     )).toBe(true);
-    expect(CURRENT_APPLICATION_VERSION).toBe("0.1.0-alpha.99");
+    expect(CURRENT_APPLICATION_VERSION).toBe("0.1.0-alpha.100");
     expect(API_CONTRACT_VERSION_NOTE).toBe("0.44.0");
     expect(CURRENT_NAMED_RELEASE.source_sha).toBeNull();
     expect(CURRENT_NAMED_RELEASE.owner_uat).toBe("NOT_TESTED");
     expect(HISTORICAL_ALPHA98.fixes).toEqual(["При выходе или смене аккаунта закрытые сведения и черновик прежнего игрока убираются из редактора."]);
     expect(HISTORICAL_ALPHA98.title).toBe("Игровой профиль: уровень, район и О себе");
-    expect(CURRENT_NAMED_RELEASE.additions).toHaveLength(1);
+    expect(CURRENT_NAMED_RELEASE.additions).toHaveLength(0);
     const alpha80 = TRUSTED_HISTORICAL_SEED.find((row) => row.application_version === "0.1.0-alpha.80")!;
     const alpha80Delta = [...alpha80.additions, ...alpha80.fixes].join(" ");
     expect(alpha80Delta).toMatch(/до 4 проверенных фотографий.*комментарию, ответу или редактируемому.*только фотографий без текста/);
@@ -2118,6 +2120,7 @@ describe("history seed integrity", () => {
       "2026-11-16T02:28:55Z",
       "2026-11-16T05:43:13Z",
       "2026-12-05T11:02:54Z",
+      "2026-12-07T16:18:30Z",
     ]);
   });
 
@@ -2161,8 +2164,8 @@ describe("history seed integrity", () => {
     expect(row.deployments[0]?.release_id).toBe("r43736231808-a1");
     expect(row.deployments[0]?.accepted_at).toBe("2026-11-15T16:48:11Z");
     expect(TRUSTED_HISTORICAL_SEED.find(item => item.application_version === row.application_version)).toBe(row);
-    expect(CURRENT_APPLICATION_VERSION).toBe("0.1.0-alpha.99");
-    expect(CURRENT_NAMED_RELEASE.prepared_source_sha).toBe("d621aec11f2dee82afb90c377a08c3ba9705b5bc");
+    expect(CURRENT_APPLICATION_VERSION).toBe("0.1.0-alpha.100");
+    expect(CURRENT_NAMED_RELEASE.prepared_source_sha).toBeUndefined();
     expect(CURRENT_NAMED_RELEASE.source_sha).toBeNull();
     expect(HISTORICAL_ALPHA98.additions).toEqual(["В мобильном игровом профиле подготовлен выбор самостоятельно заявленного уровня и короткая справка о шкалах. Сохранённый уровень другой или неизвестной шкалы остаётся без подмены, пока игрок явно не выберет новый.", "В своём профиле можно заполнить район / метро и «О себе» вместе с публичным именем и городом; данные отправляются только по кнопке «Сохранить».", "Несохранённые поля остаются личным черновиком. Если результат сохранения неизвестен, доступен явный повтор только прежнего запроса с теми же данными, версией профиля и ключом; новое сохранение ожидает разрешения этого результата."]);
     expect(HISTORICAL_ALPHA98.fixes).toEqual(["При выходе или смене аккаунта закрытые сведения и черновик прежнего игрока убираются из редактора."]);
@@ -2171,8 +2174,8 @@ describe("history seed integrity", () => {
     expect(prose).not.toMatch(/device.?PASS|APK9|ACCEPTED|Metro|arm64|receipt|venue.?community/i);
     const installed22Claim = /(?:^|[^0-9])22(?![0-9])[^.!?;\r\n]*(?:установлен|включ[её]н)/iu;
     expect(prose).not.toMatch(installed22Claim);
-    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(102);
-    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(108);
+    expect(TRUSTED_HISTORICAL_SEED).toHaveLength(103);
+    expect(TRUSTED_HISTORICAL_SEED.reduce((n, item) => n + item.deployments.length, 0)).toBe(109);
     expect(TRUSTED_HISTORICAL_SEED.some(item => item.application_version === CURRENT_APPLICATION_VERSION)).toBe(false);
   });
 });
@@ -2185,13 +2188,13 @@ describe("alpha.98 metadata lifecycle boundary", () => {
       environment: "dev", observed_at: deployment.accepted_at, pending: false,
       accepted: { ...deployment, source_sha: alpha95.source_sha, finished_at: deployment.accepted_at },
     }]);
-    expect(rows).toHaveLength(108);
+    expect(rows).toHaveLength(109);
     expect(rows.find(row => row.application_version === "0.1.0-alpha.95" )).toMatchObject({
       application_version: "0.1.0-alpha.95", source_sha: alpha95.source_sha,
       release_id: "r43768255684-a1", accepted_at: "2026-11-15T22:20:35.000Z",
       owner_uat: "FAIL_RECHECK_PENDING", additions: [], fixes: alpha95.fixes, origin: "seed",
     });
-    expect(rows.some(row => row.application_version === "0.1.0-alpha.99"
+    expect(rows.some(row => row.application_version === "0.1.0-alpha.100"
       || row.source_sha === CURRENT_NAMED_RELEASE.prepared_source_sha)).toBe(false);
     expect(CURRENT_NAMED_RELEASE.source_sha).toBeNull();
     for (const field of ["deployments", "release_id", "accepted_at", "api_digest", "web_digest", "candidate_APK_urls", "source_counter"]) {
@@ -2210,13 +2213,13 @@ describe("alpha.98 accepted-history boundary", () => {
       environment: "dev", observed_at: deployment.accepted_at, pending: false,
       accepted: { ...deployment, source_sha: alpha96.source_sha, finished_at: deployment.accepted_at },
     }]);
-    expect(rows).toHaveLength(108);
+    expect(rows).toHaveLength(109);
     expect(rows.find(row => row.application_version === "0.1.0-alpha.96" )).toMatchObject({
       application_version: "0.1.0-alpha.96", source_sha: "f51b6f1741e4b6aa01bb4b1edcd7a4e065871118",
       release_id: "r43791783161-a1", accepted_at: "2026-11-16T02:28:55.000Z",
       owner_uat: "FAIL_RECHECK_PENDING", additions: alpha96.additions, fixes: alpha96.fixes, origin: "seed",
     });
-    expect(rows.some(row => row.application_version === "0.1.0-alpha.99"
+    expect(rows.some(row => row.application_version === "0.1.0-alpha.100"
       || row.source_sha === CURRENT_NAMED_RELEASE.prepared_source_sha)).toBe(false);
     expect(CURRENT_NAMED_RELEASE.source_sha).toBeNull();
   });
@@ -2231,7 +2234,7 @@ describe("alpha.98 profile and accepted alpha.97 boundary", () => {
       environment: "dev", observed_at: deployment.accepted_at, pending: false,
       accepted: { ...deployment, source_sha: alpha97.source_sha, finished_at: deployment.accepted_at },
     }]);
-    expect(rows).toHaveLength(108);
+    expect(rows).toHaveLength(109);
     expect(rows.find(row => row.application_version === "0.1.0-alpha.97" )).toEqual({
       application_version: "0.1.0-alpha.97", version_label: "0.1.0-alpha.97",
       title: "Мобильное приложение: оценки и обсуждение площадки",
@@ -2242,7 +2245,7 @@ describe("alpha.98 profile and accepted alpha.97 boundary", () => {
     });
     expect(HISTORICAL_ALPHA98.additions).toEqual(["В мобильном игровом профиле подготовлен выбор самостоятельно заявленного уровня и короткая справка о шкалах. Сохранённый уровень другой или неизвестной шкалы остаётся без подмены, пока игрок явно не выберет новый.", "В своём профиле можно заполнить район / метро и «О себе» вместе с публичным именем и городом; данные отправляются только по кнопке «Сохранить».", "Несохранённые поля остаются личным черновиком. Если результат сохранения неизвестен, доступен явный повтор только прежнего запроса с теми же данными, версией профиля и ключом; новое сохранение ожидает разрешения этого результата."]);
     expect(HISTORICAL_ALPHA98.fixes).toEqual(["При выходе или смене аккаунта закрытые сведения и черновик прежнего игрока убираются из редактора."]);
-    expect(rows.some(row => row.application_version === "0.1.0-alpha.99"
+    expect(rows.some(row => row.application_version === "0.1.0-alpha.100"
       || row.source_sha === "210edb97082baf0ee613ae01587f6976f8e4604b")).toBe(false);
     expect(CURRENT_NAMED_RELEASE.source_sha).toBeNull();
   });
