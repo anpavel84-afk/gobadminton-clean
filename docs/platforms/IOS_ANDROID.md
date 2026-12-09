@@ -1,5 +1,28 @@
 # iOS и Android
 
+## #522: Android native-library packaging · source preparation 2026-12-09
+
+Локальный Expo config plugin `apps/mobile/plugins/with-native-library-packaging.cjs`
+задаёт единственное `expo.useLegacyPackaging=true` через `withGradleProperties`.
+Остальные Gradle properties и комментарии сохраняются. Существующий Expo Android
+шаблон читает этот флаг: нативные библиотеки сжимаются в APK и извлекаются при установке.
+
+Основание — подтверждённый crash опубликованного arm64 APK91 на PLAN API35 x86_64
+с native bridge: SoLoader 0.12.1 искал `base.apk!/lib/x86_64`, хотя установленный ABI —
+`arm64-v8a` и `lib/arm64-v8a/libreactnative.so` присутствует в APK. Исторический
+**APK91 runtime FAIL сохраняется**. Извлечение библиотек позволяет использовать
+установленный `nativeLibraryDir` вместо ошибочного direct-APK ABI lookup; это
+source-подготовка обхода дефекта, а не подтверждённый runtime PASS.
+
+Нужен новый APK через обычные build/sign/qualification gates: изменение Gradle
+packaging **не доставляется OTA**. Следует проверить сжатие библиотек, merged manifest
+с `extractNativeLibs=true`, затем реальный запуск и MapLibre на допущенном эмуляторе.
+Установленный размер может вырасти из-за извлечённой копии библиотек. Зависимости,
+версии и SoLoader не меняются; независимая QA, сборка и устройство этим source checkpoint
+не объявляются пройденными. Текущий x86_64 QA artifact требует собственной квалификации;
+исторический APK70 не доказывает новые функции. S23 в этой проверке исключён, iOS и
+полная native parity остаются отдельными незавершёнными границами.
+
 ## #522: metadata-preparation checkpoint alpha.98 · 2026-11-16T06:46:52Z
 
 Приложение `0.1.0-alpha.98` — «Игровой профиль: уровень, район и О себе».

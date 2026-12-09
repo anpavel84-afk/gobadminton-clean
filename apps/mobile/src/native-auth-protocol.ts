@@ -258,6 +258,26 @@ export function parseSessions(value: unknown): NativeSessionRow[] {
     return { id: item.id, current: item.current, createdAt: item.createdAt, lastSeenAt: item.lastSeenAt, expiresAt: item.expiresAt };
   });
 }
+/** Connected credentials only, separate from public sign-in availability. Extra private fields never survive parsing. */
+export type OwnAuthMethod =
+  | { method: string; type: 'oauth'; status: 'connected'; linkedAt: string }
+  | { method: 'email'; type: 'email_code'; status: 'connected'; linkedAt: string; maskedEmail: string };
+export function parseOwnAuthMethods(value: unknown): OwnAuthMethod[] {
+  const row = record(value);
+  if (!Array.isArray(row.items)) throw new NativeAuthError('invalid');
+  const seen = new Set<string>();
+  return row.items.map(value => {
+    const item = record(value);
+    if (!string(item.method) || !/^[a-z0-9_-]+$/i.test(item.method) || item.status !== 'connected' || !timestamp(item.linkedAt)) throw new NativeAuthError('invalid');
+    const key = `${item.type}:${item.method}`;
+    if (seen.has(key)) throw new NativeAuthError('invalid');
+    seen.add(key);
+    if (item.type === 'oauth') return { method: item.method, type: 'oauth', status: 'connected', linkedAt: item.linkedAt };
+    if (item.type !== 'email_code' || item.method !== 'email' || typeof item.maskedEmail !== 'string'
+      || !/^[^\s@]\*{3}@[^\s@]+$/.test(item.maskedEmail)) throw new NativeAuthError('invalid');
+    return { method: 'email', type: 'email_code', status: 'connected', linkedAt: item.linkedAt, maskedEmail: item.maskedEmail };
+  });
+}
 export type AuthMethod = { method: string; type: string; available: boolean };
 export function parseMethods(value: unknown): AuthMethod[] {
   const row = record(value);

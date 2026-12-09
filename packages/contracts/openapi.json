@@ -256,6 +256,38 @@
                           "type": "string"
                         }
                       }
+                    },
+                    "nativeConfig": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "version",
+                        "messages"
+                      ],
+                      "properties": {
+                        "version": {
+                          "type": "integer",
+                          "enum": [
+                            1
+                          ]
+                        },
+                        "messages": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "inboxCountsPollMs"
+                          ],
+                          "properties": {
+                            "inboxCountsPollMs": {
+                              "type": "integer",
+                              "enum": [
+                                15000,
+                                30000
+                              ]
+                            }
+                          }
+                        }
+                      }
                     }
                   }
                 }

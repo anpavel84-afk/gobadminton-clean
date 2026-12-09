@@ -58,6 +58,7 @@ export const envSchema = z
           "PUBLIC_WEB_ORIGIN must be a hostname (or loopback). Do not hard-code a public VPS IP.",
       }),
     ALLOWED_WEB_ORIGINS: z.string().optional(),
+    MOBILE_MESSAGES_INBOX_COUNTS_POLL_MS: z.enum(["15000", "30000"]).default("15000").transform(value => value === "30000" ? 30000 as const : 15000 as const),
     NATIVE_AUTH_ENABLED: z.enum(["0", "1"]).default("0"),
     NATIVE_AUTH_CLIENTS_JSON: z.string().max(16384).default("[]"),
     AUTH_PEPPER: z
@@ -372,6 +373,7 @@ export const envSchema = z
       PUBLIC_API_ORIGIN: raw.PUBLIC_API_ORIGIN,
       PUBLIC_WEB_ORIGIN: raw.PUBLIC_WEB_ORIGIN,
       ALLOWED_WEB_ORIGINS: allowedWebOrigins,
+      MOBILE_MESSAGES_INBOX_COUNTS_POLL_MS: raw.MOBILE_MESSAGES_INBOX_COUNTS_POLL_MS,
       NATIVE_AUTH_ENABLED: raw.NATIVE_AUTH_ENABLED === "1",
       NATIVE_AUTH_CLIENTS: parseNativeClients(raw.NATIVE_AUTH_CLIENTS_JSON),
       AUTH_PEPPER: raw.AUTH_PEPPER,

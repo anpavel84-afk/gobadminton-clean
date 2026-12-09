@@ -88,6 +88,7 @@ export function createNativeApi(fetcher: typeof fetch = fetch) {
     try {
       const response = await fetcher(`${NATIVE_ORIGIN}/v1${path}`, {
         method, credentials: 'omit', redirect: 'error', signal: controller.signal,
+        ...(path === '/me/auth-methods' ? { cache: 'no-store' as const } : {}),
         headers: { Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
           ...(access ? { Authorization: `Bearer ${access}` } : {}), ...(key ? { 'Idempotency-Key': key } : {}), ...(radarActivation ? { 'X-Radar-Activation-Id': radarActivation } : {}) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -1131,6 +1132,7 @@ export function createNativeApi(fetcher: typeof fetch = fetch) {
     logout: (refreshToken?: string, access?: string) => request('/auth/native/logout', 'POST', { clientId: NATIVE_CLIENT_ID, ...(refreshToken ? { refreshToken } : {}) }, access),
     me: (access: string) => request('/me', 'GET', undefined, access),
     sessions: (access: string) => request('/me/sessions', 'GET', undefined, access),
+    ownAuthMethods: (access: string) => request('/me/auth-methods', 'GET', undefined, access),
     revoke: (access: string, id: string, key: string) => request(`/me/sessions/${encodeURIComponent(id)}`, 'DELETE', undefined, access, key),
     revokeOthers: (access: string, key: string) => request('/me/sessions/revoke-others', 'POST', {}, access, key),
   };

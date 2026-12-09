@@ -237,3 +237,19 @@ test('#522 playerRoleReputation uses fixed-origin credential-omit player path; n
     (error: unknown) => error instanceof PublicApiError && error.kind === 'unavailable',
   );
 });
+
+
+test('native config meta is optional additive finite data via the fixed public no-store GET', async () => {
+  for (const value of [undefined, { version: 2, messages: { inboxCountsPollMs: 30000 } }, { version: 1, messages: { inboxCountsPollMs: '30000' } }, { version: 1, messages: { inboxCountsPollMs: 0 } }]) {
+    const api = createPublicApi(async () => response({ apiVersion: '0.44.0', nativeConfig: value }));
+    assert.deepEqual(await api.meta(), { apiVersion: '0.44.0' });
+  }
+  const config = { version: 1, messages: { inboxCountsPollMs: 30000 } };
+  const api = createPublicApi(async (url, init) => {
+    assert.equal(String(url), `${API_ORIGIN}/v1/meta`); assert.equal(init?.method, 'GET');
+    assert.equal(init?.cache, 'no-store'); assert.equal(init?.credentials, 'omit'); assert.equal(init?.redirect, 'error');
+    assert.deepEqual(init?.headers, { Accept: 'application/json' }); assert.equal(init?.body, undefined);
+    return response({ apiVersion: '0.44.0', nativeConfig: { ...config, code: 'ignored', messages: { ...config.messages, url: 'https://ignored.test' } }, secret: 'ignored' });
+  });
+  assert.deepEqual(await api.meta(), { apiVersion: '0.44.0', nativeConfig: config });
+});

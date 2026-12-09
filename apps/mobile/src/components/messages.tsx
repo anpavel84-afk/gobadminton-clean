@@ -1,3 +1,6 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { publicApi } from '../public-api.ts';
+import { readNativeConfig } from '../remote-config.ts';
 import { NativeSafety } from './safety.tsx';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ComponentRef, PropsWithChildren, ReactNode } from 'react';
@@ -109,23 +112,37 @@ export function filterLoadedInbox<T extends { unreadCount: number; attention: bo
 }
 const inboxFilterLabels = { all: 'Все', unread: 'Непрочитанные', attention: 'Требуют ответа' } as const;
 
-const Owner = createContext<MessagesCoordinator | null>(null);
+const Owner = createContext<{ owner: MessagesCoordinator; readConfig: () => () => void } | null>(null);
 /** Stable sibling of participation, owned above the Stack; no route owns credentials or packets. */
 export function MessagesOwner({ children }: PropsWithChildren) {
   const auth = useAuth(), owner = auth.messages;
+  const configRequested = useRef(false);
+  const cancelConfig = useRef<(() => void) | null>(null);
+  const readConfig = useCallback(() => {
+    if (configRequested.current) return () => {};
+    configRequested.current = true;
+    let active = true;
+    const controller = new AbortController();
+    const retire = () => { active = false; controller.abort(); };
+    cancelConfig.current = retire;
+    void readNativeConfig({ store: AsyncStorage, meta: () => publicApi.meta(controller.signal), now: Date.now,
+      current: () => active, apply: owner.setInboxCountsPollMs });
+    return retire;
+  }, [owner]);
   useEffect(() => {
     const release = owner.mount();
     owner.setForeground(AppState.currentState === 'active');
     const listener = AppState.addEventListener('change', state => { owner.setForeground(state === 'active'); if (state === 'active') void owner.loadCounts(); });
-    return () => { listener.remove(); release(); owner.setForeground(false); };
+    return () => { cancelConfig.current?.(); listener.remove(); release(); owner.setForeground(false); };
   }, [owner]);
   useEffect(() => { if (auth.status === 'authenticated') void owner.loadCounts(); }, [auth.status, owner]);
-  return <Owner.Provider value={owner}>{children}</Owner.Provider>;
+  return <Owner.Provider value={{ owner, readConfig }}>{children}</Owner.Provider>;
 }
 export function useMessages() {
-  const owner = useContext(Owner); if (!owner) throw new Error('MessagesOwner missing');
+  const context = useContext(Owner); if (!context) throw new Error('MessagesOwner missing');
+  const { owner, readConfig } = context;
   const state = useSyncExternalStore(owner.subscribe, owner.getSnapshot, owner.getSnapshot);
-  return { owner, state };
+  return { owner, state, readConfig };
 }
 function MessageAvatar({ peer }: { peer: MessagePeer }) {
   const [failed, setFailed] = useState<string[]>([]);
@@ -172,15 +189,16 @@ function PrivateEntry() {
     {auth.status !== 'hydrating' && <PrimaryButton title="Войти" onPress={() => { void auth.signIn(path); }} />}</View>;
 }
 export function NativeMessagesInbox() {
-  const { state, owner } = useMessages(), auth = useAuth(), router = useRouter();
+  const { state, owner, readConfig } = useMessages(), auth = useAuth(), router = useRouter();
   const [filter, setFilter] = useState<InboxFilter>('all');
   const [filterOpen, setFilterOpen] = useState(false);
   const filterTrigger = useRef<ComponentRef<typeof Pressable>>(null);
   const currentActor = auth.status === 'authenticated' && !!auth.me && state.actor?.actorId === auth.me.id && state.actor?.sessionId === auth.me.session.id;
   useFocusEffect(useCallback(() => {
     if (!currentActor) return;
-    return owner.leaseFocus('inbox');
-  }, [owner, currentActor, auth.me?.id, auth.me?.session.id]));
+    const release = owner.leaseFocus('inbox'), retireConfig = readConfig();
+    return () => { retireConfig(); release(); };
+  }, [owner, currentActor, auth.me?.id, auth.me?.session.id, readConfig]));
   const items = filterLoadedInbox(currentActor ? state.inbox?.items ?? [] : [], filter);
   const busyNotice = useDelayedLoading(currentActor && state.inboxStatus === 'loading');
   return <ScreenFrame header={<Header />}>

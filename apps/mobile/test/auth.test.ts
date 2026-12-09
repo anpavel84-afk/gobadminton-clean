@@ -16,7 +16,7 @@ import { createNativeApi } from '../src/native-api.ts';
 import { PublicApiError, publicApi } from '../src/public-api.ts';
 import { game as fixture } from './fixtures.ts';
 import { NATIVE_CLIENT_ID, NATIVE_REDIRECT, SECURE_AUTH_KEY, NativeAuthError, base64Url, canonicalGamePath, canonicalPlayerPath, canonicalReturnPath, canonicalVenueCreatePath,
-  parseCallback, parseNativeMe, parsePublicRoleLocalGoal, parseSecureEnvelope, publicRoleGoalPath } from '../src/native-auth-protocol.ts';
+  parseCallback, parseNativeMe, parseOwnAuthMethods, parsePublicRoleLocalGoal, parseSecureEnvelope, publicRoleGoalPath } from '../src/native-auth-protocol.ts';
 import type { PendingLogin, PublicRoleLocalGoal, SecureEnvelope } from '../src/native-auth-protocol.ts';
 
 const now = Date.parse('2026-11-14T00:00:00Z');
@@ -30,7 +30,7 @@ const pending: PendingLogin = { generation: token('g'), clientId: NATIVE_CLIENT_
 const envelope: SecureEnvelope = { version: 1, generation: token('g'), returnPath: '/games/same-game', pending };
 const callback = `${NATIVE_REDIRECT}?code=${token('c')}&state=${token('s')}`;
 const deferred = <T>() => { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; };
-function setup(initial: unknown = null, options?: { openExternalUrl?: (url: string) => Promise<void> }) {
+function setup(initial: unknown = null, options?: { openExternalUrl?: (url: string) => Promise<void>; now?: () => number }) {
   let stored = initial === null ? null : JSON.stringify(initial), serial = 0;
   const calls: { path: string; init: RequestInit }[] = [];
   let handler = async (path: string, _init: RequestInit): Promise<unknown> => {
@@ -50,7 +50,7 @@ function setup(initial: unknown = null, options?: { openExternalUrl?: (url: stri
     return value instanceof Response ? value : new Response(JSON.stringify(value));
   });
   const auth = new AuthCoordinator({ api, store, random: () => String.fromCharCode(65 + serial++).repeat(43),
-    challenge: async verifier => createHash('sha256').update(verifier).digest('base64url'), now: () => now,
+    challenge: async verifier => createHash('sha256').update(verifier).digest('base64url'), now: options?.now ?? (() => now),
     openExternalUrl: options?.openExternalUrl });
   return { auth, store, calls, api, stored: () => stored, setHandler: (value: typeof handler) => { handler = value; } };
 }
@@ -977,7 +977,8 @@ test('permanent Header profile action preserves only typed venue intent through 
     .replace('export default function','function') + `  return (${returnHandler});\n}`;
   const returned: string[] = [];
   const render = runInNewContext(`(${stripTypeScriptTypes(profileBody)})`, {
-    useAuth:() => ({...s.auth.getSnapshot(),gameManagement:s.auth.gameManagement}),
+    useAuth:() => ({...s.auth.getSnapshot(),gameManagement:s.auth.gameManagement,loadAuthMethods:s.auth.loadAuthMethods,retireAuthMethods:s.auth.retireAuthMethods}),
+    useCallback: (callback: unknown) => callback, useFocusEffect: (effect: () => unknown) => effect(),
     useRouter:() => ({replace:(path: string) => returned.push(path)}),
     usePreferences:() => ({preferences:{cityId:'search-city'}}),useLocalSearchParams:() => destination.params,
     useState:() => [false,() => {}],useRef:() => ({current:false}),canonicalReturnPath,
@@ -3586,4 +3587,140 @@ test('outgoing RIGHT during a fresh read returns to card with no command',async(
   card.handlers.onStartShouldSetPanResponder!({nativeEvent:{timestamp:1000}});card.handlers.onMoveShouldSetPanResponder!({nativeEvent:{timestamp:1080}},{dx:130,dy:0});card.handlers.onPanResponderRelease!({nativeEvent:{timestamp:1081}},{dx:130,dy:0});
   assert.equal(acts,0);assert.equal(sent,0);assert.equal((ui.animations[0]!.toValue as {x:number}).x,0);assert.equal(owner.getSnapshot().selected,'peer');
   gate.resolve({items:[view]});ui.cleanup();
+});
+
+
+const ownMethods = { items: [
+  { method: 'vk', type: 'oauth', status: 'connected', linkedAt: new Date(now).toISOString() },
+  { method: 'email', type: 'email_code', status: 'connected', linkedAt: new Date(now).toISOString(), maskedEmail: 'a***@example.test' },
+] };
+test('#522 own methods: real masked DTO is allowlisted, empty and unknown OAuth stay truthful; malformed private data rejected', () => {
+  assert.deepEqual(parseOwnAuthMethods({ items: ownMethods.items.map(item => ({ ...item, email: 'private@example.test', accessToken: 'secret', identityId: 'private-id' })) }), ownMethods.items);
+  assert.deepEqual(parseOwnAuthMethods({ items: [] }), []);
+  assert.equal(parseOwnAuthMethods({ items: [{ ...ownMethods.items[0], method: 'future_provider' }] })[0]?.method, 'future_provider');
+  for (const items of [
+    [{ ...ownMethods.items[1], maskedEmail: 'private@example.test' }],
+    [{ ...ownMethods.items[1], maskedEmail: 'a***@example.test\nsecret' }],
+    [{ ...ownMethods.items[0], status: 'available' }], [{ ...ownMethods.items[0], linkedAt: 'bad' }],
+    [{ ...ownMethods.items[0], type: 'password' }], [{ ...ownMethods.items[1], method: 'vk' }],
+    [ownMethods.items[0], ownMethods.items[0]],
+  ]) assert.throws(() => parseOwnAuthMethods({ items }), NativeAuthError);
+  assert.throws(() => parseOwnAuthMethods({ methods: ownMethods.items }), NativeAuthError);
+});
+test('#522 own methods: explicit authenticated GET only, bearer/no-store/omit, no persistence, guest does not fetch', async () => {
+  const guest = setup(); await guest.auth.hydrate(); await guest.auth.loadAuthMethods();
+  assert.deepEqual(guest.calls, []); assert.deepEqual(guest.auth.getSnapshot().authMethods, { status: 'idle', items: [] });
+  const s = setup(sessionEnvelope()); await s.auth.hydrate();
+  assert.equal(s.calls.some(call => call.path === '/me/auth-methods'), false);
+  const stored = s.stored(); s.calls.length = 0;
+  s.setHandler(async path => { assert.equal(path, '/me/auth-methods'); return ownMethods; });
+  await s.auth.loadAuthMethods();
+  assert.deepEqual(s.auth.getSnapshot().authMethods, { status: 'ready', items: ownMethods.items });
+  assert.equal(s.stored(), stored); assert.equal(s.calls.length, 1);
+  const request = s.calls[0]; assert.ok(request); assert.equal(request.path, '/me/auth-methods');
+  assert.equal(request.init.method, 'GET'); assert.equal(request.init.body, undefined);
+  assert.equal(request.init.credentials, 'omit'); assert.equal(request.init.cache, 'no-store');
+  assert.equal(request.init.redirect, 'error');
+  const headers = new Headers(request.init.headers);
+  assert.equal(headers.get('Authorization'), `Bearer ${credentials.accessToken}`);
+  for (const name of ['Cookie', 'Origin', 'Idempotency-Key']) assert.equal(headers.get(name), null);
+  s.auth.retireAuthMethods(); assert.deepEqual(s.auth.getSnapshot().authMethods, { status: 'idle', items: [] });
+});
+test('#522 own methods: retry clears old data and private error; empty reply is authoritative', async () => {
+  const s = setup(sessionEnvelope()); await s.auth.hydrate();
+  s.setHandler(async () => ownMethods); await s.auth.loadAuthMethods();
+  s.setHandler(async () => { throw new Error('private@example.test token=secret'); });
+  await s.auth.loadAuthMethods();
+  assert.deepEqual(s.auth.getSnapshot().authMethods, { status: 'error', items: [] });
+  assert.equal(JSON.stringify(s.auth.getSnapshot()).includes('secret'), false);
+  s.setHandler(async () => ({ items: [] })); await s.auth.loadAuthMethods();
+  assert.deepEqual(s.auth.getSnapshot().authMethods, { status: 'ready', items: [] });
+  s.setHandler(async () => ({ items: [{ ...ownMethods.items[1], maskedEmail: 'raw@example.test' }] }));
+  await s.auth.loadAuthMethods(); assert.deepEqual(s.auth.getSnapshot().authMethods, { status: 'error', items: [] });
+});
+test('#522 own methods: close/blur/unmount retirement and read generation reject deferred replies', async () => {
+  const s = setup(sessionEnvelope()); await s.auth.hydrate();
+  const old = deferred<unknown>(); s.setHandler(async () => old.promise);
+  const first = s.auth.loadAuthMethods(); await new Promise(done => setImmediate(done));
+  s.auth.retireAuthMethods();
+  s.setHandler(async () => ({ items: [] })); await s.auth.loadAuthMethods();
+  old.resolve(ownMethods); await first;
+  assert.deepEqual(s.auth.getSnapshot().authMethods, { status: 'ready', items: [] });
+  const pending = deferred<unknown>(); s.setHandler(async () => pending.promise);
+  const work = s.auth.loadAuthMethods(); await new Promise(done => setImmediate(done));
+  s.auth.retireAuthMethods(); pending.resolve(ownMethods); await work;
+  assert.deepEqual(s.auth.getSnapshot().authMethods, { status: 'idle', items: [] });
+});
+test('#522 own methods: logout and actual account switch fence old identity; next account requires its own explicit read', async () => {
+  for (const switchAccount of [false, true]) {
+    const s = setup(sessionEnvelope()); await s.auth.hydrate();
+    const gate = deferred<unknown>(); s.setHandler(async path => path === '/me/auth-methods' ? gate.promise : { ok: true });
+    const work = s.auth.loadAuthMethods(); await new Promise(done => setImmediate(done));
+    if (switchAccount) {
+      const actorB = { ...me, id: 'actor-b', session: { ...me.session, id: 'session-b' } };
+      s.setHandler(async path => {
+        if (path === '/auth/methods') return { items: [{ method: 'vk', type: 'oauth', available: true }] };
+        if (path === '/auth/native/transactions') return { transactionId: token('t'), expiresAt: new Date(now + 600000).toISOString(), browserStartUrl: `https://dev.gobadminton.ru/auth/native?transactionId=${token('t')}` };
+        return path === '/me' ? actorB : { ...credentials, sessionId: 'session-b' };
+      });
+      assert.ok(await s.auth.beginLogin('/games/same-game'));
+      const login = parseSecureEnvelope(s.stored(), now)!.pending!;
+      await s.auth.callback(`${NATIVE_REDIRECT}?code=${token('c')}&state=${login.state}`);
+      assert.equal(s.auth.getSnapshot().me?.id, 'actor-b');
+    } else await s.auth.logout();
+    gate.resolve(ownMethods); await work;
+    assert.deepEqual(s.auth.getSnapshot().authMethods, { status: 'idle', items: [] });
+    if (switchAccount) {
+      s.setHandler(async () => ({ items: [] })); await s.auth.loadAuthMethods();
+      assert.deepEqual(s.auth.getSnapshot().authMethods, { status: 'ready', items: [] });
+    }
+  }
+});
+test('#522 own methods: 401 fails closed and never replays inventory through a refresh or leaks response', async () => {
+  const s = setup(sessionEnvelope()); await s.auth.hydrate(); s.calls.length = 0;
+  s.setHandler(async () => new Response(JSON.stringify({ email: 'private@example.test', token: 'secret' }), { status: 401 }));
+  await s.auth.loadAuthMethods();
+  assert.equal(s.auth.getSnapshot().me, null);
+  assert.deepEqual(s.auth.getSnapshot().authMethods, { status: 'idle', items: [] });
+  assert.deepEqual(s.calls.map(call => call.path), ['/me/auth-methods']);
+  assert.equal(JSON.stringify(s.auth.getSnapshot()).includes('secret'), false);
+});
+test('#522 own methods: expired access uses owned refresh; retired view cannot fetch after deferred rotation', async () => {
+  let clock = now;
+  const s = setup(sessionEnvelope(), { now: () => clock }); await s.auth.hydrate(); s.calls.length = 0;
+  clock += 600000;
+  const rotation = deferred<unknown>();
+  s.setHandler(async path => path === '/auth/native/refresh' ? rotation.promise : path === '/me' ? me : ownMethods);
+  const work = s.auth.loadAuthMethods(); await new Promise(done => setImmediate(done));
+  assert.deepEqual(s.calls.map(call => call.path), ['/auth/native/refresh']);
+  s.auth.retireAuthMethods(); rotation.resolve(credentials); await work;
+  assert.deepEqual(s.calls.map(call => call.path), ['/auth/native/refresh', '/me']);
+  assert.deepEqual(s.auth.getSnapshot().authMethods, { status: 'idle', items: [] });
+  await s.auth.loadAuthMethods();
+  assert.equal(s.calls.at(-1)?.path, '/me/auth-methods');
+  assert.deepEqual(s.auth.getSnapshot().authMethods, { status: 'ready', items: ownMethods.items });
+});
+
+test('#522 own methods: real Profile focus callback loads only open settings and retires on blur/unmount/close', async () => {
+  const s = setup(sessionEnvelope()); await s.auth.hydrate();
+  const source = readFileSync(new URL('../app/profile.tsx', import.meta.url), 'utf8');
+  const body = source.slice(source.indexOf('export default function Profile()'), source.indexOf('  return <Page'))
+    .replace('export default function', 'function') + '  return null;\n}';
+  let open = false, state = 0, focus!: () => void | (() => void);
+  const render = runInNewContext(`(${stripTypeScriptTypes(body)})`, {
+    useAuth: () => ({ ...s.auth.getSnapshot(), loadAuthMethods: s.auth.loadAuthMethods, retireAuthMethods: s.auth.retireAuthMethods }),
+    useRouter: () => ({}), usePreferences: () => ({ preferences: {} }), useLocalSearchParams: () => ({}), canonicalReturnPath,
+    useState: () => [++state === 3 ? open : false, () => {}], useRef: () => ({ current: null }),
+    useCallback: (callback: unknown) => callback, useFocusEffect: (effect: typeof focus) => { focus = effect; },
+  }) as () => void;
+  const before = s.calls.length; render(); focus(); assert.equal(s.calls.length, before);
+  for (const lifecycle of ['blur', 'unmount', 'close']) {
+    const reply = deferred<unknown>(); s.setHandler(async () => reply.promise);
+    open = true; state = 0; render(); const cleanup = focus(); assert.equal(typeof cleanup, 'function', lifecycle);
+    await new Promise(done => setImmediate(done)); assert.equal(s.calls.at(-1)?.path, '/me/auth-methods');
+    cleanup!(); assert.deepEqual(s.auth.getSnapshot().authMethods, { status: 'idle', items: [] });
+    if (lifecycle === 'close') { open = false; state = 0; render(); focus(); }
+    reply.resolve(ownMethods); await new Promise(done => setImmediate(done));
+    assert.deepEqual(s.auth.getSnapshot().authMethods, { status: 'idle', items: [] });
+  }
 });
