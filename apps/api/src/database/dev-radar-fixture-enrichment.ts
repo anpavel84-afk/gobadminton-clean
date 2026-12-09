@@ -48,6 +48,14 @@ export type EnrichmentManifest = {
   avatars: Array<{ userId: string; path: string; sha256: string }>;
 };
 
+/** Explicit new batch without media/profile enrichment or new identities. */
+export type FutureGamesManifest = Pick<EnrichmentManifest, "asOf" | "operationKey" | "venueId"> & {
+  mode: "future-games";
+  batch: string;
+};
+type FixtureManifest = EnrichmentManifest | FutureGamesManifest;
+const futureGames = (manifest: FixtureManifest): manifest is FutureGamesManifest => "mode" in manifest && manifest.mode === "future-games";
+
 export const FIXTURE_PERSONAS: FixturePersona[] = [
   {
     userId: DEV_MOSCOW_PEER_IDS[0]!,
@@ -128,12 +136,21 @@ export function parseEnrichmentArgs(argv: string[]): { apply: boolean; manifestP
   return { apply, manifestPath, asOf };
 }
 
-export function validateManifest(raw: unknown, asOf: string): EnrichmentManifest {
+export function validateManifest(raw: unknown, asOf: string): FixtureManifest {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("INVALID_MANIFEST");
   const m = raw as Record<string, unknown>;
   if (typeof m.asOf !== "string" || m.asOf !== asOf || Number.isNaN(Date.parse(m.asOf))) throw new Error("AS_OF_MISMATCH");
   if (typeof m.operationKey !== "string" || !/^[a-z0-9][a-z0-9._-]{2,64}$/i.test(m.operationKey)) throw new Error("INVALID_OPERATION_KEY");
   if (typeof m.venueId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(m.venueId)) throw new Error("INVALID_VENUE_ID");
+  if (m.mode === "future-games") {
+    if (new Date(m.asOf).toISOString() !== m.asOf || typeof m.batch !== "string" ||
+        !/^\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]{0,20}$/.test(m.batch) || !m.batch.startsWith(m.asOf.slice(0, 10) + "-")) {
+      throw new Error("INVALID_FUTURE_BATCH");
+    }
+    if (Object.keys(m).some(key => !["mode", "batch", "asOf", "operationKey", "venueId"].includes(key))) throw new Error("INVALID_FUTURE_BATCH");
+    return { mode: "future-games", batch: m.batch, asOf: m.asOf, operationKey: m.operationKey, venueId: m.venueId };
+  }
+  if (m.mode !== undefined) throw new Error("INVALID_MANIFEST_MODE");
   const covers = m.coverPaths;
   if (!covers || typeof covers !== "object" || Array.isArray(covers)) throw new Error("INVALID_COVER_PATHS");
   const c = covers as Record<string, unknown>;
@@ -157,8 +174,10 @@ export function validateManifest(raw: unknown, asOf: string): EnrichmentManifest
   };
 }
 
-export function operationId(manifest: EnrichmentManifest, userId: string, action: string, slot = ""): string {
-  const base = `radar-fixture:${manifest.operationKey}:${manifest.asOf}:${userId}:${action}${slot ? `:${slot}` : ""}`;
+export function operationId(manifest: FixtureManifest, userId: string, action: string, slot = ""): string {
+  // Changing the operator key cannot re-key a partially completed future batch.
+  const identity = futureGames(manifest) ? `future-games:${manifest.batch}` : manifest.operationKey;
+  const base = `radar-fixture:${identity}:${manifest.asOf}:${userId}:${action}${slot ? `:${slot}` : ""}`;
   return createHash("sha256").update(base).digest("hex").slice(0, 64);
 }
 
@@ -173,6 +192,70 @@ export function planGameSchedule(asOf: string, ordinal: number, slot: number): {
     endsAt: new Date(start + 3_600_000).toISOString(),
     deadlineAt: new Date(start - 3_600_000).toISOString(),
   };
+}
+
+export type FixtureGame = {
+  id: string; created_by_user_id: string; title: string; status: string; version: number;
+  venue_id: string; visibility: string; starts_at: string | Date; ends_at: string | Date;
+  application_deadline_at: string | Date;
+};
+export type FutureGamePlan = ReturnType<typeof planGameSchedule> & {
+  userId: string; slot: number; title: string; action: "create" | "reuse" | "publish" | "hold";
+  reason?: string; gameId?: string; version?: number;
+};
+export function futureGameTitle(persona: FixturePersona, slot: number, batch: string): string {
+  return `${gameTitle(persona, slot)} · партия ${batch}`;
+}
+
+/** Read-only reconciliation: no historical game is edited, even after this batch expires. */
+export function planFutureGames(manifest: FutureGamesManifest, games: FixtureGame[], now = Date.now()): FutureGamePlan[] {
+  if (games.some(game => !DEV_MOSCOW_PEER_IDS.includes(game.created_by_user_id))) throw new Error("FOREIGN_GAME_IDENTITY");
+  const expected = new Set(FIXTURE_PERSONAS.flatMap(p => Array.from({ length: p.games }, (_, i) => futureGameTitle(p, i + 1, manifest.batch))));
+  const occupied = games.some(g => ["draft", "published"].includes(g.status) && Date.parse(String(g.starts_at)) > now && !expected.has(g.title));
+  const plans: FutureGamePlan[] = [];
+  for (const persona of FIXTURE_PERSONAS) for (let slot = 1; slot <= persona.games; slot++) {
+    const title = futureGameTitle(persona, slot, manifest.batch);
+    const schedule = planGameSchedule(manifest.asOf, persona.ordinal, slot);
+    const matches = games.filter(g => g.created_by_user_id === persona.userId && g.title === title);
+    const plan: FutureGamePlan = { ...schedule, userId: persona.userId, slot, title, action: "create" };
+    const hold = (reason: string) => { plan.action = "hold"; plan.reason = reason; };
+    if (matches.length > 1) hold("DUPLICATE_BATCH_SLOT");
+    else if (matches[0]) {
+      const game = matches[0];
+      plan.gameId = game.id; plan.version = game.version;
+      if (game.venue_id !== manifest.venueId || game.visibility !== "public" ||
+          Date.parse(String(game.starts_at)) !== Date.parse(schedule.startsAt) ||
+          Date.parse(String(game.ends_at)) !== Date.parse(schedule.endsAt) ||
+          Date.parse(String(game.application_deadline_at)) !== Date.parse(schedule.deadlineAt)) hold("IMMUTABLE_BATCH_MISMATCH");
+      else if (game.status === "published") plan.action = "reuse";
+      else if (game.status !== "draft") hold("BATCH_SLOT_TERMINAL");
+      else if (Date.parse(schedule.deadlineAt) <= now) hold("BATCH_SLOT_NO_LONGER_FUTURE");
+      else plan.action = "publish";
+    } else if (occupied) hold("OTHER_FUTURE_BATCH_EXISTS");
+    else if (Date.parse(schedule.deadlineAt) <= now) hold("BATCH_SLOT_NO_LONGER_FUTURE");
+    plans.push(plan);
+  }
+  return plans;
+}
+
+export async function loadFutureGamesPlan(pool: Pool, manifest: FutureGamesManifest): Promise<FutureGamePlan[]> {
+  const games = await pool.query<FixtureGame>(
+    `SELECT id, created_by_user_id, title, status, version, venue_id, visibility, starts_at, ends_at, application_deadline_at
+     FROM games WHERE created_by_user_id=ANY($1::uuid[]) AND title LIKE 'TEST · DEV Москва % · игра %'`, [DEV_MOSCOW_PEER_IDS]);
+  return planFutureGames(manifest, games.rows);
+}
+
+/** Must precede the existing lifecycle helper: it must never materialize missing actors in this mode. */
+export async function assertExistingFixtureIdentities(client: Pick<PoolClient, "query">): Promise<void> {
+  for (const persona of FIXTURE_PERSONAS) {
+    const result = await client.query<{ display_name: string; credentials: boolean; fixture: boolean }>(
+      `SELECT users.display_name, EXISTS(SELECT 1 FROM external_identities e WHERE e.user_id=users.id) credentials,
+              ${DEV_MOSCOW_FIXTURE_IDENTITY_SQL} fixture
+       FROM users JOIN player_social_profiles p ON p.user_id=users.id WHERE users.id=$1`, [persona.userId]);
+    const row = result.rows[0];
+    if (!row) throw new Error("EXISTING_FIXTURE_IDENTITY_REQUIRED");
+    if (row.display_name !== persona.displayName || row.credentials || !row.fixture) throw new Error("FIXTURE_IDENTITY_COLLISION");
+  }
 }
 
 export type PersonaPlan = {
@@ -338,6 +421,44 @@ type ApplyServices = {
     publish: (userId: string, sessionId: string, gameId: string, key: string, version: number) => Promise<{ body: { id: string; version: number; status: string } }>;
   };
 };
+
+/** Caller holds the future-games advisory lock; stop on any unknown response, never auto-retry. */
+export async function applyFutureGames(pool: Pool, games: ApplyServices["games"], manifest: FutureGamesManifest, emit: (line: object) => void): Promise<void> {
+  const plans = await loadFutureGamesPlan(pool, manifest);
+  for (const plan of plans) emit({ mode: "apply-plan", batch: manifest.batch, ...plan });
+  if (plans.some(p => p.action === "hold")) throw new Error("FUTURE_BATCH_HOLD");
+  for (const plan of plans) {
+    if (plan.action === "reuse") continue;
+    if (Date.parse(plan.deadlineAt) <= Date.now()) throw new Error("BATCH_SLOT_NO_LONGER_FUTURE");
+    const persona = FIXTURE_PERSONAS.find(p => p.userId === plan.userId)!;
+    const client = await pool.connect();
+    let actor: Awaited<ReturnType<typeof assertFixtureActor>>;
+    try { actor = await assertFixtureActor(client, persona.userId); } finally { client.release(); }
+    try {
+      let id = plan.gameId;
+      let version = plan.version;
+      if (plan.action === "create") {
+        const created = await games.createDraft(persona.userId, actor.sessionId, operationId(manifest, persona.userId, "game", String(plan.slot)), {
+          hostDisplayName: persona.displayName, hostPublicContact: fixtureHostPublicContact(persona.ordinal),
+          venueId: manifest.venueId, title: plan.title, startsAt: plan.startsAt, endsAt: plan.endsAt,
+          timezone: "Europe/Moscow", applicationDeadlineAt: plan.deadlineAt,
+          capacity: 4, externalReservedCount: 0, visibility: "public", formatKey: "doubles", activityKind: "regular",
+          levelRule: { scaleId: "ntrp", scaleVersion: 1, allowedLevelIds: [persona.levelId] },
+          settlement: { mode: "external", purpose: "no_trainer_fee", priceMinor: null, currency: null,
+            terms: "TEST · DEV fixture game. External settlement unset; no real booking." },
+        });
+        id = created.body.id; version = created.body.version;
+        emit({ mode: "apply", batch: manifest.batch, userId: persona.userId, slot: plan.slot, id, action: "draft_created" });
+      }
+      if (!id || version === undefined) throw new Error("BATCH_SLOT_UNRESOLVED");
+      const published = await games.publish(persona.userId, actor.sessionId, id, operationId(manifest, persona.userId, "publish", String(plan.slot)), version);
+      emit({ mode: "apply", batch: manifest.batch, userId: persona.userId, slot: plan.slot, id: published.body.id, status: published.body.status, action: "published" });
+    } catch (error) {
+      emit({ mode: "apply", batch: manifest.batch, userId: persona.userId, slot: plan.slot, blocker: "STOPPED_RECONCILE_BEFORE_RETRY" });
+      throw error;
+    }
+  }
+}
 
 async function applyPersona(
   pool: Pool,
@@ -516,12 +637,13 @@ export async function main(argv: string[], rawEnv: NodeJS.ProcessEnv = process.e
       throw new Error("VENUE_NOT_APPROVED_FOR_DEV_FIXTURE");
     }
     if (!args.apply) {
-      const report = await loadDryRunReport(pool, manifest);
+      if (futureGames(manifest)) await assertExistingFixtureIdentities(pool);
+      const report = futureGames(manifest) ? await loadFutureGamesPlan(pool, manifest) : await loadDryRunReport(pool, manifest);
       for (const line of report) console.log(JSON.stringify(line));
       console.log(JSON.stringify({ mode: "dry-run", asOf: manifest.asOf, operationKey: manifest.operationKey, personas: 6 }));
       return 0;
     }
-    if (env.CONTENT_MODERATION_PROVIDER !== "openai" || !env.AVATAR_MEDIA_ROOT) {
+    if (!futureGames(manifest) && (env.CONTENT_MODERATION_PROVIDER !== "openai" || !env.AVATAR_MEDIA_ROOT)) {
       throw new Error("MEDIA_PIPELINE_UNAVAILABLE");
     }
     // Nest boots only for --apply so dry-run/unit imports stay free of CoreModule side effects.
@@ -547,6 +669,35 @@ export async function main(argv: string[], rawEnv: NodeJS.ProcessEnv = process.e
       const runtimeEnv = app.get<AppEnv>(APP_ENV);
       if (!devMoscowFixturesEnabled(runtimeEnv)) throw new Error("DEV_MOSCOW_GATE_REFUSED");
       const runtimePool = app.get<Pool>(DATABASE_POOL);
+      if (futureGames(manifest)) {
+        const lock = await runtimePool.connect();
+        let held = false;
+        try {
+          held = (await lock.query<{ held: boolean }>("SELECT pg_try_advisory_lock(hashtextextended('dev398-future-games', 0)) held")).rows[0]?.held === true;
+          if (!held) throw new Error("FUTURE_BATCH_BUSY");
+          const plans = await loadFutureGamesPlan(runtimePool, manifest);
+          if (plans.some(p => p.action === "hold")) {
+            for (const plan of plans) console.log(JSON.stringify({ mode: "apply-plan", batch: manifest.batch, ...plan }));
+            throw new Error("FUTURE_BATCH_HOLD");
+          }
+          await lock.query("BEGIN");
+          try {
+            await assertExistingFixtureIdentities(lock);
+            // Reuse the existing trusted no-login lifecycle only after all six identities exist and pass collisions.
+            await ensureDevMoscowFixtureSessions(lock, runtimeEnv);
+            await lock.query("COMMIT");
+          } catch (error) {
+            await lock.query("ROLLBACK").catch(() => undefined);
+            throw error;
+          }
+          await applyFutureGames(runtimePool, app.get(GamesService), manifest, line => console.log(JSON.stringify(line)));
+          console.log(JSON.stringify({ mode: "apply", batch: manifest.batch, asOf: manifest.asOf, failed: 0 }));
+          return 0;
+        } finally {
+          try { if (held) await lock.query("SELECT pg_advisory_unlock(hashtextextended('dev398-future-games', 0))"); }
+          finally { lock.release(); }
+        }
+      }
       // Trusted --apply may renew the six fixture sessions without Owner login priming.
       const boot = await runtimePool.connect();
       try {
