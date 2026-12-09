@@ -1,6 +1,13 @@
+import type { Pool } from "pg";
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  applyFutureGames,
+  assertExistingFixtureIdentities,
+  futureGameTitle,
+  planFutureGames,
+  type FutureGamesManifest,
+  type FixtureGame,
   FIXTURE_PERSONAS,
   fixtureHostPublicContact,
   gameTitle,
@@ -103,5 +110,114 @@ describe("dev radar fixture enrichment planning", () => {
     expect(contact).toMatch(/контакт недоступен/i);
     expect(contact).not.toMatch(/@|https?:|\+\d|telegram:/i);
     expect(contact).not.toMatch(/fixture-no-contact/);
+  });
+});
+
+const future: FutureGamesManifest = {
+  mode: "future-games", batch: "2026-12-09-december", asOf: "2026-12-09T00:00:00.000Z",
+  operationKey: "future398-v1", venueId: manifest().venueId,
+};
+const now = Date.parse(future.asOf);
+function batchGames(status = "published"): FixtureGame[] {
+  return planFutureGames(future, [], now).map((p, i) => ({
+    id: `game-${i}`, created_by_user_id: p.userId, title: p.title, status, version: 1,
+    venue_id: future.venueId, visibility: "public", starts_at: p.startsAt, ends_at: p.endsAt,
+    application_deadline_at: p.deadlineAt,
+  }));
+}
+function mockPool(rows: FixtureGame[]) {
+  const query = vi.fn(async () => ({ rows }));
+  const release = vi.fn();
+  const client = { release, query: vi.fn(async (_sql: string, values: string[]) => ({ rows: [{
+    display_name: FIXTURE_PERSONAS.find(p => p.userId === values[0])!.displayName,
+    credentials: false, fixture: true, session_id: "fixture-session", public_player_id: "player", version: 1,
+  }] })) };
+  return { pool: { query, connect: vi.fn(async () => client) } as unknown as Pool, query, client };
+}
+
+describe("explicit future fixture games batch", () => {
+  it("needs no media and binds a dated batch to exact as-of while leaving legacy validation intact", () => {
+    expect(validateManifest(future, future.asOf)).toEqual(future);
+    expect(() => validateManifest({ ...future, batch: "2026-11-09-wrong" }, future.asOf)).toThrow("INVALID_FUTURE_BATCH");
+    expect(() => validateManifest({ ...future, avatars: [] }, future.asOf)).toThrow("INVALID_FUTURE_BATCH");
+    expect(() => validateManifest({ ...future, mode: "other" }, future.asOf)).toThrow("INVALID_MANIFEST_MODE");
+    expect(() => validateManifest({ asOf, operationKey: "old", venueId: future.venueId }, asOf)).toThrow("INVALID_COVER_PATHS");
+  });
+
+  it("creates nine future slots despite the nine old past titles, and changing operator key cannot duplicate them", () => {
+    const old = batchGames().map((g, i) => ({ ...g,
+      title: gameTitle(FIXTURE_PERSONAS.find(p => p.userId === g.created_by_user_id)!, i % 2 + 1),
+      starts_at: asOf, ends_at: asOf, application_deadline_at: asOf,
+    }));
+    const plan = planFutureGames(future, old, now);
+    expect(plan).toHaveLength(9);
+    expect(plan.every(p => p.action === "create" && Date.parse(p.deadlineAt) > now)).toBe(true);
+    expect(futureGameTitle(FIXTURE_PERSONAS[0]!, 1, future.batch)).toContain("партия 2026-12-09-december");
+    const rekey = { ...future, operationKey: "different-key" };
+    expect(operationId(rekey, DEV_MOSCOW_PEER_IDS[0]!, "game", "1")).toBe(operationId(future, DEV_MOSCOW_PEER_IDS[0]!, "game", "1"));
+    expect(planFutureGames(rekey, batchGames(), now).every(p => p.action === "reuse")).toBe(true);
+    expect(planFutureGames(future, batchGames(), now + 60 * 86400000).every(p => p.action === "reuse")).toBe(true);
+  });
+
+  it("holds a fresh overlapping batch, immutable schedule/venue changes, duplicates, terminal and expired missing slots", () => {
+    const fresh = { ...future, batch: "2026-12-09-other" };
+    expect(planFutureGames(fresh, batchGames(), now).every(p => p.reason === "OTHER_FUTURE_BATCH_EXISTS")).toBe(true);
+    for (const change of [{ asOf: "2026-12-09T01:00:00.000Z" }, { venueId: "a0000000-0000-4000-8000-000000000098" }]) {
+      expect(planFutureGames({ ...future, ...change }, batchGames(), now).every(p => p.reason === "IMMUTABLE_BATCH_MISMATCH")).toBe(true);
+    }
+    expect(planFutureGames(future, [...batchGames(), batchGames()[0]!], now)[0]?.reason).toBe("DUPLICATE_BATCH_SLOT");
+    expect(planFutureGames(future, batchGames("cancelled"), now).every(p => p.reason === "BATCH_SLOT_TERMINAL")).toBe(true);
+    expect(planFutureGames(future, [], now + 60 * 86400000).every(p => p.reason === "BATCH_SLOT_NO_LONGER_FUTURE")).toBe(true);
+    expect(() => planFutureGames(future, [{ ...batchGames()[0]!, created_by_user_id: "foreign" }], now)).toThrow("FOREIGN_GAME_IDENTITY");
+  });
+
+  it("requires all six pre-existing non-login fixture identities before lifecycle renewal", async () => {
+    const { client } = mockPool([]);
+    await assertExistingFixtureIdentities(client as never);
+    expect(client.query).toHaveBeenCalledTimes(6);
+    client.query.mockResolvedValueOnce({ rows: [] });
+    await expect(assertExistingFixtureIdentities(client as never)).rejects.toThrow("EXISTING_FIXTURE_IDENTITY_REQUIRED");
+    for (const changed of [{ credentials: true }, { fixture: false }, { display_name: "real-person" }]) {
+      client.query.mockResolvedValueOnce({ rows: [{ display_name: FIXTURE_PERSONAS[0]!.displayName, credentials: false, fixture: true, session_id: "", public_player_id: "", version: 1, ...changed }] });
+      await expect(assertExistingFixtureIdentities(client as never)).rejects.toThrow("FIXTURE_IDENTITY_COLLISION");
+    }
+  });
+
+  it("reconciles an existing draft and reuses published games without creating or touching old games", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      const rows = batchGames(); rows[0]!.status = "draft";
+      const { pool, client } = mockPool(rows);
+      const games = { createDraft: vi.fn(), publish: vi.fn(async () => ({ body: { id: rows[0]!.id, version: 2, status: "published" } })) };
+      await applyFutureGames(pool, games, future, vi.fn());
+      expect(games.createDraft).not.toHaveBeenCalled();
+      expect(games.publish).toHaveBeenCalledExactlyOnceWith(rows[0]!.created_by_user_id, "fixture-session", rows[0]!.id,
+        operationId(future, rows[0]!.created_by_user_id, "publish", "1"), 1);
+      expect(client.release).toHaveBeenCalledOnce();
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it("stops after unknown create/publish and same-batch readback recovers without a duplicate create", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      const unknown = new Error("connection lost after commit");
+      const { pool } = mockPool([]);
+      const emit = vi.fn();
+      const games = { createDraft: vi.fn(async () => { throw unknown; }), publish: vi.fn() };
+      await expect(applyFutureGames(pool, games, future, emit)).rejects.toBe(unknown);
+      expect(games.createDraft).toHaveBeenCalledOnce(); expect(games.publish).not.toHaveBeenCalled();
+      expect(emit).toHaveBeenCalledWith(expect.objectContaining({ blocker: "STOPPED_RECONCILE_BEFORE_RETRY" }));
+      const rows = batchGames(); rows[0]!.status = "draft";
+      const partial = mockPool(rows);
+      const publish = vi.fn(async () => { throw unknown; });
+      await expect(applyFutureGames(partial.pool, { createDraft: games.createDraft, publish }, future, vi.fn())).rejects.toBe(unknown);
+      expect(games.createDraft).toHaveBeenCalledOnce(); expect(publish).toHaveBeenCalledOnce();
+      rows[0]!.status = "published";
+      await applyFutureGames(partial.pool, { createDraft: games.createDraft, publish }, future, vi.fn());
+      expect(games.createDraft).toHaveBeenCalledOnce(); expect(publish).toHaveBeenCalledOnce();
+      const held = mockPool([{ ...rows[0]!, title: "TEST · DEV Москва 1 · игра 1 · партия other" }]);
+      await expect(applyFutureGames(held.pool, { createDraft: games.createDraft, publish }, future, vi.fn())).rejects.toThrow("FUTURE_BATCH_HOLD");
+      expect(games.createDraft).toHaveBeenCalledOnce(); expect(publish).toHaveBeenCalledOnce();
+    } finally { vi.restoreAllMocks(); }
   });
 });
