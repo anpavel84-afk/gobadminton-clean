@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { Image, Pressable, Share, StyleSheet, View } from 'react-native';
+import type { ImageSourcePropType } from 'react-native';
 import { gamePath, publicGameUrl } from '../native-auth-protocol.ts';
 import type { PublicGame } from '../public-api.ts';
 import { gameCoverSources, playerMediaUrl } from '../media.ts';
@@ -9,11 +10,17 @@ import { Label, TextButton } from './ui.tsx';
 import { DiscoveryArrow, DiscoveryIcon, ShareIcon } from './discovery-icon.tsx';
 import { GameRoleReputationDisclosure } from './game-role-reputation.tsx';
 
+// Metro bundles the same generic court asset used by accepted web discovery.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const genericCourt: ImageSourcePropType = require('../../assets/badminton-courts.jpg');
+
 export function PublicGameMedia({ game }: { game: PublicGame }) {
   const sources = gameCoverSources(game);
   // Changing the server's projection remounts the phase; late old-image callbacks
   // cannot hide the new game's cover (including recycled FlatList rows).
-  return sources.length ? <CoverPhase key={`${game.id}|${sources.join('|')}`} sources={sources} name={game.venue.name} /> : null;
+  return sources.length ? <CoverPhase key={`${game.id}|${sources.join('|')}`} sources={sources} name={game.venue.name} /> : <View style={card.media}>
+    <Image source={genericCourt} resizeMode="cover" accessibilityLabel="Бадминтонный корт (стандартное изображение)" style={StyleSheet.absoluteFill} />
+  </View>;
 }
 function CoverPhase({ sources, name }: { sources: string[]; name: string }) {
   const [failed, setFailed] = useState<string[]>([]);
@@ -31,16 +38,12 @@ export function GameCard({ game, cityName, onOpen }: { game: PublicGame; cityNam
   const when = cardWhen(game);
   const format = formatLabel(game.formatKey);
   const [trainerExpanded, setTrainerExpanded] = useState(false);
-  const hasMedia = gameCoverSources(game).length > 0;
   const trainerLed = game.activityKind === 'trainer_led';
   return <View style={card.surface}>
     <View><PublicGameMedia game={game} />
-      {hasMedia && <View style={{ position: 'absolute', top: 14, left: 14 }}><Label style={[card.activity, game.activityKind === 'trainer_led' && { backgroundColor: colors.lavender, color: colors.purple }]}>{game.activityKind === 'trainer_led' ? 'С тренером' : 'Обычная игра'}</Label></View>}
+      <View style={{ position: 'absolute', top: 14, left: 14 }}><Label style={[card.activity, game.activityKind === 'trainer_led' && { backgroundColor: colors.lavender, color: colors.purple }]}>{game.activityKind === 'trainer_led' ? 'С тренером' : 'Обычная игра'}</Label></View>
     </View>
     <View style={card.content}>
-      {!hasMedia && <Label style={[card.activity, game.activityKind === 'trainer_led' && { backgroundColor: colors.lavender, color: colors.purple }]}>
-        {game.activityKind === 'trainer_led' ? 'С тренером' : 'Обычная игра'}
-      </Label>}
       <View style={card.topline}>
         <Label style={card.secondary}>{when.day}</Label>
         <Label style={[card.seats, (game.availablePlaces <= 0 || game.status !== 'published') && { backgroundColor: colors.paper }]}>
