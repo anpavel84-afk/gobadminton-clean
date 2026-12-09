@@ -1,3 +1,4 @@
+import type { JsxElement, Node as TsNode } from 'typescript';
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -7,10 +8,21 @@ import { URL } from 'node:url';
 test('Games actual city/date selector layout adapts to measured width and font scale without changing actions', async()=>{
   const ts=await import('typescript');
   const source=readFileSync(new URL('../app/games/index.tsx',import.meta.url),'utf8');
-  const cityStart=source.indexOf('<Pressable accessibilityRole="button" accessibilityLabel="Выбрать другой город"');
-  const start=source.lastIndexOf('<View ',cityStart),end=source.indexOf('<View style={{minHeight: 18}}>',cityStart);
-  assert.ok(cityStart>0 && start>=0 && end>start);
-  const jsx=source.slice(start,end).trim();
+  const tree=ts.createSourceFile('games.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+  const cityButtons: JsxElement[]=[];
+  const visit=(node: TsNode)=>{
+    if(ts.isJsxElement(node) && node.openingElement.tagName.getText(tree)==='Pressable' &&
+      node.openingElement.attributes.properties.some(attribute=>ts.isJsxAttribute(attribute) &&
+        attribute.name.getText(tree)==='accessibilityLabel' && attribute.initializer &&
+        ts.isStringLiteral(attribute.initializer) && attribute.initializer.text==='Выбрать другой город')) cityButtons.push(node);
+    ts.forEachChild(node,visit);
+  };
+  visit(tree);
+  assert.equal(cityButtons.length,1);
+  let selectors: TsNode | undefined=cityButtons[0]!.parent;
+  while(selectors && !(ts.isJsxElement(selectors) && selectors.openingElement.tagName.getText(tree)==='View')) selectors=selectors.parent;
+  assert.ok(selectors && ts.isJsxElement(selectors));
+  const jsx=selectors.getText(tree);
   const decision=source.match(/const stackedSelectors = ([^;]+);/)?.[1] ?? 'false';
   const compiled=ts.transpileModule(`function render(selectorWidth,width,fontScale,city,sheet,dayLabel) { const stackedSelectors=${decision}; return (${jsx}); }`,{compilerOptions:{jsx:ts.JsxEmit.React,target:ts.ScriptTarget.ES2020}}).outputText;
   type Node={type:string;props:Record<string,unknown>;children:Node[]};

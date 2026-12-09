@@ -115,7 +115,7 @@ export default function GuestGames() {
             <View style={{ flex: 1, minWidth: 0 }}><Label style={feed.hint}>Когда</Label><Label style={feed.value}>{dayLabel}</Label></View><DiscoveryIcon name="chevron" />
           </Pressable>
         </View>
-        <View style={{minHeight: 18}}>{(cityLoadingNotice || gameLoadingNotice && !!city) && <Label accessibilityLiveRegion="polite">{cityLoadingNotice ? 'Обновляем города…' : 'Загружаем игры…'}</Label>}</View>
+        {(cityLoadingNotice || gameLoadingNotice && !!city) && <Label accessibilityLiveRegion="polite">{cityLoadingNotice ? 'Обновляем города…' : 'Загружаем игры…'}</Label>}
         <DiscoveryCreateBanner onPress={() => router.push('/games/create')} />
         <View style={feed.filters}>
           <View style={feed.chips}>{activities.map(a => <DiscoveryChip key={a.kind} title={a.label} selected={a.kind === activityKind} onPress={() => setActivityKind(a.kind)} />)}</View>
