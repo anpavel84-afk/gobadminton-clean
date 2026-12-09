@@ -1956,3 +1956,18 @@ apps/mobile/test/native-contract.test.ts
 apps/mobile/test/presentation.test.ts
 apps/mobile/README.md
 ```
+
+
+### APK94 · Compact venue rating and guest Radar entry (#522)
+
+Source preparation after the bounded APK93 PLAN review restores the accepted web
+compact venue summary between address and schedule: the actual public average and
+vote count, «Пока нет оценок» only for a confirmed empty summary, and distinct
+loading/unavailable states. It reuses the existing venue-keyed public summary GET,
+parser and cancellation fence; the compact card mounts no private rating controls.
+Guest Players now shows «Войти для Radar» and opens the existing sign-in flow.
+Authenticated Radar activation, manual R2 data loading and permission/consent gates
+retain their existing behavior. Native source versionCode is **94**; versionName
+remains **0.1.0**. Independent QA, CI, binary and device verification are pending;
+these source changes do not establish full native parity. The APK93 map-label gap
+remains under separate runtime diagnosis; S23 is excluded from this validation.
