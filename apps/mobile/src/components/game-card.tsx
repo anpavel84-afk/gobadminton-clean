@@ -19,7 +19,7 @@ export function PublicGameMedia({ game }: { game: PublicGame }) {
   // Changing the server's projection remounts the phase; late old-image callbacks
   // cannot hide the new game's cover (including recycled FlatList rows).
   return sources.length ? <CoverPhase key={`${game.id}|${sources.join('|')}`} sources={sources} name={game.venue.name} /> : <View style={card.media}>
-    <Image source={genericCourt} resizeMode="cover" accessibilityLabel="Бадминтонный корт (стандартное изображение)" style={StyleSheet.absoluteFill} />
+    <Image source={genericCourt} resizeMode="cover" accessibilityLabel="Бадминтонный корт (стандартное изображение)" style={[StyleSheet.absoluteFill, { width: '100%', height: '100%' }]} />
   </View>;
 }
 function CoverPhase({ sources, name }: { sources: string[]; name: string }) {
@@ -122,7 +122,7 @@ export function GameShare({ gameId, title }: { gameId: string; title?: string })
 }
 const card = StyleSheet.create({
   surface: { backgroundColor: colors.card, borderColor: colors.line, borderWidth: 1, borderRadius: 18, overflow: 'hidden' },
-  media: { height: 210, backgroundColor: colors.paper },
+  media: { height: 210, backgroundColor: colors.paper, overflow: 'hidden' },
   mediaError: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 16 },
   content: { padding: 18, gap: 6 },
   activity: { alignSelf: 'flex-start', borderRadius: 8, backgroundColor: colors.limeSoft, paddingHorizontal: 10, paddingVertical: 4, fontWeight: '600', fontSize: 12, lineHeight: 17 },
