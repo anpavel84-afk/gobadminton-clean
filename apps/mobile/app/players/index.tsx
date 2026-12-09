@@ -356,9 +356,9 @@ export default function Players() {
             style={{ minHeight: 48, fontFamily: 'Onest', fontSize: 14, color: colors.ink, paddingVertical: 4 }} />
         </View>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          <DiscoveryChip title="Все" selected={!looking && !trainer} onPress={() => { setLooking(false); setTrainer(false); }} />
-          <DiscoveryChip title="Ищу игру" selected={looking} onPress={() => setLooking(v => !v)} />
-          <DiscoveryChip title="Тренер" selected={trainer} onPress={() => setTrainer(v => !v)} />
+          <View style={{ flexGrow: 1, flexShrink: 1 }}><DiscoveryChip title="Все" selected={!looking && !trainer} onPress={() => { setLooking(false); setTrainer(false); }} /></View>
+          <View style={{ flexGrow: 1, flexShrink: 1 }}><DiscoveryChip title="Ищу игру" selected={looking} onPress={() => setLooking(v => !v)} /></View>
+          <View style={{ flexGrow: 1, flexShrink: 1 }}><DiscoveryChip title="Тренер" selected={trainer} onPress={() => setTrainer(v => !v)} /></View>
         </View>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', gap: 8, marginTop: 12 }}>
           <View style={{ flexShrink: 1 }}><Label style={{ color: colors.purple, fontSize: 11, lineHeight: 16, letterSpacing: 0.8, textTransform: 'uppercase' }}>Игровое сообщество</Label>
