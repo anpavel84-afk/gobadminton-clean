@@ -74,6 +74,10 @@ export function RadarControls({ compact = false }: { compact?: boolean }) {
       accessibilityState={{expanded:open}} onPress={enter} style={{width:48,height:48,alignItems:'center',justifyContent:'center',flexShrink:0}}>
       {glyph}
     </Pressable> : <View style={{alignSelf:'flex-start',maxWidth:220,minHeight:44,flexDirection:'row',alignItems:'center',gap:8,paddingTop:7,paddingRight:10,paddingBottom:7,paddingLeft:8,borderRadius:12,borderWidth:1,borderColor:DIRECTORY_RADAR_BORDER,backgroundColor:DIRECTORY_RADAR_BG,overflow:'hidden'}}>
+      {auth.status === 'guest' ? <Pressable accessibilityRole="button" accessibilityLabel="Войти для Radar" onPress={enter}
+        style={{minHeight:44,justifyContent:'center'}}>
+        <Label style={{fontWeight:'700',fontSize:12,lineHeight:14}}>Войти для Radar</Label>
+      </Pressable> : <>
       <Pressable accessibilityRole="button" accessibilityLabel={`Radar. ${presentation.caption}`} onPress={enter}
         style={{flexShrink:1,minWidth:0,minHeight:44,flexDirection:'row',alignItems:'center',gap:8}}>
         <View style={{width:22,height:22,alignItems:'center',justifyContent:'center',transform:[{scale:22/48}]}}>{glyph}</View>
@@ -81,6 +85,7 @@ export function RadarControls({ compact = false }: { compact?: boolean }) {
       </Pressable>
       <Switch accessibilityRole="switch" accessibilityLabel="Radar" accessibilityHint={directorySubtitle} accessibilityState={{checked:active}}
         value={active} disabled={directorySwitchDisabled} onValueChange={onDirectorySwitch} style={{transform:[{scale:0.8}]}} />
+      </>}
     </View>}
     <Modal visible={open} onRequestClose={close} animationType="none" presentationStyle="pageSheet" supportedOrientations={iosModalOrientations}>
       <IosSheetSafeArea><RadarSheetBody>

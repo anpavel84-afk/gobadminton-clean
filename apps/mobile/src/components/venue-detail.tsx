@@ -5,6 +5,7 @@ import { Image, Linking, PanResponder, Pressable, ScrollView, View } from 'react
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useResource, useUpcomingItems } from '../hooks.ts';
+import { communityRatingCountLabel, communitySummaryResourceKey, compactSummaryPhase, formatCommunityAverage, loadGameVenueCommunitySummary } from '../game-venue-community-summary.ts';
 import type { PublicGame } from '../public-api.ts';
 import { API_ORIGIN, PublicApiError, publicApi } from '../public-api.ts';
 import {
@@ -274,6 +275,15 @@ export function VenuePreview({ venue, games, onOpen, selected = null, onSelectMe
   suppressTap?: () => boolean;
   onControlTouch?: () => void; onControlTouchEnd?: () => void;
 }) {
+  const summaryTask = useCallback((signal: AbortSignal) => loadGameVenueCommunitySummary(venue.id, publicApi.communitySummary, signal), [venue.id]);
+  const { state: summaryState } = useResource(communitySummaryResourceKey(venue.id), summaryTask);
+  const summary = summaryState.status === 'ready' ? summaryState.data : undefined;
+  const summaryPhase = compactSummaryPhase(summaryState.status, summary);
+  const summaryText = summaryPhase === 'loading' ? 'Оценки загружаются…'
+    : summaryPhase === 'error' ? 'Оценки временно недоступны'
+    : summaryPhase === 'empty' ? 'Пока нет оценок'
+    : summaryPhase === 'available' && summary?.state === 'available' && summary.average !== null && summary.count !== null
+      ? `★ ${formatCommunityAverage(summary.average)} · ${communityRatingCountLabel(summary.count)}` : 'Оценки недоступны';
   const item = resolveGallerySelection(venue.gallery, venue.mainImage, selected);
   const identity = galleryMediaIdentity(item);
   const [failedIdentity, setFailedIdentity] = useState<string | null>(null);
@@ -342,6 +352,7 @@ export function VenuePreview({ venue, games, onOpen, selected = null, onSelectMe
       </View>
       <View style={{flex:1,minWidth:0,gap:0}}>
         <Label accessibilityRole="header" style={{fontSize:17,lineHeight:23,fontWeight:'700'}}>{venue.name}</Label><Label style={{fontSize:14,lineHeight:20}}>{venue.address}</Label>
+        <Label style={{fontSize:13,lineHeight:18,color:colors.secondary}}>{summaryText}</Label>
         <Label style={{fontSize:13,lineHeight:18,color:colors.secondary}}>{games === null ? 'Расписание временно недоступно' : games[0] ? new Date(games[0].startsAt).toLocaleString('ru-RU',{timeZone:venue.timezone}) : 'Пока нет игр'}</Label>
         {games !== null && games.length > 0 && <Label style={{fontSize:13,lineHeight:18,color:colors.limeDeep}}>{games.length} доступных игр</Label>}
       </View><View style={{width:44,height:44,borderRadius:22,backgroundColor:colors.lime,alignItems:'center',justifyContent:'center'}}><Label accessible={false}>↑</Label></View>
