@@ -53,6 +53,7 @@
       "versionCode": 93
     },
     "plugins": [
+      "./plugins/with-native-library-packaging.cjs",
       "expo-router",
       "@maplibre/maplibre-react-native",
       [
