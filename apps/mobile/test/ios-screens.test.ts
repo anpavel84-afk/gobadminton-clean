@@ -81,10 +81,36 @@ test('venue create formSheet: only the sheet route gets the nested iOS safe area
   assert.match(layout, /name="games\/create\/venue\/\[venueId\]" options=\{\{\s*presentation: 'formSheet'/);
 });
 
-test('expanded venue sheet: iOS-only landscape side insets; Android style object unchanged', () => {
+test('expanded venue sheet: both platforms reserve12 inside each safe inset once; iOS Modal remains overFullScreen and portrait', async () => {
   const sheet = read('../src/components/venue-sheet.tsx');
-  assert.match(sheet, /presentationStyle=\{Platform\.OS === 'ios' \? 'overFullScreen' : undefined\} supportedOrientations=\{iosModalOrientations\}>/);
-  assert.match(sheet, /<View style=\{\[\{ flex: 1, justifyContent: 'flex-end' \}, Platform\.OS === 'ios' && \{ paddingLeft: insets\.left, paddingRight: insets\.right \}\]\} pointerEvents="box-none">/);
+  assert.match(sheet, /presentationStyle={Platform\.OS === 'ios' \? 'overFullScreen' : undefined} supportedOrientations={iosModalOrientations}>/);
+  const ts = await import('typescript');
+  const { runInNewContext } = await import('node:vm');
+  const parsed = ts.createSourceFile('venue-sheet.tsx', sheet, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const modals: string[] = [];
+  const visit = (node: Node) => {
+    if (ts.isJsxElement(node) && node.openingElement.tagName.getText(parsed) === 'Modal') modals.push(node.getText(parsed));
+    ts.forEachChild(node, visit);
+  };
+  visit(parsed);
+  assert.equal(modals.length, 1, 'evaluate the actual expanded Modal, not a copied style');
+  type Element = { type: string; props: Record<string, unknown>; children: Element[] };
+  const createElement = (type: string, props: Record<string, unknown> | null, ...children: Element[]): Element => ({ type, props: props ?? {}, children: children.flat().filter(Boolean) });
+  const compiled = ts.transpileModule(`(${modals[0]!})`, { compilerOptions: { jsx: ts.JsxEmit.React } }).outputText;
+  for (const platform of ['ios', 'android']) {
+    for (const safe of [{ top: 0, bottom: 0, left: 0, right: 0 }, { top: 24, bottom: 34, left: 10, right: 18 }]) {
+      const orientations = platform === 'ios' ? ['portrait'] : undefined;
+      const surface: Element = { type: 'ActualSheet', props: {}, children: [] };
+      const modal = runInNewContext(compiled, { React: { createElement }, Modal: 'Modal', View: 'View', Platform: { OS: platform }, insets: safe, iosModalOrientations: orientations, sheet: surface, close: () => {}, focusExpandedHandle: () => {} }) as Element;
+      assert.equal(modal.type, 'Modal');
+      assert.equal(modal.props.presentationStyle, platform === 'ios' ? 'overFullScreen' : undefined);
+      assert.equal(modal.props.supportedOrientations, orientations);
+      const wrapper = modal.children.find(child => child.props.pointerEvents === 'box-none');
+      assert.ok(wrapper, 'expanded sheet owns one outer safe-area wrapper');
+      assert.deepEqual({ ...wrapper.props.style as Record<string, unknown> }, { flex: 1, justifyContent: 'flex-end', paddingTop: safe.top + 12, paddingBottom: safe.bottom + 12, paddingLeft: safe.left + 12, paddingRight: safe.right + 12 });
+      assert.equal(wrapper.children.filter(child => child === surface).length, 1);
+    }
+  }
 });
 
 test('players name search mirrors web type="search" on iOS only', () => {
