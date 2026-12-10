@@ -1,3 +1,11 @@
+## #522 · native101 email ADD + approved web composition · SOURCE ONLY / PARTIAL
+
+Android source `versionCode: 101` объединяет явное подключение email к текущему аккаунту и четыре согласованных исправления native-композиции: общий bounded190dp map CTA в Games/Players, intrinsic guest Radar CTA, однострочный компактный адрес с полным accessibility-текстом и ростом карточки, expanded venue с12dp внутри safe area, photo/fallback X, outlined contacts и sticky create pill. Действующие activation/gesture/URL/credit/command guards сохранены.
+
+Исходная база закрыта обычным merge на принятый DEV100 `c02e0dcb68911774fbf5e0d164b69bab4be8f003`; исходники email ADD и UI имеют независимую source QA. Counter101 — подготовка следующего общего выпуска, не APK101, CI/DEV101 или runtime acceptance. Native config, intent filters, зависимости и iOS counter не менялись. Финальные independent QA, Product CI, DEV и новый binary/runtime проходят отдельно.
+
+Email change/current-mailbox proof/remove, полная native parity, authenticated Owner UAT, реальная доставка почты и iOS binary/signing/device остаются обязательными незавершёнными этапами. UI на393dp/font1.0/1.3 в новом binary — NOT_TESTED. Ниже сохранены исторические source checkpoints, counter100, pending и FAIL в контексте своих этапов.
+
 ## #522 · native email ADD · DEPENDENCY-BOUND SOURCE PREP
 
 Подготовка на frozen native100 `ef5d449ad8643aad1d264a63b3249a33e7c66199`, без заявления DEV100 acceptance. В существующей карточке способов входа добавлены явный запрос8digit кода, статус/повторная отправка и отдельное «Подтвердить и подключить email» к текущему аккаунту. Ввод последней цифры ничего не отправляет. Код только в памяти формы/команды, очищается при закрытии/blur/logout; durable UNKNOWN хранит только owner/key/challenge/generation, без адреса, OTP или дешёвого хеша. Повтор UNKNOWN — только явный с тем же key и повторным вводом тех же данных; статус/inventory не подтверждает receipt.
