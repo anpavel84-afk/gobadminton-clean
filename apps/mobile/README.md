@@ -1,3 +1,12 @@
+## Текущий checkpoint #522 · 2026-12-10
+
+Ниже сохранён исторический журнал source/release-подготовки: прежние «Current», counter67 и pending/FAIL относятся к своим датированным этапам, а не к текущей установленной версии.
+
+- [APK98 опубликован](https://github.com/anpavel84-afk/gobadminton-clean/issues/522#issuecomment-7588159130), native source `6a73d850e77242f0bbc8a6c9935e1977b304d3db`; [ограниченная независимая runtime-проверка](https://github.com/anpavel84-afk/gobadminton-clean/issues/522#issuecomment-7588872740) — PASS, без заявления полной parity или authenticated Owner UAT.
+- Принятый [web DEV PR751](https://github.com/anpavel84-afk/gobadminton-clean/issues/458#issuecomment-7589017316): `8643612aaab5e8b1c80091b63893077217ebb362`. Это база native99, а не приёмка native99.
+- Native99 core source `b236df5fbeeb3359eb9aa0f63578d167593c77b1` готовит отключение VK/Яндекс через новое OAuth-подтверждение той же учётной записи и отдельное финальное действие. Android `versionCode: 99` — исходный counter; APK99, CI/DEV99 и device acceptance ещё не заявлены.
+- Актуальные границы и краткое решение: [iOS/Android](../../docs/platforms/IOS_ANDROID.md); [iOS generation и внешние gates](IOS.md). Attach/email, полная native parity, iOS binary/device и подписанный OTA остаются отдельным обязательным объёмом.
+
 ## Current source checkpoint · NATIVE68 pending-DM invite follow-on + op-04 (source only; versionCode 67 preserved)
 
 Android versionCode **67** / native67 pins remain unchanged for this author step — release agent owns counter **68** after import. Cursor Auto NATIVE68 batch keeps committed own-profile op-04 and adds accepted-web pending/accepted DM invitation chooser with live lifecycle/safety guards; awaits one substantive independent QA, Product CI, DEV smoke and partialAPK. Accepted DEV base `78cbf2a0d837cb77f6fce2981ec55063e96a24d2` and prior receipts unchanged until trusted importer/release agent bind them. Device/Owner UAT=NOT_TESTED; not READY/ACTIVE.

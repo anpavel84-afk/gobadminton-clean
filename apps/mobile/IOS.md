@@ -2,9 +2,15 @@
 
 Статус: конфигурация Expo (I1), навигация назад (I2), шрифты (I3), экраны/Modal (I4), медиа HEIC (I5), вход (I6) и polish (I7) в исходниках. iOS-сборка, подпись, установка на устройство и вход на устройстве **NOT_TESTED**. Android-конфигурация (`expo.android`, `versionCode`) не менялась этими шагами.
 
+## Подтверждённая generation-граница · 2026-12-10
+
+На source98 `6a73d850e77242f0bbc8a6c9935e1977b304d3db` фактически выполнены [CNG prebuild без установки и RN/Expo autolinking](https://github.com/anpavel84-afk/gobadminton-clean/issues/522#issuecomment-7589191550): **11/11 configuration checks PASS**. Это генерация Xcode-конфигурации, не CocoaPods/Xcode compile, signed binary, effective binary MinimumOSVersion, AASA/device association или login на iPhone. Ранее принятые 179 source-проверок и typecheck сохранены, не повторялись.
+
+Native99 меняет auth JS/API и Android counter; iOS configuration, зависимости и native modules byteexact к этой generation-границе. Результат CNG переиспользуется в этих пределах; новые iOS reauth guard/coordinator проверки входят в source99, но не доказывают работу системного браузера/Keychain на устройстве. AASA publication, owned account/build/signing access и реальная проверка iOS ≥17.4 остаются открытыми.
+
 ## Что настроено
 
-- `app.json` → `expo.ios`: `bundleIdentifier` `ru.gobadminton.mobile.dev` (без изменений), `supportsTablet: false`, `associatedDomains` `applinks:dev.gobadminton.ru` и `webcredentials:dev.gobadminton.ru`, `infoPlist.ITSAppUsesNonExemptEncryption: false`. `buildNumber` не задан: повышение версии решает Owner.
+- `app.json` → `expo.ios`: `bundleIdentifier` `ru.gobadminton.mobile.dev` (без изменений), `supportsTablet: false`, `associatedDomains` `applinks:dev.gobadminton.ru` и `webcredentials:dev.gobadminton.ru`, `infoPlist.ITSAppUsesNonExemptEncryption: false`. `buildNumber` не задан; очередной DEV build counter выделяется доверенным release-процессом в рамках действующего допуска, без отдельного Owner GO на каждое повышение. Доступ к owned Apple account/build/signing остаётся внешним входом.
 - `eas.json`: профили `development` (сборка для iOS Simulator) и `preview` (`distribution: internal`), `appVersionSource: local`; без credentials и без `submit`.
 - Каталог `ios/` не хранится в Git (CNG): он генерируется при сборке.
 
@@ -24,20 +30,20 @@
 ## Что должен предоставить Owner
 
 1. Apple Developer Program (платный аккаунт) и **Team ID**.
-2. Файл AASA на `https://dev.gobadminton.ru/.well-known/apple-app-site-association` (HTTPS, `application/json`, без редиректов), где `TEAMID` — Team ID:
+2. Подтверждённый **Application Identifier Prefix** из фактических signed entitlements/provisioning и его соответствие owned Apple Team. Он может отличаться от Team ID; нельзя подставлять Team ID по предположению. Ниже `VERIFIED_APP_IDENTIFIER_PREFIX` — только обозначение проверенного значения, не готовый файл для публикации. AASA должен содержать точный signed `application-identifier` (`<verified prefix>.ru.gobadminton.mobile.dev`).
 
    ```json
    {
      "applinks": {
        "details": [
-         { "appIDs": ["TEAMID.ru.gobadminton.mobile.dev"], "components": [{ "/": "/auth/native/callback" }] }
+         { "appIDs": ["VERIFIED_APP_IDENTIFIER_PREFIX.ru.gobadminton.mobile.dev"], "components": [{ "/": "/auth/native/callback" }] }
        ]
      },
-     "webcredentials": { "apps": ["TEAMID.ru.gobadminton.mobile.dev"] }
+     "webcredentials": { "apps": ["VERIFIED_APP_IDENTIFIER_PREFIX.ru.gobadminton.mobile.dev"] }
    }
    ```
 
-   Android `assetlinks.json` этим не затрагивается.
+   Для AASA нужен source-файл/ответ по `https://dev.gobadminton.ru/.well-known/apple-app-site-association`: HTTPS 200, `Content-Type: application/json`, без редиректов, с точным callback-path. Последний публичный readback 2026-12-10 дал **404**: одного Apple ID недостаточно, публикация документа/JSON-ответа ещё не реализована. Android `assetlinks.json` этим не затрагивается; текущая заметка не публикует AASA.
 3. Тестовый iPhone с **iOS ≥ 17.4** для проверки входа.
 4. Перед внешним review (TestFlight-external / App Store) — проверить фактически включённые способы входа по [App Review Guideline 4.8](https://developer.apple.com/app-store/review/guidelines/#login-services) (проверено 2026-12-03). Если сторонний/social login создаёт или аутентифицирует основной аккаунт и исключение не применимо, нужен равнозначный способ входа, который собирает только имя и email, позволяет скрыть email при создании аккаунта и не собирает взаимодействия с приложением для рекламы без согласия. Применимость исключений и выполнение всех условий нужно подтвердить отдельно; наличие собственного email-входа само по себе этого не доказывает. Это отдельный gate store review, а не технической готовности внутреннего DEV/ad hoc; новый provider этим шагом не включается.
 
