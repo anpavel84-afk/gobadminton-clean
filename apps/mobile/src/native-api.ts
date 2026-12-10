@@ -1,3 +1,5 @@
+import { parseNativeEmailChangeTerminalReceipt, NativeEmailChangeTerminalError } from './native-auth-protocol.ts';
+import type { NativeEmailChangePhase, NativeEmailChangeIssueRequest } from '@gobadminton/contracts/native-auth';
 import { CommunityError, communityWire, commentsPath, id as communityId } from './venue-community.ts';
 import type { Packet as CommunityPacket, Query as CommunityQuery } from './venue-community.ts';
 import { gameCommentWire, gameCommentsPath } from './game-comments.ts';
@@ -94,16 +96,18 @@ export function createNativeApi(fetcher: typeof fetch = fetch) {
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
       if (reauth && !response.ok) {
-        let code='',terminal,unlinkTerminal;
+        let code='',terminal,unlinkTerminal,changeTerminal;
         try {const row=await response.json();if(typeof row?.code==='string' && /^[A-Z_]{1,80}$/.test(row.code)) code=row.code;
           if(emailLink && method==='POST' && /^\/me\/auth-methods\/email\/link\/challenges\/[0-9a-f-]{36}\/verify$/i.test(path)) terminal=parseNativeEmailTerminalReceipt(row?.nativeEmailReceipt,code,response.status);
           if(emailLink && method==='DELETE' && path==='/me/auth-methods/email') unlinkTerminal=parseNativeEmailUnlinkTerminalReceipt(row?.nativeEmailUnlinkReceipt,code,response.status);
+          if(emailLink && method==='POST' && /^\/me\/auth-methods\/email\/change(?:\/current)?\/challenges(?:\/[0-9a-f-]{36}\/(?:resend|verify))?$/i.test(path)) changeTerminal=parseNativeEmailChangeTerminalReceipt(row?.nativeEmailChangeReceipt,code,response.status);
         }catch { /* No private errors retained. */ }
         if (response.status===401) {
           // This exact exchange refusal expires the handoff, not the original native session.
           if (method==='POST' && (path==='/auth/native/reauth/exchange' || path==='/auth/native/attach/exchange') && code==='INVALID_NATIVE_GRANT') throw new NativeReauthError('refused',code);
           throw new NativeAuthError('authority');
         }
+        if(changeTerminal)throw new NativeEmailChangeTerminalError(code,response.status,changeTerminal);
         if(unlinkTerminal)throw new NativeEmailUnlinkTerminalError(code,response.status,unlinkTerminal);
         if(terminal)throw new NativeEmailTerminalError(code,response.status,terminal);
         throw new NativeReauthError([400,403,404,409,422,429].includes(response.status) && code!=='COMMAND_IN_PROGRESS'?'refused':'network',code);
@@ -157,6 +161,10 @@ export function createNativeApi(fetcher: typeof fetch = fetch) {
     return `/me/auth-methods/email/link/challenges/${id}${suffix}`;
   };
   const emailLinkRequest = (path:string,access:string,body?:unknown,key?:string) => request(path,body===undefined?'GET':'POST',body,access,key,false,false,false,false,false,undefined,true,true);
+  const emailChangePath=(phase:NativeEmailChangePhase,id?:string,suffix='')=>{
+    if(!['email_change_current','email_change'].includes(phase) || (id!==undefined&&!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)))throw new NativeAuthError('invalid');
+    return `/me/auth-methods/email/change${phase==='email_change_current'?'/current':''}/challenges${id?'/'+id+suffix:''}`;
+  };
   const reauthRequest = (path:string,access:string,body:unknown,key?:string) => request(path,'POST',body,access,key,false,false,false,false,false,undefined,true);
   const privateMessage = (path: string, access: string, body?: MessageBody, key?: string) => request(path, body === undefined ? 'GET' : 'POST', body, access, key, false, false, true);
   const radarRequest = async (path: string, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', access: string, body?: unknown, key?: string, activationId?: string) => {
@@ -1156,6 +1164,10 @@ export function createNativeApi(fetcher: typeof fetch = fetch) {
     sessions: (access: string) => request('/me/sessions', 'GET', undefined, access),
     ownAuthMethods: (access: string) => request('/me/auth-methods', 'GET', undefined, access),
     emailUnlink:(access:string,body:{expectedMethodId:string},key:string)=>request('/me/auth-methods/email','DELETE',body,access,key,false,false,false,false,false,undefined,true,true),
+    emailChangeIssue:(access:string,phase:NativeEmailChangePhase,body:NativeEmailChangeIssueRequest,key:string)=>emailLinkRequest(emailChangePath(phase),access,body,key),
+    emailChangeStatus:(access:string,phase:NativeEmailChangePhase,id:string)=>emailLinkRequest(emailChangePath(phase,id),access),
+    emailChangeResend:(access:string,phase:NativeEmailChangePhase,id:string,body:{expectedGeneration:number},key:string)=>emailLinkRequest(emailChangePath(phase,id,'/resend'),access,body,key),
+    emailChangeVerify:(access:string,phase:NativeEmailChangePhase,id:string,body:{expectedGeneration:number;code:string},key:string)=>emailLinkRequest(emailChangePath(phase,id,'/verify'),access,body,key),
     emailLinkIssue: (access:string,body:{email:string},key:string) => emailLinkRequest('/me/auth-methods/email/link/challenges',access,body,key),
     emailLinkStatus: (access:string,id:string) => emailLinkRequest(emailLinkPath(id),access),
     emailLinkResend: (access:string,id:string,body:{expectedGeneration:number},key:string) => emailLinkRequest(emailLinkPath(id,'/resend'),access,body,key),

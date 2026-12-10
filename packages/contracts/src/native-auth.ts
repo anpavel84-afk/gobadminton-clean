@@ -38,3 +38,9 @@ export type NativeEmailTerminalReceipt = {operation:'email_link';command:'verify
 export type NativeEmailUnlinkRequest = {expectedMethodId:string};
 export type NativeEmailUnlinkReceipt = {operation:'email_unlink';status:'unlinked';expectedMethodId:string};
 export type NativeEmailUnlinkTerminalReceipt = {operation:'email_unlink';outcome:'refused';actorId:string;sessionId:string;key:string;expectedMethodId:string};
+
+export type NativeEmailChangePhase='email_change_current'|'email_change';
+export type NativeEmailChangeChallenge={operation:NativeEmailChangePhase;expectedMethodId:string;challengeId:string;generation:number;expiresAt:string;resendAvailableAt:string;deliveryState:'queued'|'sent'|'delivery_failed'|'consumed'|'expired'};
+export type NativeEmailChangeIssueRequest={expectedMethodId:string;email?:string;proofChallengeId?:string};
+export type NativeEmailChangeReceipt={operation:'email_change_current';status:'proved';expectedMethodId:string;challengeId:string;generation:number;proofChallengeId:string;proofExpiresAt:string}|{operation:'email_change';status:'changed';expectedMethodId:string;challengeId:string;generation:number};
+export type NativeEmailChangeTerminalReceipt={operation:NativeEmailChangePhase;command:'issue'|'resend'|'verify';outcome:'refused';actorId:string;sessionId:string;key:string;expectedMethodId:string;challengeId?:string;generation?:number;proofChallengeId?:string;recovery:'code'|'restart'};

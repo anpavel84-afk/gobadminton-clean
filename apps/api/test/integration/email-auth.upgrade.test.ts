@@ -79,3 +79,28 @@ run("0075 native email ADD transport upgrade and guarded rollback",()=>{
     }
   });
 });
+
+run("0076 native current/new email proof upgrade and guarded rollback",()=>{
+ it("extends actual pre0076 constraint only for bound native current/new proofs; guard rollback and reforward preserve credentials",async()=>{
+  const assigned=new URL(process.env.DATABASE_URL!);if(!['127.0.0.1','localhost','[::1]'].includes(assigned.hostname))throw Error('0076 upgrade needs assignedloopbackdisposableDB');
+  const admin=new Pool({connectionString:assigned.href}),name=`native_change_upgrade_${randomUUID().replaceAll('-','')}`;let created=false,pool:Pool|undefined,client:PoolClient|undefined;
+  try{
+   if(!/^native_change_upgrade_[a-f0-9]{32}$/.test(name))throw Error('Invalid owned fixture DB');await admin.query(`CREATE DATABASE "${name}"`);created=true;console.info('0076 fixture created own database',name);
+   const target=new URL(assigned.href);target.pathname=`/${name}`;pool=new Pool({connectionString:target.href});client=await pool.connect();const root=path.resolve(__dirname,'../../migrations');await client.query('CREATE EXTENSION IF NOT EXISTS postgis SCHEMA public');for(const file of readdirSync(root).filter(f=>f.endsWith('.sql')&&f<'0076').sort())await client.query(readFileSync(path.join(root,file),'utf8'));
+   const user=(await client.query("INSERT INTO users(display_name) VALUES('Synthetic0076') RETURNING id")).rows[0].id,session=(await client.query("INSERT INTO app_sessions(user_id,audience,expires_at) VALUES($1,'consumer_native',now()+interval '1 day') RETURNING id",[user])).rows[0].id,method=(await client.query("INSERT INTO email_auth_methods(user_id,email_canonical,email_display) VALUES($1,'original76@example.test','Original76@example.test') RETURNING id",[user])).rows[0].id;
+   const sql="INSERT INTO email_auth_challenges(purpose,email_canonical,email_display,origin,bound_user_id,bound_session_id,return_path,code_hash,expires_at,resend_after,transport,native_client_id,original_method_id,change_proof_id,state) VALUES($1,'synthetic76@example.test','synthetic76@example.test',NULL,$2,$3,'/','hash',now()+interval '10 minutes',now(),'native','native.test',$4,$5,$6) RETURNING id";
+   await expect(client.query(sql,['change_current',user,session,method,null,'consumed'])).rejects.toMatchObject({code:'23514'});
+   const add=(await client.query(sql,['link',user,session,null,null,'queued'])).rows[0].id;
+   const forward=readFileSync(path.join(root,'0076_native_email_change.sql'),'utf8'),rollback=readFileSync(path.join(root,'rollback/0076_native_email_change.sql'),'utf8');await client.query(forward);
+   const proof=(await client.query(sql,['change_current',user,session,method,null,'consumed'])).rows[0].id,newId=(await client.query(sql,['change',user,session,method,proof,'queued'])).rows[0].id;
+   await expect(client.query(sql,['change',user,session,method,proof,'queued'])).rejects.toMatchObject({code:'23505'});
+   await expect(client.query(sql,['change',user,session,method,null,'queued'])).rejects.toMatchObject({code:'23514'});
+   await expect(client.query(sql,['change_current',user,session,'11111111-1111-4111-8111-111111111111',null,'queued'])).rejects.toMatchObject({code:'23503'});
+   await expect(client.query(rollback)).rejects.toThrow('native email change state prevents rollback0076');await client.query('DELETE FROM email_auth_challenges WHERE id=ANY($1::uuid[])',[[newId,proof]]);
+   await client.query("INSERT INTO idempotency_records(actor_id,operation,key_hash,request_hash,status_code,response_body,expires_at,reservation_state) VALUES($1,'identity.email.native.change.verify','76key','76request',200,'{}',now()+interval '1 day','completed')",[user]);await expect(client.query(rollback)).rejects.toThrow('native email change state prevents rollback0076');await client.query("DELETE FROM idempotency_records WHERE actor_id=$1",[user]);
+   await client.query(rollback);await expect(client.query(sql,['change_current',user,session,method,null,'queued'])).rejects.toMatchObject({code:'23514'});await client.query(forward);expect((await client.query('SELECT transport,purpose FROM email_auth_challenges WHERE id=$1',[add])).rows[0]).toEqual({transport:'native',purpose:'link'});expect((await client.query('SELECT id,email_canonical,status FROM email_auth_methods WHERE id=$1',[method])).rows[0]).toEqual({id:method,email_canonical:'original76@example.test',status:'active'});
+  }finally{
+   try{client?.release();await pool?.end();}finally{try{if(created){await admin.query(`DROP DATABASE "${name}" WITH (FORCE)`);console.info('0076 fixture dropped own database',name);}}finally{await admin.end();}}
+  }
+ });
+});

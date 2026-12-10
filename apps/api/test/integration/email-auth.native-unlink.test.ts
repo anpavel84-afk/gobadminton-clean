@@ -44,14 +44,14 @@ run("native email REMOVE exact credential and owned receipts",()=>{
   const jobs=vi.spyOn(app.get(JobEnqueueService),"ensureStarted");const r=await remove(a,id);expect(r.statusCode,r.body).toBe(200);expect(r.json()).toEqual({operation:"email_unlink",status:"unlinked",expectedMethodId:id});expect(jobs).not.toHaveBeenCalled();expect(r.headers["set-cookie"]).toBeUndefined();
   expect((await pool.query("SELECT status FROM email_auth_methods WHERE id=$1",[id])).rows[0].status).toBe("revoked");expect((await app.inject({url:"/v1/me",headers:headers(a)})).json().id).toBe(a.id);expect((await pool.query("SELECT count(*) FROM users")).rows).toEqual(before);
  });
- it("closed DELETE rejects malformed/mixed credentials/body/flow/key and does not widen CHANGE",async()=>{
+ it("closed DELETE rejects malformed/mixed credentials/body/flow/key and preserves closed native CHANGE bodies",async()=>{
   const a=await actor(),id=await email(a),browser=await sessions.createConsumerSession(a.id);
   for(const payload of [{},{expectedMethodId:"bad"},{expectedMethodId:id,actorId:a.id},{expectedMethodId:id,email:"private@example.test"}])expect((await app.inject({method:"DELETE",url:route,headers:headers(a),payload})).statusCode).toBe(422);
   expect((await app.inject({method:"DELETE",url:route,headers:headers(a),cookies:{[SESSION_COOKIE]:browser.sessionToken},payload:{expectedMethodId:id}})).statusCode).toBe(403);
   for(const authorization of ["invalid",`Bearer ${"x".repeat(43)}`,`Bearer ${a.accessToken}, Bearer ${a.accessToken}`])expect((await app.inject({method:"DELETE",url:route,headers:{...headers(a),authorization},payload:{expectedMethodId:id}})).statusCode).toBe(401);
   for(const key of ["short","x".repeat(129)])expect((await remove(a,id,key)).statusCode).toBe(400);
   expect((await app.inject({method:"DELETE",url:route,headers:{authorization:`Bearer ${a.accessToken}`,"idempotency-key":randomUUID()},payload:{expectedMethodId:id}})).statusCode).toBe(403);
-  for(const url of ["/v1/me/auth-methods/email/change/challenges","/v1/me/auth-methods/email/change/current/challenges"]){const r=await app.inject({method:"POST",url,headers:headers(a),payload:{email:"new@example.test"}});expect(r.statusCode).toBe(401);}
+  for(const url of ["/v1/me/auth-methods/email/change/challenges","/v1/me/auth-methods/email/change/current/challenges"]){const r=await app.inject({method:"POST",url,headers:headers(a),payload:{email:"new@example.test"}});expect(r.statusCode).toBe(422);expect(r.json().code).toBe("EMAIL_REQUEST_INVALID");}
   expect((await pool.query("SELECT status FROM email_auth_methods WHERE id=$1",[id])).rows[0].status).toBe("active");
  });
  it("replacement confirmation gives immutable owned terminal refusal, never revokes the new credential",async()=>{

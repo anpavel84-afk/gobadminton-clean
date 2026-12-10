@@ -484,6 +484,303 @@ def email_unlink_transport(document, route, method, operation, headers):
             and operation.get("responses", {}).get("200", {}).get("content", {}).get("application/json", {}).get("schema") == {"anyOf": [{"$ref": "#/components/schemas/EmailUnlinkResult"}, {"$ref": "#/components/schemas/NativeEmailUnlinkReceipt"}]})
 
 
+
+# Exact eight CHANGE transport opt-ins; no purpose/prefix inheritance.
+EMAIL_CHANGE_TRANSPORTS = {('/me/auth-methods/email/change/current/challenges', 'post'): ('requestEmailCurrent',
+                                                                'email_change_current',
+                                                                'issue',
+                                                                'NativeEmailCurrentIssueRequest',
+                                                                {'$ref': '#/components/schemas/EmptyCommand'},
+                                                                'NativeEmailCurrentChallenge',
+                                                                'EmailChallenge'),
+ ('/me/auth-methods/email/change/current/challenges/{challengeId}', 'get'): ('statusEmailCurrent',
+                                                                             'email_change_current',
+                                                                             'status',
+                                                                             None,
+                                                                             None,
+                                                                             'NativeEmailCurrentChallenge',
+                                                                             'EmailChallenge'),
+ ('/me/auth-methods/email/change/current/challenges/{challengeId}/resend', 'post'): ('resendEmailCurrent',
+                                                                                     'email_change_current',
+                                                                                     'resend',
+                                                                                     'NativeEmailResendRequest',
+                                                                                     {'type': 'object',
+                                                                                      'additionalProperties': False,
+                                                                                      'properties': {},
+                                                                                      'required': []},
+                                                                                     'NativeEmailCurrentChallenge',
+                                                                                     'EmailChallenge'),
+ ('/me/auth-methods/email/change/current/challenges/{challengeId}/verify', 'post'): ('verifyEmailCurrent',
+                                                                                     'email_change_current',
+                                                                                     'verify',
+                                                                                     'NativeEmailVerifyRequest',
+                                                                                     {'$ref': '#/components/schemas/EmailCodeRequest'},
+                                                                                     'NativeEmailCurrentReceipt',
+                                                                                     'EmailCurrentProofResult'),
+ ('/me/auth-methods/email/change/challenges', 'post'): ('requestEmailChange',
+                                                        'email_change',
+                                                        'issue',
+                                                        'NativeEmailChangeIssueRequest',
+                                                        {'$ref': '#/components/schemas/EmailChangeRequest'},
+                                                        'NativeEmailChangeChallenge',
+                                                        'EmailChallenge'),
+ ('/me/auth-methods/email/change/challenges/{challengeId}', 'get'): ('statusEmailChange',
+                                                                     'email_change',
+                                                                     'status',
+                                                                     None,
+                                                                     None,
+                                                                     'NativeEmailChangeChallenge',
+                                                                     'EmailChallenge'),
+ ('/me/auth-methods/email/change/challenges/{challengeId}/resend', 'post'): ('resendEmailChange',
+                                                                             'email_change',
+                                                                             'resend',
+                                                                             'NativeEmailResendRequest',
+                                                                             {'type': 'object',
+                                                                              'additionalProperties': False,
+                                                                              'properties': {},
+                                                                              'required': []},
+                                                                             'NativeEmailChangeChallenge',
+                                                                             'EmailChallenge'),
+ ('/me/auth-methods/email/change/challenges/{challengeId}/verify', 'post'): ('verifyEmailChange',
+                                                                             'email_change',
+                                                                             'verify',
+                                                                             'NativeEmailVerifyRequest',
+                                                                             {'$ref': '#/components/schemas/EmailCodeRequest'},
+                                                                             'NativeEmailChangeReceipt',
+                                                                             'EmailChangeResult')}
+EMAIL_CHANGE_SCHEMAS = {'NativeEmailCurrentIssueRequest': {'type': 'object',
+                                    'additionalProperties': False,
+                                    'properties': {'expectedMethodId': {'type': 'string', 'format': 'uuid'}},
+                                    'required': ['expectedMethodId']},
+ 'NativeEmailChangeIssueRequest': {'type': 'object',
+                                   'additionalProperties': False,
+                                   'properties': {'expectedMethodId': {'type': 'string', 'format': 'uuid'},
+                                                  'email': {'type': 'string', 'maxLength': 254},
+                                                  'proofChallengeId': {'type': 'string', 'format': 'uuid'}},
+                                   'required': ['expectedMethodId', 'email', 'proofChallengeId']},
+ 'NativeEmailCurrentChallenge': {'type': 'object',
+                                 'additionalProperties': False,
+                                 'properties': {'operation': {'type': 'string', 'const': 'email_change_current'},
+                                                'expectedMethodId': {'type': 'string', 'format': 'uuid'},
+                                                'challengeId': {'type': 'string', 'format': 'uuid'},
+                                                'generation': {'type': 'integer', 'minimum': 1, 'maximum': 2147483647},
+                                                'expiresAt': {'type': 'string', 'format': 'date-time'},
+                                                'resendAvailableAt': {'type': 'string', 'format': 'date-time'},
+                                                'deliveryState': {'type': 'string',
+                                                                  'enum': ['queued', 'sent', 'delivery_failed', 'consumed', 'expired']}},
+                                 'required': ['operation',
+                                              'expectedMethodId',
+                                              'challengeId',
+                                              'generation',
+                                              'expiresAt',
+                                              'resendAvailableAt',
+                                              'deliveryState']},
+ 'NativeEmailCurrentReceipt': {'type': 'object',
+                               'additionalProperties': False,
+                               'properties': {'operation': {'type': 'string', 'const': 'email_change_current'},
+                                              'status': {'type': 'string', 'const': 'proved'},
+                                              'expectedMethodId': {'type': 'string', 'format': 'uuid'},
+                                              'challengeId': {'type': 'string', 'format': 'uuid'},
+                                              'generation': {'type': 'integer', 'minimum': 1, 'maximum': 2147483647},
+                                              'proofChallengeId': {'type': 'string', 'format': 'uuid'},
+                                              'proofExpiresAt': {'type': 'string', 'format': 'date-time'}},
+                               'required': ['operation',
+                                            'status',
+                                            'expectedMethodId',
+                                            'challengeId',
+                                            'generation',
+                                            'proofChallengeId',
+                                            'proofExpiresAt']},
+ 'NativeEmailChangeChallenge': {'type': 'object',
+                                'additionalProperties': False,
+                                'properties': {'operation': {'type': 'string', 'const': 'email_change'},
+                                               'expectedMethodId': {'type': 'string', 'format': 'uuid'},
+                                               'challengeId': {'type': 'string', 'format': 'uuid'},
+                                               'generation': {'type': 'integer', 'minimum': 1, 'maximum': 2147483647},
+                                               'expiresAt': {'type': 'string', 'format': 'date-time'},
+                                               'resendAvailableAt': {'type': 'string', 'format': 'date-time'},
+                                               'deliveryState': {'type': 'string',
+                                                                 'enum': ['queued', 'sent', 'delivery_failed', 'consumed', 'expired']}},
+                                'required': ['operation',
+                                             'expectedMethodId',
+                                             'challengeId',
+                                             'generation',
+                                             'expiresAt',
+                                             'resendAvailableAt',
+                                             'deliveryState']},
+ 'NativeEmailChangeReceipt': {'type': 'object',
+                              'additionalProperties': False,
+                              'properties': {'operation': {'type': 'string', 'const': 'email_change'},
+                                             'status': {'type': 'string', 'const': 'changed'},
+                                             'expectedMethodId': {'type': 'string', 'format': 'uuid'},
+                                             'challengeId': {'type': 'string', 'format': 'uuid'},
+                                             'generation': {'type': 'integer', 'minimum': 1, 'maximum': 2147483647}},
+                              'required': ['operation', 'status', 'expectedMethodId', 'challengeId', 'generation']},
+ 'NativeEmailChangeTerminalReceipt': {'oneOf': [{'type': 'object',
+                                                 'additionalProperties': False,
+                                                 'properties': {'operation': {'type': 'string', 'const': 'email_change_current'},
+                                                                'command': {'type': 'string', 'const': 'issue'},
+                                                                'outcome': {'type': 'string', 'const': 'refused'},
+                                                                'actorId': {'type': 'string', 'pattern': '^[A-Za-z0-9_-]{1,128}$'},
+                                                                'sessionId': {'type': 'string', 'pattern': '^[A-Za-z0-9_-]{1,128}$'},
+                                                                'key': {'type': 'string', 'pattern': '^[A-Za-z0-9_-]{16,128}$'},
+                                                                'expectedMethodId': {'type': 'string', 'format': 'uuid'},
+                                                                'recovery': {'type': 'string', 'const': 'restart'}},
+                                                 'required': ['operation',
+                                                              'command',
+                                                              'outcome',
+                                                              'actorId',
+                                                              'sessionId',
+                                                              'key',
+                                                              'expectedMethodId',
+                                                              'recovery']},
+                                                {'type': 'object',
+                                                 'additionalProperties': False,
+                                                 'properties': {'operation': {'type': 'string', 'const': 'email_change_current'},
+                                                                'command': {'type': 'string', 'const': 'resend'},
+                                                                'outcome': {'type': 'string', 'const': 'refused'},
+                                                                'actorId': {'type': 'string', 'pattern': '^[A-Za-z0-9_-]{1,128}$'},
+                                                                'sessionId': {'type': 'string', 'pattern': '^[A-Za-z0-9_-]{1,128}$'},
+                                                                'key': {'type': 'string', 'pattern': '^[A-Za-z0-9_-]{16,128}$'},
+                                                                'expectedMethodId': {'type': 'string', 'format': 'uuid'},
+                                                                'recovery': {'type': 'string', 'const': 'restart'},
+                                                                'challengeId': {'type': 'string', 'format': 'uuid'},
+                                                                'generation': {'type': 'integer', 'minimum': 1, 'maximum': 2147483647}},
+                                                 'required': ['operation',
+                                                              'command',
+                                                              'outcome',
+                                                              'actorId',
+                                                              'sessionId',
+                                                              'key',
+                                                              'expectedMethodId',
+                                                              'recovery',
+                                                              'challengeId',
+                                                              'generation']},
+                                                {'type': 'object',
+                                                 'additionalProperties': False,
+                                                 'properties': {'operation': {'type': 'string', 'const': 'email_change_current'},
+                                                                'command': {'type': 'string', 'const': 'verify'},
+                                                                'outcome': {'type': 'string', 'const': 'refused'},
+                                                                'actorId': {'type': 'string', 'pattern': '^[A-Za-z0-9_-]{1,128}$'},
+                                                                'sessionId': {'type': 'string', 'pattern': '^[A-Za-z0-9_-]{1,128}$'},
+                                                                'key': {'type': 'string', 'pattern': '^[A-Za-z0-9_-]{16,128}$'},
+                                                                'expectedMethodId': {'type': 'string', 'format': 'uuid'},
+                                                                'recovery': {'type': 'string', 'enum': ['code', 'restart']},
+                                                                'challengeId': {'type': 'string', 'format': 'uuid'},
+                                                                'generation': {'type': 'integer', 'minimum': 1, 'maximum': 2147483647}},
+                                                 'required': ['operation',
+                                                              'command',
+                                                              'outcome',
+                                                              'actorId',
+                                                              'sessionId',
+                                                              'key',
+                                                              'expectedMethodId',
+                                                              'recovery',
+                                                              'challengeId',
+                                                              'generation']},
+                                                {'type': 'object',
+                                                 'additionalProperties': False,
+                                                 'properties': {'operation': {'type': 'string', 'const': 'email_change'},
+                                                                'command': {'type': 'string', 'const': 'issue'},
+                                                                'outcome': {'type': 'string', 'const': 'refused'},
+                                                                'actorId': {'type': 'string', 'pattern': '^[A-Za-z0-9_-]{1,128}$'},
+                                                                'sessionId': {'type': 'string', 'pattern': '^[A-Za-z0-9_-]{1,128}$'},
+                                                                'key': {'type': 'string', 'pattern': '^[A-Za-z0-9_-]{16,128}$'},
+                                                                'expectedMethodId': {'type': 'string', 'format': 'uuid'},
+                                                                'recovery': {'type': 'string', 'const': 'restart'},
+                                                                'proofChallengeId': {'type': 'string', 'format': 'uuid'}},
+                                                 'required': ['operation',
+                                                              'command',
+                                                              'outcome',
+                                                              'actorId',
+                                                              'sessionId',
+                                                              'key',
+                                                              'expectedMethodId',
+                                                              'recovery',
+                                                              'proofChallengeId']},
+                                                {'type': 'object',
+                                                 'additionalProperties': False,
+                                                 'properties': {'operation': {'type': 'string', 'const': 'email_change'},
+                                                                'command': {'type': 'string', 'const': 'resend'},
+                                                                'outcome': {'type': 'string', 'const': 'refused'},
+                                                                'actorId': {'type': 'string', 'pattern': '^[A-Za-z0-9_-]{1,128}$'},
+                                                                'sessionId': {'type': 'string', 'pattern': '^[A-Za-z0-9_-]{1,128}$'},
+                                                                'key': {'type': 'string', 'pattern': '^[A-Za-z0-9_-]{16,128}$'},
+                                                                'expectedMethodId': {'type': 'string', 'format': 'uuid'},
+                                                                'recovery': {'type': 'string', 'const': 'restart'},
+                                                                'challengeId': {'type': 'string', 'format': 'uuid'},
+                                                                'generation': {'type': 'integer', 'minimum': 1, 'maximum': 2147483647}},
+                                                 'required': ['operation',
+                                                              'command',
+                                                              'outcome',
+                                                              'actorId',
+                                                              'sessionId',
+                                                              'key',
+                                                              'expectedMethodId',
+                                                              'recovery',
+                                                              'challengeId',
+                                                              'generation']},
+                                                {'type': 'object',
+                                                 'additionalProperties': False,
+                                                 'properties': {'operation': {'type': 'string', 'const': 'email_change'},
+                                                                'command': {'type': 'string', 'const': 'verify'},
+                                                                'outcome': {'type': 'string', 'const': 'refused'},
+                                                                'actorId': {'type': 'string', 'pattern': '^[A-Za-z0-9_-]{1,128}$'},
+                                                                'sessionId': {'type': 'string', 'pattern': '^[A-Za-z0-9_-]{1,128}$'},
+                                                                'key': {'type': 'string', 'pattern': '^[A-Za-z0-9_-]{16,128}$'},
+                                                                'expectedMethodId': {'type': 'string', 'format': 'uuid'},
+                                                                'recovery': {'type': 'string', 'enum': ['code', 'restart']},
+                                                                'challengeId': {'type': 'string', 'format': 'uuid'},
+                                                                'generation': {'type': 'integer', 'minimum': 1, 'maximum': 2147483647}},
+                                                 'required': ['operation',
+                                                              'command',
+                                                              'outcome',
+                                                              'actorId',
+                                                              'sessionId',
+                                                              'key',
+                                                              'expectedMethodId',
+                                                              'recovery',
+                                                              'challengeId',
+                                                              'generation']}]},
+ 'NativeEmailResendRequest': {'type': 'object',
+                              'additionalProperties': False,
+                              'properties': {'expectedGeneration': {'type': 'integer', 'minimum': 1, 'maximum': 2147483647}},
+                              'required': ['expectedGeneration']},
+ 'NativeEmailVerifyRequest': {'type': 'object',
+                              'additionalProperties': False,
+                              'properties': {'expectedGeneration': {'type': 'integer', 'minimum': 1, 'maximum': 2147483647},
+                                             'code': {'type': 'string', 'pattern': '^[0-9]{8}$'}},
+                              'required': ['expectedGeneration', 'code']}}
+EMAIL_CHANGE_TERMINAL_CODES = {'EMAIL_METHOD_CHANGED': 409, 'EMAIL_CURRENT_PROOF_REQUIRED': 403, 'EMAIL_UNCHANGED': 422, 'EMAIL_CODE_INVALID_OR_EXPIRED': 422, 'EMAIL_RATE_LIMITED': 429, 'EMAIL_ALREADY_LINKED': 409, 'RECENT_AUTH_REQUIRED': 403}
+
+def email_change_transport(document, route, method, operation, headers):
+    entry = EMAIL_CHANGE_TRANSPORTS.get((route, method))
+    if entry is None:
+        return False
+    oid, phase, command, native_name, browser, native_success, browser_success = entry
+    write = method == "post"
+    ref = lambda name: {"$ref": "#/components/schemas/" + name}
+    metadata = {"protocol": "native-email-change-v1", "phase": phase, "command": command,
+        "browser": {"security": [{"cookieSession": []}], "requiredHeaders": ["Origin", "X-GB-Email-Auth", "X-CSRF-Token"] if write else ["Origin"], "requestSchema": browser},
+        "native": {"security": [{"NativeBearer": []}], "rejectConsumerCookie": True, "requiredHeaders": ["Authorization", "X-GB-Email-Auth", "Idempotency-Key"] if write else ["Authorization"], "idempotencyKey": {"required": True, "minLength": 16, "maxLength": 128} if write else None, "requestSchema": ref(native_name) if native_name else None}}
+    schemas = document.get("components", {}).get("schemas", {})
+    status = "200" if command in {"status", "verify"} else "202"
+    if (operation.get("operationId") != oid or operation.get("security") != [{"cookieSession": []}, {"NativeBearer": []}]
+            or operation.get("x-email-change-transports") != metadata or headers.get("origin", {}).get("required") is not False
+            or any(schemas.get(name) != expected for name, expected in EMAIL_CHANGE_SCHEMAS.items())
+            or operation.get("responses", {}).get(status, {}).get("content", {}).get("application/json", {}).get("schema") != {"anyOf": [ref(browser_success), ref(native_success)]}):
+        return False
+    if not write:
+        return "requestBody" not in operation and "idempotency-key" not in headers and "x-email-change-terminal-receipt" not in operation
+    terminal = {"schema": ref("NativeEmailChangeTerminalReceipt"), "codes": EMAIL_CHANGE_TERMINAL_CODES, "source": "completed-idempotency-receipt-only", "binding": ["operation", "command", "outcome", "actorId", "sessionId", "key", "expectedMethodId", "challengeId/generation when resend or verify", "proofChallengeId when new-address issue"]}
+    error = {"allOf": [ref("Problem"), {"type": "object", "properties": {"nativeEmailChangeReceipt": ref("NativeEmailChangeTerminalReceipt")}}]}
+    return (operation.get("x-auth-challenge-protocol") == "bound-single-use-v1" and operation.get("x-email-change-terminal-receipt") == terminal
+            and headers.get("x-gb-email-auth", {}).get("required") is True and headers["x-gb-email-auth"].get("schema") == {"type": "string", "const": "1"}
+            and headers.get("x-csrf-token", {}).get("required") is False
+            and headers.get("idempotency-key", {}).get("required") is False and headers["idempotency-key"].get("schema") == {"type": "string", "minLength": 16, "maxLength": 128}
+            and operation.get("requestBody") == {"required": True, "content": {"application/json": {"schema": {"anyOf": [browser, ref(native_name)]}}}}
+            and all(operation.get("responses", {}).get(code, {}).get("content", {}).get("application/problem+json", {}).get("schema") == error for code in ["403", "409", "422", "429"]))
+
 def contract_errors(document: dict) -> tuple[list[str], int]:
     errors: list[str] = []
     if document.get("openapi") != "3.1.1":
@@ -550,6 +847,10 @@ def contract_errors(document: dict) -> tuple[list[str], int]:
                     and headers.get("origin", {}).get("required") is True
                     and headers.get("x-gb-email-auth", {}).get("required") is True
                 )
+                native_email_change = email_change_transport(document, route, method, operation, headers)
+                change_candidate = ((route, method) in EMAIL_CHANGE_TRANSPORTS or oid in {entry[0] for entry in EMAIL_CHANGE_TRANSPORTS.values()} or "x-email-change-transports" in operation or "x-email-change-terminal-receipt" in operation)
+                if change_candidate and not native_email_change:
+                    errors.append(f"{label}: invalid closed email change transport declaration")
                 native_email_link = email_link_transport(document, route, method, operation, headers)
                 email_link_candidate = ((route, method) in EMAIL_LINK_TRANSPORTS or "x-email-link-transports" in operation
                                         or oid in {entry[0] for entry in EMAIL_LINK_TRANSPORTS.values()})
@@ -579,7 +880,7 @@ def contract_errors(document: dict) -> tuple[list[str], int]:
                     )
                     if read_post and "idempotency-key" in headers:
                         errors.append(f"{label}: private read must not require a durable command receipt")
-                    if (not read_post and not email_proof and not native_email_link and not native_proof
+                    if (not read_post and not email_proof and not native_email_link and not native_email_change and not native_proof
                             and not (native_reauth and oid not in {"nativeReauthDetach", "nativeAttachCommit"})
                             and not admin_proof_exemption(document, route, method, operation, headers)
                             and not consumer_oauth_link_exemption(document, route, method, operation, headers)
@@ -600,6 +901,9 @@ def contract_errors(document: dict) -> tuple[list[str], int]:
     for route in [*NATIVE_PROOF_COMMANDS, *NATIVE_REAUTH_COMMANDS, *NATIVE_ATTACH_COMMANDS]:
         if "post" not in document.get("paths", {}).get(route, {}):
             errors.append(f"POST {route}: missing closed native proof protocol command")
+    for route, method in EMAIL_CHANGE_TRANSPORTS:
+        if method not in document.get("paths", {}).get(route, {}):
+            errors.append(f"{method.upper()} {route}: missing closed email change transport")
     for route, method in EMAIL_LINK_TRANSPORTS:
         if method not in document.get("paths", {}).get(route, {}):
             errors.append(f"{method.upper()} {route}: missing closed email link transport")

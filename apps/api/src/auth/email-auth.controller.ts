@@ -107,36 +107,36 @@ export class EmailAuthController {
     @HttpCode(202)
     @Header("Cache-Control", "no-store")
     issueCurrent(@Req() request: FastifyRequest, @Res({passthrough: true}) reply: FastifyReply,
-        @Body() body: {email?: unknown; proofChallengeId?: string}) { return this.email.issue(request, reply, "change_current", body); }
+        @Body() body: {email?: unknown; proofChallengeId?: string}) { return request.headers.authorization!==undefined ? this.email.issueNativeChange(request,"change_current",body) : this.email.issue(request, reply, "change_current", body); }
     @Get("me/auth-methods/email/change/current/challenges/:id")
     @Header("Cache-Control", "no-store")
-    statusCurrent(@Req() request: FastifyRequest, @Param("id") id: string) { return this.email.status(request, "change_current", id); }
+    statusCurrent(@Req() request: FastifyRequest, @Param("id") id: string) { return request.headers.authorization!==undefined ? this.email.statusNativeChange(request,"change_current",id) : this.email.status(request, "change_current", id); }
     @Post("me/auth-methods/email/change/current/challenges/:id/resend")
     @HttpCode(202)
     @Header("Cache-Control", "no-store")
-    resendCurrent(@Req() request: FastifyRequest, @Param("id") id: string) { return this.email.resend(request, "change_current", id); }
+    resendCurrent(@Req() request: FastifyRequest, @Param("id") id: string, @Body() body: unknown) { return request.headers.authorization!==undefined ? this.email.resendNativeChange(request,"change_current",id,body) : this.email.resend(request, "change_current", id); }
     @Post("me/auth-methods/email/change/current/challenges/:id/verify")
     @HttpCode(200)
     @Header("Cache-Control", "no-store")
     verifyCurrent(@Req() request: FastifyRequest, @Res({passthrough: true}) reply: FastifyReply,
-        @Param("id") id: string, @Body() body: {code?: unknown}) { return this.email.verify(request, reply, "change_current", id, body); }
+        @Param("id") id: string, @Body() body: {code?: unknown}) { return request.headers.authorization!==undefined ? this.email.verifyNativeChange(request,"change_current",id,body) : this.email.verify(request, reply, "change_current", id, body); }
     @Post("me/auth-methods/email/change/challenges")
     @HttpCode(202)
     @Header("Cache-Control", "no-store")
     issueChange(@Req() request: FastifyRequest, @Res({passthrough: true}) reply: FastifyReply,
-        @Body() body: {email?: unknown; proofChallengeId?: string}) { return this.email.issue(request, reply, "change", body); }
+        @Body() body: {email?: unknown; proofChallengeId?: string}) { return request.headers.authorization!==undefined ? this.email.issueNativeChange(request,"change",body) : this.email.issue(request, reply, "change", body); }
     @Get("me/auth-methods/email/change/challenges/:id")
     @Header("Cache-Control", "no-store")
-    statusChange(@Req() request: FastifyRequest, @Param("id") id: string) { return this.email.status(request, "change", id); }
+    statusChange(@Req() request: FastifyRequest, @Param("id") id: string) { return request.headers.authorization!==undefined ? this.email.statusNativeChange(request,"change",id) : this.email.status(request, "change", id); }
     @Post("me/auth-methods/email/change/challenges/:id/resend")
     @HttpCode(202)
     @Header("Cache-Control", "no-store")
-    resendChange(@Req() request: FastifyRequest, @Param("id") id: string) { return this.email.resend(request, "change", id); }
+    resendChange(@Req() request: FastifyRequest, @Param("id") id: string, @Body() body: unknown) { return request.headers.authorization!==undefined ? this.email.resendNativeChange(request,"change",id,body) : this.email.resend(request, "change", id); }
     @Post("me/auth-methods/email/change/challenges/:id/verify")
     @HttpCode(200)
     @Header("Cache-Control", "no-store")
     verifyChange(@Req() request: FastifyRequest, @Res({passthrough: true}) reply: FastifyReply,
-        @Param("id") id: string, @Body() body: {code?: unknown}) { return this.email.verify(request, reply, "change", id, body); }
+        @Param("id") id: string, @Body() body: {code?: unknown}) { return request.headers.authorization!==undefined ? this.email.verifyNativeChange(request,"change",id,body) : this.email.verify(request, reply, "change", id, body); }
     // Browser GET does not reliably send Origin. JSON POST status preserves exact Origin.
     @Post("auth/email/challenges/:id/status")
     @HttpCode(200)

@@ -8503,6 +8503,9 @@
         "security": [
           {
             "cookieSession": []
+          },
+          {
+            "NativeBearer": []
           }
         ],
         "responses": {
@@ -8519,7 +8522,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EmailChallenge"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EmailChallenge"
+                    },
+                    {
+                      "$ref": "#/components/schemas/NativeEmailCurrentChallenge"
+                    }
+                  ]
                 }
               }
             }
@@ -8528,37 +8538,92 @@
             "$ref": "#/components/responses/Problem"
           },
           "403": {
-            "$ref": "#/components/responses/Problem"
+            "description": "Preflight problem or exact committed native refusal",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailChangeReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/Problem"
           },
           "409": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "422": {
-            "description": "Invalid email/code/returnPath",
+            "description": "Preflight problem or exact committed native refusal",
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Problem"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailChangeReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Preflight problem or exact committed native refusal",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailChangeReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
           },
           "429": {
-            "description": "Shared DB rate/attempt/cooldown limit",
-            "headers": {
-              "Retry-After": {
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
+            "description": "Preflight problem or exact committed native refusal",
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Problem"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailChangeReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -8578,7 +8643,7 @@
           {
             "name": "Origin",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -8595,9 +8660,19 @@
           {
             "name": "X-CSRF-Token",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
             }
           }
         ],
@@ -8606,12 +8681,86 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/EmptyCommand"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/EmptyCommand"
+                  },
+                  {
+                    "$ref": "#/components/schemas/NativeEmailCurrentIssueRequest"
+                  }
+                ]
               }
             }
           }
         },
-        "x-auth-challenge-protocol": "bound-single-use-v1"
+        "x-auth-challenge-protocol": "bound-single-use-v1",
+        "x-email-change-transports": {
+          "protocol": "native-email-change-v1",
+          "phase": "email_change_current",
+          "command": "issue",
+          "browser": {
+            "security": [
+              {
+                "cookieSession": []
+              }
+            ],
+            "requiredHeaders": [
+              "Origin",
+              "X-GB-Email-Auth",
+              "X-CSRF-Token"
+            ],
+            "requestSchema": {
+              "$ref": "#/components/schemas/EmptyCommand"
+            }
+          },
+          "native": {
+            "security": [
+              {
+                "NativeBearer": []
+              }
+            ],
+            "rejectConsumerCookie": true,
+            "requiredHeaders": [
+              "Authorization",
+              "X-GB-Email-Auth",
+              "Idempotency-Key"
+            ],
+            "idempotencyKey": {
+              "required": true,
+              "minLength": 16,
+              "maxLength": 128
+            },
+            "requestSchema": {
+              "$ref": "#/components/schemas/NativeEmailCurrentIssueRequest"
+            }
+          }
+        },
+        "x-email-change-terminal-receipt": {
+          "schema": {
+            "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+          },
+          "codes": {
+            "EMAIL_METHOD_CHANGED": 409,
+            "EMAIL_CURRENT_PROOF_REQUIRED": 403,
+            "EMAIL_UNCHANGED": 422,
+            "EMAIL_CODE_INVALID_OR_EXPIRED": 422,
+            "EMAIL_RATE_LIMITED": 429,
+            "EMAIL_ALREADY_LINKED": 409,
+            "RECENT_AUTH_REQUIRED": 403
+          },
+          "source": "completed-idempotency-receipt-only",
+          "binding": [
+            "operation",
+            "command",
+            "outcome",
+            "actorId",
+            "sessionId",
+            "key",
+            "expectedMethodId",
+            "challengeId/generation when resend or verify",
+            "proofChallengeId when new-address issue"
+          ]
+        }
       }
     },
     "/me/auth-methods/email/change/current/challenges/{challengeId}": {
@@ -8624,6 +8773,9 @@
         "security": [
           {
             "cookieSession": []
+          },
+          {
+            "NativeBearer": []
           }
         ],
         "responses": {
@@ -8640,7 +8792,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EmailChallenge"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EmailChallenge"
+                    },
+                    {
+                      "$ref": "#/components/schemas/NativeEmailCurrentChallenge"
+                    }
+                  ]
                 }
               }
             }
@@ -8699,7 +8858,7 @@
           {
             "name": "Origin",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -8713,7 +8872,36 @@
               "format": "uuid"
             }
           }
-        ]
+        ],
+        "x-email-change-transports": {
+          "protocol": "native-email-change-v1",
+          "phase": "email_change_current",
+          "command": "status",
+          "browser": {
+            "security": [
+              {
+                "cookieSession": []
+              }
+            ],
+            "requiredHeaders": [
+              "Origin"
+            ],
+            "requestSchema": null
+          },
+          "native": {
+            "security": [
+              {
+                "NativeBearer": []
+              }
+            ],
+            "rejectConsumerCookie": true,
+            "requiredHeaders": [
+              "Authorization"
+            ],
+            "idempotencyKey": null,
+            "requestSchema": null
+          }
+        }
       }
     },
     "/me/auth-methods/email/change/current/challenges/{challengeId}/resend": {
@@ -8726,6 +8914,9 @@
         "security": [
           {
             "cookieSession": []
+          },
+          {
+            "NativeBearer": []
           }
         ],
         "responses": {
@@ -8742,7 +8933,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EmailChallenge"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EmailChallenge"
+                    },
+                    {
+                      "$ref": "#/components/schemas/NativeEmailCurrentChallenge"
+                    }
+                  ]
                 }
               }
             }
@@ -8751,37 +8949,92 @@
             "$ref": "#/components/responses/Problem"
           },
           "403": {
-            "$ref": "#/components/responses/Problem"
+            "description": "Preflight problem or exact committed native refusal",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailChangeReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/Problem"
           },
           "409": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "422": {
-            "description": "Invalid email/code/returnPath",
+            "description": "Preflight problem or exact committed native refusal",
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Problem"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailChangeReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Preflight problem or exact committed native refusal",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailChangeReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
           },
           "429": {
-            "description": "Shared DB rate/attempt/cooldown limit",
-            "headers": {
-              "Retry-After": {
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
+            "description": "Preflight problem or exact committed native refusal",
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Problem"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailChangeReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -8801,7 +9054,7 @@
           {
             "name": "Origin",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -8818,7 +9071,7 @@
           {
             "name": "X-CSRF-Token",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -8831,6 +9084,16 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
           }
         ],
         "requestBody": {
@@ -8838,15 +9101,92 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {},
-                "required": []
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {},
+                    "required": []
+                  },
+                  {
+                    "$ref": "#/components/schemas/NativeEmailResendRequest"
+                  }
+                ]
               }
             }
           }
         },
-        "x-auth-challenge-protocol": "bound-single-use-v1"
+        "x-auth-challenge-protocol": "bound-single-use-v1",
+        "x-email-change-transports": {
+          "protocol": "native-email-change-v1",
+          "phase": "email_change_current",
+          "command": "resend",
+          "browser": {
+            "security": [
+              {
+                "cookieSession": []
+              }
+            ],
+            "requiredHeaders": [
+              "Origin",
+              "X-GB-Email-Auth",
+              "X-CSRF-Token"
+            ],
+            "requestSchema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {},
+              "required": []
+            }
+          },
+          "native": {
+            "security": [
+              {
+                "NativeBearer": []
+              }
+            ],
+            "rejectConsumerCookie": true,
+            "requiredHeaders": [
+              "Authorization",
+              "X-GB-Email-Auth",
+              "Idempotency-Key"
+            ],
+            "idempotencyKey": {
+              "required": true,
+              "minLength": 16,
+              "maxLength": 128
+            },
+            "requestSchema": {
+              "$ref": "#/components/schemas/NativeEmailResendRequest"
+            }
+          }
+        },
+        "x-email-change-terminal-receipt": {
+          "schema": {
+            "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+          },
+          "codes": {
+            "EMAIL_METHOD_CHANGED": 409,
+            "EMAIL_CURRENT_PROOF_REQUIRED": 403,
+            "EMAIL_UNCHANGED": 422,
+            "EMAIL_CODE_INVALID_OR_EXPIRED": 422,
+            "EMAIL_RATE_LIMITED": 429,
+            "EMAIL_ALREADY_LINKED": 409,
+            "RECENT_AUTH_REQUIRED": 403
+          },
+          "source": "completed-idempotency-receipt-only",
+          "binding": [
+            "operation",
+            "command",
+            "outcome",
+            "actorId",
+            "sessionId",
+            "key",
+            "expectedMethodId",
+            "challengeId/generation when resend or verify",
+            "proofChallengeId when new-address issue"
+          ]
+        }
       }
     },
     "/me/auth-methods/email/change/current/challenges/{challengeId}/verify": {
@@ -8859,6 +9199,9 @@
         "security": [
           {
             "cookieSession": []
+          },
+          {
+            "NativeBearer": []
           }
         ],
         "responses": {
@@ -8875,7 +9218,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EmailCurrentProofResult"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EmailCurrentProofResult"
+                    },
+                    {
+                      "$ref": "#/components/schemas/NativeEmailCurrentReceipt"
+                    }
+                  ]
                 }
               }
             }
@@ -8884,37 +9234,92 @@
             "$ref": "#/components/responses/Problem"
           },
           "403": {
-            "$ref": "#/components/responses/Problem"
+            "description": "Preflight problem or exact committed native refusal",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailChangeReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/Problem"
           },
           "409": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "422": {
-            "description": "Invalid email/code/returnPath",
+            "description": "Preflight problem or exact committed native refusal",
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Problem"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailChangeReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Preflight problem or exact committed native refusal",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailChangeReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
           },
           "429": {
-            "description": "Shared DB rate/attempt/cooldown limit",
-            "headers": {
-              "Retry-After": {
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
+            "description": "Preflight problem or exact committed native refusal",
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Problem"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailChangeReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -8934,7 +9339,7 @@
           {
             "name": "Origin",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -8951,7 +9356,7 @@
           {
             "name": "X-CSRF-Token",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -8964,6 +9369,16 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
           }
         ],
         "requestBody": {
@@ -8971,12 +9386,86 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/EmailCodeRequest"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/EmailCodeRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/NativeEmailVerifyRequest"
+                  }
+                ]
               }
             }
           }
         },
-        "x-auth-challenge-protocol": "bound-single-use-v1"
+        "x-auth-challenge-protocol": "bound-single-use-v1",
+        "x-email-change-transports": {
+          "protocol": "native-email-change-v1",
+          "phase": "email_change_current",
+          "command": "verify",
+          "browser": {
+            "security": [
+              {
+                "cookieSession": []
+              }
+            ],
+            "requiredHeaders": [
+              "Origin",
+              "X-GB-Email-Auth",
+              "X-CSRF-Token"
+            ],
+            "requestSchema": {
+              "$ref": "#/components/schemas/EmailCodeRequest"
+            }
+          },
+          "native": {
+            "security": [
+              {
+                "NativeBearer": []
+              }
+            ],
+            "rejectConsumerCookie": true,
+            "requiredHeaders": [
+              "Authorization",
+              "X-GB-Email-Auth",
+              "Idempotency-Key"
+            ],
+            "idempotencyKey": {
+              "required": true,
+              "minLength": 16,
+              "maxLength": 128
+            },
+            "requestSchema": {
+              "$ref": "#/components/schemas/NativeEmailVerifyRequest"
+            }
+          }
+        },
+        "x-email-change-terminal-receipt": {
+          "schema": {
+            "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+          },
+          "codes": {
+            "EMAIL_METHOD_CHANGED": 409,
+            "EMAIL_CURRENT_PROOF_REQUIRED": 403,
+            "EMAIL_UNCHANGED": 422,
+            "EMAIL_CODE_INVALID_OR_EXPIRED": 422,
+            "EMAIL_RATE_LIMITED": 429,
+            "EMAIL_ALREADY_LINKED": 409,
+            "RECENT_AUTH_REQUIRED": 403
+          },
+          "source": "completed-idempotency-receipt-only",
+          "binding": [
+            "operation",
+            "command",
+            "outcome",
+            "actorId",
+            "sessionId",
+            "key",
+            "expectedMethodId",
+            "challengeId/generation when resend or verify",
+            "proofChallengeId when new-address issue"
+          ]
+        }
       }
     },
     "/me/auth-methods/email/change/challenges": {
@@ -8989,6 +9478,9 @@
         "security": [
           {
             "cookieSession": []
+          },
+          {
+            "NativeBearer": []
           }
         ],
         "responses": {
@@ -9005,7 +9497,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EmailChallenge"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EmailChallenge"
+                    },
+                    {
+                      "$ref": "#/components/schemas/NativeEmailChangeChallenge"
+                    }
+                  ]
                 }
               }
             }
@@ -9014,37 +9513,92 @@
             "$ref": "#/components/responses/Problem"
           },
           "403": {
-            "$ref": "#/components/responses/Problem"
+            "description": "Preflight problem or exact committed native refusal",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailChangeReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/Problem"
           },
           "409": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "422": {
-            "description": "Invalid email/code/returnPath",
+            "description": "Preflight problem or exact committed native refusal",
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Problem"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailChangeReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Preflight problem or exact committed native refusal",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailChangeReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
           },
           "429": {
-            "description": "Shared DB rate/attempt/cooldown limit",
-            "headers": {
-              "Retry-After": {
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
+            "description": "Preflight problem or exact committed native refusal",
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Problem"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailChangeReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -9064,7 +9618,7 @@
           {
             "name": "Origin",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -9081,9 +9635,19 @@
           {
             "name": "X-CSRF-Token",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
             }
           }
         ],
@@ -9092,12 +9656,86 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/EmailChangeRequest"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/EmailChangeRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/NativeEmailChangeIssueRequest"
+                  }
+                ]
               }
             }
           }
         },
-        "x-auth-challenge-protocol": "bound-single-use-v1"
+        "x-auth-challenge-protocol": "bound-single-use-v1",
+        "x-email-change-transports": {
+          "protocol": "native-email-change-v1",
+          "phase": "email_change",
+          "command": "issue",
+          "browser": {
+            "security": [
+              {
+                "cookieSession": []
+              }
+            ],
+            "requiredHeaders": [
+              "Origin",
+              "X-GB-Email-Auth",
+              "X-CSRF-Token"
+            ],
+            "requestSchema": {
+              "$ref": "#/components/schemas/EmailChangeRequest"
+            }
+          },
+          "native": {
+            "security": [
+              {
+                "NativeBearer": []
+              }
+            ],
+            "rejectConsumerCookie": true,
+            "requiredHeaders": [
+              "Authorization",
+              "X-GB-Email-Auth",
+              "Idempotency-Key"
+            ],
+            "idempotencyKey": {
+              "required": true,
+              "minLength": 16,
+              "maxLength": 128
+            },
+            "requestSchema": {
+              "$ref": "#/components/schemas/NativeEmailChangeIssueRequest"
+            }
+          }
+        },
+        "x-email-change-terminal-receipt": {
+          "schema": {
+            "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+          },
+          "codes": {
+            "EMAIL_METHOD_CHANGED": 409,
+            "EMAIL_CURRENT_PROOF_REQUIRED": 403,
+            "EMAIL_UNCHANGED": 422,
+            "EMAIL_CODE_INVALID_OR_EXPIRED": 422,
+            "EMAIL_RATE_LIMITED": 429,
+            "EMAIL_ALREADY_LINKED": 409,
+            "RECENT_AUTH_REQUIRED": 403
+          },
+          "source": "completed-idempotency-receipt-only",
+          "binding": [
+            "operation",
+            "command",
+            "outcome",
+            "actorId",
+            "sessionId",
+            "key",
+            "expectedMethodId",
+            "challengeId/generation when resend or verify",
+            "proofChallengeId when new-address issue"
+          ]
+        }
       }
     },
     "/me/auth-methods/email/change/challenges/{challengeId}": {
@@ -9110,6 +9748,9 @@
         "security": [
           {
             "cookieSession": []
+          },
+          {
+            "NativeBearer": []
           }
         ],
         "responses": {
@@ -9126,7 +9767,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EmailChallenge"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EmailChallenge"
+                    },
+                    {
+                      "$ref": "#/components/schemas/NativeEmailChangeChallenge"
+                    }
+                  ]
                 }
               }
             }
@@ -9185,7 +9833,7 @@
           {
             "name": "Origin",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -9199,7 +9847,36 @@
               "format": "uuid"
             }
           }
-        ]
+        ],
+        "x-email-change-transports": {
+          "protocol": "native-email-change-v1",
+          "phase": "email_change",
+          "command": "status",
+          "browser": {
+            "security": [
+              {
+                "cookieSession": []
+              }
+            ],
+            "requiredHeaders": [
+              "Origin"
+            ],
+            "requestSchema": null
+          },
+          "native": {
+            "security": [
+              {
+                "NativeBearer": []
+              }
+            ],
+            "rejectConsumerCookie": true,
+            "requiredHeaders": [
+              "Authorization"
+            ],
+            "idempotencyKey": null,
+            "requestSchema": null
+          }
+        }
       }
     },
     "/me/auth-methods/email/change/challenges/{challengeId}/resend": {
@@ -9212,6 +9889,9 @@
         "security": [
           {
             "cookieSession": []
+          },
+          {
+            "NativeBearer": []
           }
         ],
         "responses": {
@@ -9228,7 +9908,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EmailChallenge"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EmailChallenge"
+                    },
+                    {
+                      "$ref": "#/components/schemas/NativeEmailChangeChallenge"
+                    }
+                  ]
                 }
               }
             }
@@ -9237,37 +9924,92 @@
             "$ref": "#/components/responses/Problem"
           },
           "403": {
-            "$ref": "#/components/responses/Problem"
+            "description": "Preflight problem or exact committed native refusal",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailChangeReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/Problem"
           },
           "409": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "422": {
-            "description": "Invalid email/code/returnPath",
+            "description": "Preflight problem or exact committed native refusal",
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Problem"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailChangeReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Preflight problem or exact committed native refusal",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailChangeReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
           },
           "429": {
-            "description": "Shared DB rate/attempt/cooldown limit",
-            "headers": {
-              "Retry-After": {
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
+            "description": "Preflight problem or exact committed native refusal",
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Problem"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailChangeReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -9287,7 +10029,7 @@
           {
             "name": "Origin",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -9304,7 +10046,7 @@
           {
             "name": "X-CSRF-Token",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -9317,6 +10059,16 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
           }
         ],
         "requestBody": {
@@ -9324,15 +10076,92 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {},
-                "required": []
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {},
+                    "required": []
+                  },
+                  {
+                    "$ref": "#/components/schemas/NativeEmailResendRequest"
+                  }
+                ]
               }
             }
           }
         },
-        "x-auth-challenge-protocol": "bound-single-use-v1"
+        "x-auth-challenge-protocol": "bound-single-use-v1",
+        "x-email-change-transports": {
+          "protocol": "native-email-change-v1",
+          "phase": "email_change",
+          "command": "resend",
+          "browser": {
+            "security": [
+              {
+                "cookieSession": []
+              }
+            ],
+            "requiredHeaders": [
+              "Origin",
+              "X-GB-Email-Auth",
+              "X-CSRF-Token"
+            ],
+            "requestSchema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {},
+              "required": []
+            }
+          },
+          "native": {
+            "security": [
+              {
+                "NativeBearer": []
+              }
+            ],
+            "rejectConsumerCookie": true,
+            "requiredHeaders": [
+              "Authorization",
+              "X-GB-Email-Auth",
+              "Idempotency-Key"
+            ],
+            "idempotencyKey": {
+              "required": true,
+              "minLength": 16,
+              "maxLength": 128
+            },
+            "requestSchema": {
+              "$ref": "#/components/schemas/NativeEmailResendRequest"
+            }
+          }
+        },
+        "x-email-change-terminal-receipt": {
+          "schema": {
+            "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+          },
+          "codes": {
+            "EMAIL_METHOD_CHANGED": 409,
+            "EMAIL_CURRENT_PROOF_REQUIRED": 403,
+            "EMAIL_UNCHANGED": 422,
+            "EMAIL_CODE_INVALID_OR_EXPIRED": 422,
+            "EMAIL_RATE_LIMITED": 429,
+            "EMAIL_ALREADY_LINKED": 409,
+            "RECENT_AUTH_REQUIRED": 403
+          },
+          "source": "completed-idempotency-receipt-only",
+          "binding": [
+            "operation",
+            "command",
+            "outcome",
+            "actorId",
+            "sessionId",
+            "key",
+            "expectedMethodId",
+            "challengeId/generation when resend or verify",
+            "proofChallengeId when new-address issue"
+          ]
+        }
       }
     },
     "/me/auth-methods/email/change/challenges/{challengeId}/verify": {
@@ -9345,6 +10174,9 @@
         "security": [
           {
             "cookieSession": []
+          },
+          {
+            "NativeBearer": []
           }
         ],
         "responses": {
@@ -9361,7 +10193,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EmailChangeResult"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EmailChangeResult"
+                    },
+                    {
+                      "$ref": "#/components/schemas/NativeEmailChangeReceipt"
+                    }
+                  ]
                 }
               }
             }
@@ -9370,37 +10209,92 @@
             "$ref": "#/components/responses/Problem"
           },
           "403": {
-            "$ref": "#/components/responses/Problem"
+            "description": "Preflight problem or exact committed native refusal",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailChangeReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/Problem"
           },
           "409": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "422": {
-            "description": "Invalid email/code/returnPath",
+            "description": "Preflight problem or exact committed native refusal",
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Problem"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailChangeReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Preflight problem or exact committed native refusal",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailChangeReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
           },
           "429": {
-            "description": "Shared DB rate/attempt/cooldown limit",
-            "headers": {
-              "Retry-After": {
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
+            "description": "Preflight problem or exact committed native refusal",
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Problem"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailChangeReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -9420,7 +10314,7 @@
           {
             "name": "Origin",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -9437,7 +10331,7 @@
           {
             "name": "X-CSRF-Token",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -9450,6 +10344,16 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
           }
         ],
         "requestBody": {
@@ -9457,12 +10361,86 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/EmailCodeRequest"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/EmailCodeRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/NativeEmailVerifyRequest"
+                  }
+                ]
               }
             }
           }
         },
-        "x-auth-challenge-protocol": "bound-single-use-v1"
+        "x-auth-challenge-protocol": "bound-single-use-v1",
+        "x-email-change-transports": {
+          "protocol": "native-email-change-v1",
+          "phase": "email_change",
+          "command": "verify",
+          "browser": {
+            "security": [
+              {
+                "cookieSession": []
+              }
+            ],
+            "requiredHeaders": [
+              "Origin",
+              "X-GB-Email-Auth",
+              "X-CSRF-Token"
+            ],
+            "requestSchema": {
+              "$ref": "#/components/schemas/EmailCodeRequest"
+            }
+          },
+          "native": {
+            "security": [
+              {
+                "NativeBearer": []
+              }
+            ],
+            "rejectConsumerCookie": true,
+            "requiredHeaders": [
+              "Authorization",
+              "X-GB-Email-Auth",
+              "Idempotency-Key"
+            ],
+            "idempotencyKey": {
+              "required": true,
+              "minLength": 16,
+              "maxLength": 128
+            },
+            "requestSchema": {
+              "$ref": "#/components/schemas/NativeEmailVerifyRequest"
+            }
+          }
+        },
+        "x-email-change-terminal-receipt": {
+          "schema": {
+            "$ref": "#/components/schemas/NativeEmailChangeTerminalReceipt"
+          },
+          "codes": {
+            "EMAIL_METHOD_CHANGED": 409,
+            "EMAIL_CURRENT_PROOF_REQUIRED": 403,
+            "EMAIL_UNCHANGED": 422,
+            "EMAIL_CODE_INVALID_OR_EXPIRED": 422,
+            "EMAIL_RATE_LIMITED": 429,
+            "EMAIL_ALREADY_LINKED": 409,
+            "RECENT_AUTH_REQUIRED": 403
+          },
+          "source": "completed-idempotency-receipt-only",
+          "binding": [
+            "operation",
+            "command",
+            "outcome",
+            "actorId",
+            "sessionId",
+            "key",
+            "expectedMethodId",
+            "challengeId/generation when resend or verify",
+            "proofChallengeId when new-address issue"
+          ]
+        }
       }
     },
     "/me/auth-methods/email": {
@@ -46841,6 +47819,567 @@
           "sessionId",
           "key",
           "expectedMethodId"
+        ]
+      },
+      "NativeEmailCurrentIssueRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "expectedMethodId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "expectedMethodId"
+        ]
+      },
+      "NativeEmailChangeIssueRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "expectedMethodId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 254
+          },
+          "proofChallengeId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "expectedMethodId",
+          "email",
+          "proofChallengeId"
+        ]
+      },
+      "NativeEmailCurrentChallenge": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operation": {
+            "type": "string",
+            "const": "email_change_current"
+          },
+          "expectedMethodId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "challengeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "resendAvailableAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deliveryState": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "sent",
+              "delivery_failed",
+              "consumed",
+              "expired"
+            ]
+          }
+        },
+        "required": [
+          "operation",
+          "expectedMethodId",
+          "challengeId",
+          "generation",
+          "expiresAt",
+          "resendAvailableAt",
+          "deliveryState"
+        ]
+      },
+      "NativeEmailCurrentReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operation": {
+            "type": "string",
+            "const": "email_change_current"
+          },
+          "status": {
+            "type": "string",
+            "const": "proved"
+          },
+          "expectedMethodId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "challengeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "proofChallengeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "proofExpiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "operation",
+          "status",
+          "expectedMethodId",
+          "challengeId",
+          "generation",
+          "proofChallengeId",
+          "proofExpiresAt"
+        ]
+      },
+      "NativeEmailChangeChallenge": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operation": {
+            "type": "string",
+            "const": "email_change"
+          },
+          "expectedMethodId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "challengeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "resendAvailableAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deliveryState": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "sent",
+              "delivery_failed",
+              "consumed",
+              "expired"
+            ]
+          }
+        },
+        "required": [
+          "operation",
+          "expectedMethodId",
+          "challengeId",
+          "generation",
+          "expiresAt",
+          "resendAvailableAt",
+          "deliveryState"
+        ]
+      },
+      "NativeEmailChangeReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operation": {
+            "type": "string",
+            "const": "email_change"
+          },
+          "status": {
+            "type": "string",
+            "const": "changed"
+          },
+          "expectedMethodId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "challengeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "operation",
+          "status",
+          "expectedMethodId",
+          "challengeId",
+          "generation"
+        ]
+      },
+      "NativeEmailChangeTerminalReceipt": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "email_change_current"
+              },
+              "command": {
+                "type": "string",
+                "const": "issue"
+              },
+              "outcome": {
+                "type": "string",
+                "const": "refused"
+              },
+              "actorId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              "sessionId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              "key": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{16,128}$"
+              },
+              "expectedMethodId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "recovery": {
+                "type": "string",
+                "const": "restart"
+              }
+            },
+            "required": [
+              "operation",
+              "command",
+              "outcome",
+              "actorId",
+              "sessionId",
+              "key",
+              "expectedMethodId",
+              "recovery"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "email_change_current"
+              },
+              "command": {
+                "type": "string",
+                "const": "resend"
+              },
+              "outcome": {
+                "type": "string",
+                "const": "refused"
+              },
+              "actorId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              "sessionId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              "key": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{16,128}$"
+              },
+              "expectedMethodId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "recovery": {
+                "type": "string",
+                "const": "restart"
+              },
+              "challengeId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "generation": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "operation",
+              "command",
+              "outcome",
+              "actorId",
+              "sessionId",
+              "key",
+              "expectedMethodId",
+              "recovery",
+              "challengeId",
+              "generation"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "email_change_current"
+              },
+              "command": {
+                "type": "string",
+                "const": "verify"
+              },
+              "outcome": {
+                "type": "string",
+                "const": "refused"
+              },
+              "actorId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              "sessionId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              "key": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{16,128}$"
+              },
+              "expectedMethodId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "recovery": {
+                "type": "string",
+                "enum": [
+                  "code",
+                  "restart"
+                ]
+              },
+              "challengeId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "generation": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "operation",
+              "command",
+              "outcome",
+              "actorId",
+              "sessionId",
+              "key",
+              "expectedMethodId",
+              "recovery",
+              "challengeId",
+              "generation"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "email_change"
+              },
+              "command": {
+                "type": "string",
+                "const": "issue"
+              },
+              "outcome": {
+                "type": "string",
+                "const": "refused"
+              },
+              "actorId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              "sessionId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              "key": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{16,128}$"
+              },
+              "expectedMethodId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "recovery": {
+                "type": "string",
+                "const": "restart"
+              },
+              "proofChallengeId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "operation",
+              "command",
+              "outcome",
+              "actorId",
+              "sessionId",
+              "key",
+              "expectedMethodId",
+              "recovery",
+              "proofChallengeId"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "email_change"
+              },
+              "command": {
+                "type": "string",
+                "const": "resend"
+              },
+              "outcome": {
+                "type": "string",
+                "const": "refused"
+              },
+              "actorId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              "sessionId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              "key": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{16,128}$"
+              },
+              "expectedMethodId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "recovery": {
+                "type": "string",
+                "const": "restart"
+              },
+              "challengeId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "generation": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "operation",
+              "command",
+              "outcome",
+              "actorId",
+              "sessionId",
+              "key",
+              "expectedMethodId",
+              "recovery",
+              "challengeId",
+              "generation"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "email_change"
+              },
+              "command": {
+                "type": "string",
+                "const": "verify"
+              },
+              "outcome": {
+                "type": "string",
+                "const": "refused"
+              },
+              "actorId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              "sessionId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              "key": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{16,128}$"
+              },
+              "expectedMethodId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "recovery": {
+                "type": "string",
+                "enum": [
+                  "code",
+                  "restart"
+                ]
+              },
+              "challengeId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "generation": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "operation",
+              "command",
+              "outcome",
+              "actorId",
+              "sessionId",
+              "key",
+              "expectedMethodId",
+              "recovery",
+              "challengeId",
+              "generation"
+            ]
+          }
         ]
       }
     }

@@ -1,3 +1,11 @@
+## #522 · native104 email CHANGE · SOURCE ONLY / PARTIAL · 2026-12-10
+
+Android source `versionCode: 104` prepares the native current-mailbox plus new-mailbox CHANGE flow already implemented in canonical source `562b08a7cdb8ce0ff2ff30278b01200f00ba82a8`. Final replacement requires a separate explicit confirmation in the same original account/session.
+
+This metadata checkpoint changes only the Android counter and its owning fixture expectations. Reviewed auth/API/protocol/migration behavior, UNKNOWN receipt recovery, original15-minute freshness and last-usable login rules retain their source scope; source QA evidence must remain bound to its exact candidate.
+
+Product CI/DEV104, APK104, device behavior and real mailbox delivery are not claimed. Full native parity and iOS AASA/signing/binary/device acceptance remain mandatory. Historical checkpoints and FAILs below retain their original scope.
+
 ## #522 · native103 email REMOVE · SOURCE ONLY / PARTIAL · 2026-12-10
 
 Android source `versionCode: 103` prepares the reviewed current-account email REMOVE slice on accepted DEV102. Profile asks for a separate explicit confirmation bound to the exact current method.
