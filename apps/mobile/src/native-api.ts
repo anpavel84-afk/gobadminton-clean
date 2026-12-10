@@ -79,7 +79,7 @@ import { PlayersError, parsePlayer, parsePlayerPage, playerQuery } from './playe
 import type { PlayerFilters } from './players.ts';
 import { ParticipationError, parseCursorPage, parseAuthenticatedGame, parseManagedGame, parseParticipation } from './participation.ts';
 import { NATIVE_CLIENT_ID, NATIVE_ORIGIN, NativeAuthError, NativeReauthError, parseMethods } from './native-auth-protocol.ts';
-import type { NativeExchangeRequest, NativeTransactionRequest, NativeReauthTransactionRequest, NativeReauthExchangeRequest, NativeDetachRequest } from '@gobadminton/contracts/native-auth';
+import type { NativeExchangeRequest, NativeTransactionRequest, NativeReauthTransactionRequest, NativeReauthExchangeRequest, NativeDetachRequest, NativeAttachTransactionRequest, NativeAttachExchangeRequest, NativeAttachRequest } from '@gobadminton/contracts/native-auth';
 
 export function createNativeApi(fetcher: typeof fetch = fetch) {
   // Deliberately closed route surface: never forward caller URLs, cookies, Origin or browser bridge commands.
@@ -97,7 +97,7 @@ export function createNativeApi(fetcher: typeof fetch = fetch) {
         let code='';try {const row=await response.json();if(typeof row?.code==='string' && /^[A-Z_]{1,80}$/.test(row.code)) code=row.code;}catch { /* No private errors retained. */ }
         if (response.status===401) {
           // This exact exchange refusal expires the handoff, not the original native session.
-          if (method==='POST' && path==='/auth/native/reauth/exchange' && code==='INVALID_NATIVE_GRANT') throw new NativeReauthError('refused',code);
+          if (method==='POST' && (path==='/auth/native/reauth/exchange' || path==='/auth/native/attach/exchange') && code==='INVALID_NATIVE_GRANT') throw new NativeReauthError('refused',code);
           throw new NativeAuthError('authority');
         }
         throw new NativeReauthError([400,403,404,409,422,429].includes(response.status) && code!=='COMMAND_IN_PROGRESS'?'refused':'network',code);
@@ -1144,6 +1144,10 @@ export function createNativeApi(fetcher: typeof fetch = fetch) {
     me: (access: string) => request('/me', 'GET', undefined, access),
     sessions: (access: string) => request('/me/sessions', 'GET', undefined, access),
     ownAuthMethods: (access: string) => request('/me/auth-methods', 'GET', undefined, access),
+    attachTransaction: (access:string,body:NativeAttachTransactionRequest) => reauthRequest('/auth/native/attach/transactions',access,body),
+    attachExchange: (access:string,body:NativeAttachExchangeRequest) => reauthRequest('/auth/native/attach/exchange',access,body),
+    attachAuthMethod: (access:string,body:NativeAttachRequest,key:string) => reauthRequest('/auth/native/attach/commit',access,body,key),
+    cancelAttach: (access:string,transactionId:string) => reauthRequest('/auth/native/attach/cancel',access,{transactionId}),
     reauthTransaction: (access:string,body:NativeReauthTransactionRequest) => reauthRequest('/auth/native/reauth/transactions',access,body),
     reauthExchange: (access:string,body:NativeReauthExchangeRequest) => reauthRequest('/auth/native/reauth/exchange',access,body),
     detachAuthMethod: (access:string,body:NativeDetachRequest,key:string) => reauthRequest('/auth/native/reauth/detach',access,body,key),

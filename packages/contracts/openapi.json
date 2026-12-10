@@ -28311,6 +28311,406 @@
         "x-native-credentials": "reject-authorization; no-consumer-login-required",
         "x-native-browser-binding": "require-match"
       }
+    },
+    "/auth/native/attach/transactions": {
+      "post": {
+        "operationId": "nativeAttachCreate",
+        "tags": [
+          "Identity"
+        ],
+        "summary": "Native same-account OAuth attach create",
+        "description": "Active original native actor/session/client; original authenticated_at strictly within15minutes for new writes, refresh never renews recency. Browser callback stages only a sealed minimum verified identity; separate explicit native commit. No email merge/account creation/profile sync/login. Handoff60seconds; proof<=min(verified+600seconds,originalauth+900seconds). Cancellation and exact own immutable receipt replay allow active owner after recency expires; replay never reapplies. No automatic replay. No-store.",
+        "security": [
+          {
+            "NativeBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; Cache-Control: no-store; Referrer-Policy: no-referrer",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeTransactionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded request or unregistered tuple"
+          },
+          "401": {
+            "description": "Invalid, expired, consumed credential or replay; refresh replay durably revokes family"
+          },
+          "403": {
+            "description": "Origin, CSRF, browser binding or credentials conflict"
+          },
+          "404": {
+            "description": "Native authentication disabled"
+          },
+          "409": {
+            "description": "Flow already completed"
+          },
+          "429": {
+            "description": "Persisted rate budget exceeded"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NativeAttachTransactionRequest"
+              }
+            }
+          }
+        },
+        "x-native-auth-protocol": "native-operation-bound-attach-v1",
+        "x-native-credentials": "native-bearer-only; reject-consumer-cookie"
+      }
+    },
+    "/auth/native/attach/exchange": {
+      "post": {
+        "operationId": "nativeAttachExchange",
+        "tags": [
+          "Identity"
+        ],
+        "summary": "Native same-account OAuth attach exchange",
+        "description": "Active original native actor/session/client; original authenticated_at strictly within15minutes for new writes, refresh never renews recency. Browser callback stages only a sealed minimum verified identity; separate explicit native commit. No email merge/account creation/profile sync/login. Handoff60seconds; proof<=min(verified+600seconds,originalauth+900seconds). Cancellation and exact own immutable receipt replay allow active owner after recency expires; replay never reapplies. No automatic replay. No-store.",
+        "security": [
+          {
+            "NativeBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; Cache-Control: no-store; Referrer-Policy: no-referrer",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeAttachProof"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded request or unregistered tuple"
+          },
+          "401": {
+            "description": "Invalid, expired, consumed credential or replay; refresh replay durably revokes family"
+          },
+          "403": {
+            "description": "Origin, CSRF, browser binding or credentials conflict"
+          },
+          "404": {
+            "description": "Native authentication disabled"
+          },
+          "409": {
+            "description": "Flow already completed"
+          },
+          "429": {
+            "description": "Persisted rate budget exceeded"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NativeAttachExchangeRequest"
+              }
+            }
+          }
+        },
+        "x-native-auth-protocol": "native-operation-bound-attach-v1",
+        "x-native-credentials": "native-bearer-only; reject-consumer-cookie"
+      }
+    },
+    "/auth/native/attach/commit": {
+      "post": {
+        "operationId": "nativeAttachCommit",
+        "tags": [
+          "Identity"
+        ],
+        "summary": "Native same-account OAuth attach commit",
+        "description": "Active original native actor/session/client; original authenticated_at strictly within15minutes for new writes, refresh never renews recency. Browser callback stages only a sealed minimum verified identity; separate explicit native commit. No email merge/account creation/profile sync/login. Handoff60seconds; proof<=min(verified+600seconds,originalauth+900seconds). Cancellation and exact own immutable receipt replay allow active owner after recency expires; replay never reapplies. No automatic replay. No-store.",
+        "security": [
+          {
+            "NativeBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; Cache-Control: no-store; Referrer-Policy: no-referrer",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeAttachReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded request or unregistered tuple"
+          },
+          "401": {
+            "description": "Invalid, expired, consumed credential or replay; refresh replay durably revokes family"
+          },
+          "403": {
+            "description": "Origin, CSRF, browser binding or credentials conflict"
+          },
+          "404": {
+            "description": "Native authentication disabled"
+          },
+          "409": {
+            "description": "Flow already completed"
+          },
+          "429": {
+            "description": "Persisted rate budget exceeded"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NativeAttachRequest"
+              }
+            }
+          }
+        },
+        "x-native-auth-protocol": "native-operation-bound-attach-v1",
+        "x-native-credentials": "native-bearer-only; reject-consumer-cookie",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ]
+      }
+    },
+    "/auth/native/attach/cancel": {
+      "post": {
+        "operationId": "nativeAttachCancel",
+        "tags": [
+          "Identity"
+        ],
+        "summary": "Native same-account OAuth attach cancel",
+        "description": "Active original native actor/session/client; original authenticated_at strictly within15minutes for new writes, refresh never renews recency. Browser callback stages only a sealed minimum verified identity; separate explicit native commit. No email merge/account creation/profile sync/login. Handoff60seconds; proof<=min(verified+600seconds,originalauth+900seconds). Cancellation and exact own immutable receipt replay allow active owner after recency expires; replay never reapplies. No automatic replay. No-store.",
+        "security": [
+          {
+            "NativeBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; Cache-Control: no-store; Referrer-Policy: no-referrer",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded request or unregistered tuple"
+          },
+          "401": {
+            "description": "Invalid, expired, consumed credential or replay; refresh replay durably revokes family"
+          },
+          "403": {
+            "description": "Origin, CSRF, browser binding or credentials conflict"
+          },
+          "404": {
+            "description": "Native authentication disabled"
+          },
+          "409": {
+            "description": "Flow already completed"
+          },
+          "429": {
+            "description": "Persisted rate budget exceeded"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "transactionId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43}$"
+                  }
+                },
+                "required": [
+                  "transactionId"
+                ]
+              }
+            }
+          }
+        },
+        "x-native-auth-protocol": "native-operation-bound-attach-v1",
+        "x-native-credentials": "native-bearer-only; reject-consumer-cookie"
+      }
+    },
+    "/auth/native/transactions/{transactionId}/attach-start": {
+      "post": {
+        "operationId": "nativeAttachStart",
+        "tags": [
+          "Identity"
+        ],
+        "summary": "Bound browser verification for native same-account attach",
+        "description": "Exact native binding cookie/Origin/JSON/X-Native-Auth; no bearer/ambient login authority. Requested provider from native_attach transaction. Active original native authority and database-clock15minute recent authentication. Callback stages only and cannot reach ordinary login or attach mutation.",
+        "security": [
+          {
+            "NativeBindingCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; Cache-Control: no-store; Referrer-Policy: no-referrer",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "authorizationUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    }
+                  },
+                  "required": [
+                    "authorizationUrl"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded request or unregistered tuple"
+          },
+          "401": {
+            "description": "Invalid, expired, consumed credential or replay; refresh replay durably revokes family"
+          },
+          "403": {
+            "description": "Origin, CSRF, browser binding or credentials conflict"
+          },
+          "404": {
+            "description": "Native authentication disabled"
+          },
+          "409": {
+            "description": "Flow already completed"
+          },
+          "429": {
+            "description": "Persisted rate budget exceeded"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "transactionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{43}$"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Native-Auth",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "1"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Exact allowed consumer web Origin; validated by native browser bridge."
+          }
+        ],
+        "x-native-auth-protocol": "native-pkce-bound-single-use-v1",
+        "x-native-credentials": "reject-authorization; no-consumer-login-required",
+        "x-native-browser-binding": "require-match"
+      }
     }
   },
   "components": {
@@ -45575,7 +45975,205 @@
               "purpose",
               "provider"
             ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "ok": {
+                "const": true,
+                "type": "boolean"
+              },
+              "purpose": {
+                "type": "string",
+                "const": "native_attach"
+              },
+              "provider": {
+                "type": "string",
+                "enum": [
+                  "vk",
+                  "yandex"
+                ]
+              }
+            },
+            "required": [
+              "ok",
+              "purpose",
+              "provider"
+            ]
           }
+        ]
+      },
+      "NativeAttachTransactionRequest": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,80}$"
+          },
+          "redirectUri": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 512
+          },
+          "codeChallenge": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          },
+          "codeChallengeMethod": {
+            "const": "S256",
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{16,128}$"
+          },
+          "operation": {
+            "type": "string",
+            "const": "oauth_attach"
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "vk",
+              "yandex"
+            ]
+          }
+        },
+        "required": [
+          "clientId",
+          "redirectUri",
+          "codeChallenge",
+          "codeChallengeMethod",
+          "state",
+          "operation",
+          "provider"
+        ],
+        "additionalProperties": false
+      },
+      "NativeAttachExchangeRequest": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,80}$"
+          },
+          "redirectUri": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 512
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          },
+          "verifier": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._~-]{43,128}$"
+          },
+          "transactionId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          }
+        },
+        "required": [
+          "clientId",
+          "redirectUri",
+          "code",
+          "verifier",
+          "transactionId"
+        ],
+        "additionalProperties": false
+      },
+      "NativeAttachProof": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "transactionId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          },
+          "operation": {
+            "type": "string",
+            "const": "oauth_attach"
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "vk",
+              "yandex"
+            ]
+          },
+          "proof": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "writeOnly": false
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "transactionId",
+          "operation",
+          "provider",
+          "proof",
+          "expiresAt"
+        ]
+      },
+      "NativeAttachRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "transactionId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          },
+          "proof": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          }
+        },
+        "required": [
+          "transactionId",
+          "proof"
+        ]
+      },
+      "NativeAttachReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "transactionId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          },
+          "operation": {
+            "type": "string",
+            "const": "oauth_attach"
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "vk",
+              "yandex"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "const": "linked"
+          },
+          "linkedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "transactionId",
+          "operation",
+          "provider",
+          "status",
+          "linkedAt"
         ]
       }
     }

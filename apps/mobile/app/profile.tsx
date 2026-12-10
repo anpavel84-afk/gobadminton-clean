@@ -65,13 +65,13 @@ export default function Profile() {
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const settingsY = useRef(0);
   const scrollSettingsOnLayout = useRef(false);
-  const { loadAuthMethods, retireAuthMethods, cancelDetach } = auth;
-  useFocusEffect(useCallback(() => () => { void cancelDetach(); }, [cancelDetach]));
+  const { loadAuthMethods, retireAuthMethods, cancelDetach, cancelAttach, loadAttachMethods } = auth;
+  useFocusEffect(useCallback(() => () => { void cancelDetach(); void cancelAttach?.(); }, [cancelDetach,cancelAttach]));
   useFocusEffect(useCallback(() => {
     if (!settingsOpen || auth.status !== 'authenticated') { retireAuthMethods(); return; }
-    void loadAuthMethods();
+    void loadAuthMethods().then(() => loadAttachMethods?.());
     return retireAuthMethods;
-  }, [settingsOpen, auth.status, auth.me?.id, auth.me?.session.id, loadAuthMethods, retireAuthMethods]));
+  }, [settingsOpen, auth.status, auth.me?.id, auth.me?.session.id, loadAuthMethods, retireAuthMethods, loadAttachMethods]));
   async function act(work: () => Promise<void>) {
     if (locked.current) return;
     locked.current = true; setBusy(true);
@@ -81,7 +81,7 @@ export default function Profile() {
     setSettingsOpen(open => {
       const next = !open;
       if (next) scrollSettingsOnLayout.current = true;
-      else void cancelDetach();
+      else {void cancelDetach();void cancelAttach?.();}
       return next;
     });
   }
@@ -171,7 +171,16 @@ export default function Profile() {
             {auth.detach.status==='done' && <Label accessibilityLiveRegion="polite">Операция отключения выполнена.</Label>}
             {['confirm','browser','ready','error'].includes(auth.detach.status) && <TextButton title="Отменить отключение" onPress={() => void auth.cancelDetach()} />}
             {auth.authMethods.status==='ready' && auth.authMethods.items.length<2 && <Label style={{color:colors.secondary}}>Нельзя отключить последний способ входа.</Label>}
-            <Label style={{ color: colors.secondary }}>Подключить способ входа или изменить email можно в веб-версии.</Label>
+            {auth.attachProviders?.map(provider => ['idle','done','error'].includes(auth.attach.status) && ['idle','done'].includes(auth.detach.status) && <TextButton key={provider} title={`Подключить ${providerLabel(provider)}`} onPress={() => auth.chooseAttach(provider)} />)}
+            {auth.attach?.status==='confirm' && <View style={{gap:8}}><Label>Подключить {providerLabel(auth.attach.provider!)} к текущему аккаунту? Подтвердите выбранную внешнюю учётную запись в браузере.</Label><TextButton title={`Продолжить через ${providerLabel(auth.attach.provider!)}`} onPress={() => void auth.startAttachBrowser()} /></View>}
+            {auth.attach?.status==='browser' && <Label accessibilityLiveRegion="polite">Подтвердите учётную запись в браузере. Подключение ещё не выполнено.</Label>}
+            {auth.attach?.status==='ready' && <View style={{gap:8}}><Label>Учётная запись подтверждена. Подключить её к текущему аккаунту сейчас?</Label><TextButton title="Да, подключить способ входа" onPress={() => void auth.confirmAttach()} /></View>}
+            {auth.attach?.status==='sending' && <Label accessibilityLiveRegion="polite">Проверяем результат подключения…</Label>}
+            {auth.attach?.status==='unknown' && <View style={{gap:8}}><Label accessibilityRole="alert">Результат не подтверждён. Список способов входа не подтверждает результат этой операции.</Label><TextButton title="Повторить ту же операцию подключения" onPress={() => void auth.confirmAttach()} /></View>}
+            {auth.attach?.status==='error' && <Label accessibilityRole="alert">{auth.attach.code==='RECENT_AUTH_REQUIRED'?'Для подключения нужен недавний вход. Отмените подключение, затем самостоятельно выйдите и войдите в этот аккаунт заново. Текущий вход сохранён.':'Не удалось подключить способ входа. Начните заново; текущий аккаунт сохранён.'}</Label>}
+            {auth.attach?.status==='done' && <Label accessibilityLiveRegion="polite">Способ входа подключён.</Label>}
+            {auth.attach && ['confirm','browser','ready','error'].includes(auth.attach.status) && <TextButton title="Отменить подключение" onPress={() => void auth.cancelAttach()} />}
+            <Label style={{ color: colors.secondary }}>Добавить, изменить или отключить email пока можно в веб-версии.</Label>
           </View>
           <View style={styles.card}>
             <Label accessibilityRole="header" style={styles.subtitle}>Сессии</Label>

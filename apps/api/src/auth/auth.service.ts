@@ -182,6 +182,21 @@ export class AuthService {
       };
     }
 
+    if (transaction.purpose === "native_attach") {
+      clearAuthBindingCookie(reply,this.env);
+      try {
+        if (!this.nativeAuth) throw unauthorized("ATTACH_UNAVAILABLE");
+        const adapter=this.providers.getConfiguredOrThrow(providerKey);
+        const deviceId=nonemptyQueryValue(query.device_id);
+        if (providerKey==="vk" && !deviceId) throw badRequest("INVALID_CALLBACK","Подтверждение не удалось");
+        const tokens=await adapter.exchangeCode({code:query.code,codeVerifier:transaction.pkceVerifier,redirectUri:transaction.redirectUri,state:query.state,...(deviceId?{deviceId}:{})});
+        const identity=await adapter.fetchVerifiedIdentity(tokens);
+        return await this.nativeAuth.finishAttach(transaction,identity,request);
+      } catch {
+        // A management failure never reaches ordinary login/account creation.
+        return {redirectTo:buildAuthErrorRedirect(this.env.PUBLIC_WEB_ORIGIN,"/profile","ATTACH_FAILED")};
+      }
+    }
     if (transaction.purpose === "native_reauth") {
       clearAuthBindingCookie(reply,this.env);
       try {

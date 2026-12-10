@@ -53,3 +53,27 @@ it('unknown purpose/provider fails closed and management start refuses an untrus
   render(<NativeAuthBridge transactionId={transactionId}/>);fireEvent.click(await screen.findByText('Подтвердить учётную запись'));await screen.findByRole('alert');
   expect(screen.queryByText('Проверить снова')).toBeNull();expect(wire.me).not.toHaveBeenCalled();
 });
+
+it('native attach stages selected-provider confirmation without ambient account/login and starts once',async()=>{
+  for(const provider of ['vk','yandex']) {
+    wire.command.mockResolvedValue({ok:true,data:{purpose:'native_attach',provider}});
+    const view=render(<NativeAuthBridge transactionId={transactionId}/>);
+    await screen.findByText('Подключение способа входа');
+    expect(screen.getByText(/Подключение произойдёт только после отдельного подтверждения в приложении/)).toBeTruthy();
+    expect(wire.me).not.toHaveBeenCalled();expect(screen.queryByText('Войти')).toBeNull();
+    expect(screen.queryByText('Вернуться в приложение')).toBeNull();
+    wire.command.mockImplementation(()=>new Promise(()=>{}));
+    fireEvent.click(screen.getByText('Подтвердить учётную запись'));fireEvent.click(screen.getByText('Подтвердить учётную запись'));
+    expect(wire.command.mock.calls.filter(c=>c[1]==='attach-start')).toEqual([[transactionId,'attach-start']]);
+    expect(wire.command.mock.calls.some(c=>c[1]==='complete'||c[1]==='reauth-start')).toBe(false);
+    view.unmount();vi.clearAllMocks();
+  }
+});
+it('native attach refuses unknown provider and untrusted authorization URL without ordinary login recovery',async()=>{
+  wire.command.mockResolvedValue({ok:true,data:{purpose:'native_attach',provider:'apple'}});
+  const view=render(<NativeAuthBridge transactionId={transactionId}/>);await screen.findByRole('alert');expect(wire.me).not.toHaveBeenCalled();view.unmount();
+  wire.command.mockResolvedValueOnce({ok:true,data:{purpose:'native_attach',provider:'vk'}}).mockResolvedValue({ok:true,data:{authorizationUrl:'https://evil.test/private'}});
+  render(<NativeAuthBridge transactionId={transactionId}/>);fireEvent.click(await screen.findByText('Подтвердить учётную запись'));await screen.findByRole('alert');
+  expect(screen.queryByText('Проверить снова')).toBeNull();expect(wire.me).not.toHaveBeenCalled();
+  expect(wire.command.mock.calls.some(c=>c[1]==='complete')).toBe(false);
+});

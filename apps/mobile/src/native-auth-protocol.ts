@@ -1,4 +1,4 @@
-import type { NativeCredentials, NativeMe, NativeTransactionResponse, NativeReauthProof, NativeDetachReceipt } from '@gobadminton/contracts/native-auth';
+import type { NativeCredentials, NativeMe, NativeTransactionResponse, NativeReauthProof, NativeDetachReceipt, NativeAttachProof, NativeAttachReceipt } from '@gobadminton/contracts/native-auth';
 
 export const NATIVE_CLIENT_ID = 'gobadminton-native-dev';
 export const NATIVE_REDIRECT = 'https://dev.gobadminton.ru/auth/native/callback';
@@ -161,6 +161,7 @@ export type SecureEnvelope = {
   version: 1; generation: string; returnPath: string | null;
   session?: SecureSession; pending?: PendingLogin; unclaimedPublicRoleGoal?: UnclaimedPublicRoleGoal;
   nativeDetach?: NativeDetachPacket;
+  nativeAttach?: NativeAttachPacket;
 };
 function parseUnclaimedPublicRoleGoal(
   value: unknown, returnPath: string | null, generation: string, session: SecureSession, now: number,
@@ -199,6 +200,8 @@ export function parseSecureEnvelope(raw: string | null, now: number): SecureEnve
         );
         if (unclaimed) envelope.unclaimedPublicRoleGoal = unclaimed;
         if (row.nativeDetach!==undefined) envelope.nativeDetach=parseNativeDetachPacket(row.nativeDetach,envelope.session);
+        if (row.nativeAttach!==undefined) envelope.nativeAttach=parseNativeAttachPacket(row.nativeAttach,envelope.session);
+        if (envelope.nativeAttach && envelope.nativeDetach) throw new NativeAuthError('storage');
       }
     }
     if (row.pending !== undefined) {
@@ -313,4 +316,24 @@ export function parseDetachReceipt(value:unknown,packet:NativeDetachPacket):Nati
   const row=record(value);
   if(row.transactionId!==packet.transactionId || row.provider!==packet.provider || row.operation!=='oauth_detach' || row.status!=='detached' || !timestamp(row.detachedAt)) throw new NativeAuthError('invalid');
   return {transactionId:packet.transactionId,provider:packet.provider,operation:'oauth_detach',status:'detached',detachedAt:row.detachedAt};
+}
+
+/** Only this frozen packet may be retained, inside the existing SecureStore owner, for UNKNOWN. */
+export type NativeAttachPacket = {
+  actorId:string;sessionId:string;transactionId:string;provider:'vk'|'yandex';proof:string;expiresAt:string;key:string;
+};
+export function parseAttachProof(value:unknown,now:number,transactionId:string,provider:'vk'|'yandex'):NativeAttachProof {
+  const row=record(value);
+  if(row.transactionId!==transactionId || row.provider!==provider || row.operation!=='oauth_attach' || typeof row.proof!=='string' || !opaque.test(row.proof) || !timestamp(row.expiresAt) || Date.parse(row.expiresAt)<=now || Date.parse(row.expiresAt)>now+600_000) throw new NativeAuthError('invalid');
+  return {transactionId,provider,operation:'oauth_attach',proof:row.proof,expiresAt:row.expiresAt};
+}
+export function parseNativeAttachPacket(value:unknown,session:SecureSession):NativeAttachPacket {
+  const row=record(value);
+  if(row.actorId!==session.actorId || row.sessionId!==session.sessionId || typeof row.transactionId!=='string' || !opaque.test(row.transactionId) || !['vk','yandex'].includes(String(row.provider)) || typeof row.proof!=='string' || !opaque.test(row.proof) || typeof row.key!=='string' || !opaque.test(row.key) || !timestamp(row.expiresAt)) throw new NativeAuthError('storage');
+  return {actorId:session.actorId,sessionId:session.sessionId,transactionId:row.transactionId,provider:row.provider as 'vk'|'yandex',proof:row.proof,expiresAt:row.expiresAt,key:row.key};
+}
+export function parseAttachReceipt(value:unknown,packet:NativeAttachPacket):NativeAttachReceipt {
+  const row=record(value);
+  if(row.transactionId!==packet.transactionId || row.provider!==packet.provider || row.operation!=='oauth_attach' || row.status!=='linked' || !timestamp(row.linkedAt)) throw new NativeAuthError('invalid');
+  return {transactionId:packet.transactionId,provider:packet.provider,operation:'oauth_attach',status:'linked',linkedAt:row.linkedAt};
 }

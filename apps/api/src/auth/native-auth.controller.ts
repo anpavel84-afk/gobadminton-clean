@@ -42,6 +42,16 @@ export class NativeAuthController {
   async detach(@Body() body:unknown,@Req() request:FastifyRequest) { await this.check(request,"reauth-detach");this.reauthDevice(request);return this.auth.detach(body,request); }
   @Post("reauth/cancel") @HttpCode(200) @Header("Cache-Control", "no-store") @Header("Referrer-Policy", "no-referrer")
   async cancelReauth(@Body() body:unknown,@Req() request:FastifyRequest) { await this.check(request,"reauth-cancel");this.reauthDevice(request);return this.auth.cancelReauth(body,request); }
+  @Post("attach/transactions") @HttpCode(200) @Header("Cache-Control", "no-store") @Header("Referrer-Policy", "no-referrer")
+  async createAttach(@Body() body:unknown,@Req() request:FastifyRequest) { await this.check(request,"attach-create");this.reauthDevice(request);return this.auth.createAttach(body,request); }
+  @Post("transactions/:id/attach-start") @HttpCode(200) @Header("Cache-Control", "no-store") @Header("Referrer-Policy", "no-referrer")
+  async startAttach(@Param("id") id:string,@Req() request:FastifyRequest,@Res({passthrough:true}) reply:FastifyReply) { await this.check(request,"attach-start",id);return this.auth.startAttach(id,request,reply); }
+  @Post("attach/exchange") @HttpCode(200) @Header("Cache-Control", "no-store") @Header("Referrer-Policy", "no-referrer")
+  async exchangeAttach(@Body() body:unknown,@Req() request:FastifyRequest) { await this.check(request,"attach-exchange");this.reauthDevice(request);return this.auth.exchangeAttach(body,request); }
+  @Post("attach/commit") @HttpCode(200) @Header("Cache-Control", "no-store") @Header("Referrer-Policy", "no-referrer")
+  async commitAttach(@Body() body:unknown,@Req() request:FastifyRequest) { await this.check(request,"attach-commit");this.reauthDevice(request);return this.auth.commitAttach(body,request); }
+  @Post("attach/cancel") @HttpCode(200) @Header("Cache-Control", "no-store") @Header("Referrer-Policy", "no-referrer")
+  async cancelAttach(@Body() body:unknown,@Req() request:FastifyRequest) { await this.check(request,"attach-cancel");this.reauthDevice(request);return this.auth.cancelAttach(body,request); }
   @Post("refresh") @HttpCode(200) @Header("Cache-Control", "no-store") @Header("Referrer-Policy", "no-referrer")
   async refresh(@Body() body:unknown,@Req() request:FastifyRequest) { await this.check(request,"refresh");this.device(request);return this.auth.refresh(body); }
   @Post("logout") @HttpCode(200) @Header("Cache-Control", "no-store") @Header("Referrer-Policy", "no-referrer")

@@ -7,7 +7,7 @@ import {
   ensureDefaultSocialProfile,
 } from "../profiles/social-profile-defaults";
 import { lockAuthActor, usableAuthMethodCount } from "./auth-method.service";
-import { conflict } from "./problem";
+import { conflict, forbidden, unauthorized } from "./problem";
 import type { VerifiedIdentity } from "./providers/types";
 
 export type UserRecord = {
@@ -375,6 +375,24 @@ export class IdentityService {
     const removed = await client.query(`DELETE FROM external_identities WHERE id=$1 AND user_id=$2
       AND provider_key=$3 AND created_at=$4::timestamptz RETURNING id`,[input.identityId,input.userId,input.provider,input.createdAt]);
     if (removed.rowCount!==1) throw conflict("REAUTH_TARGET_CHANGED", "Способ входа изменился; начните заново");
+  }
+
+  /** Caller owns User -> Session locks and the proof/receipt transaction. Never sync provider metadata. */
+  async linkNativeIdentityInTransaction(client:PoolClient,input:{authority:"native_attach";userId:string;sessionId:string;identity:VerifiedIdentity;proofExpiresAt:Date}):Promise<void> {
+    if(input.authority!=="native_attach") throw unauthorized();
+    const {userId,sessionId,identity}=input;
+    await client.query("SELECT id FROM external_identities WHERE user_id=$1 FOR UPDATE",[userId]);
+    const owner=await client.query<{user_id:string}>("SELECT user_id FROM external_identities WHERE issuer_namespace=$1 AND subject=$2 FOR UPDATE",[identity.issuerNamespace,identity.subject]);
+    if(owner.rows[0]?.user_id && owner.rows[0].user_id!==userId) throw conflict("IDENTITY_COLLISION","Эта учётная запись уже подключена к другому аккаунту");
+    if(owner.rowCount || (await client.query("SELECT id FROM external_identities WHERE user_id=$1 AND provider_key=$2",[userId,identity.provider])).rowCount) throw conflict("PROVIDER_ALREADY_LINKED","Способ входа уже подключён");
+    // Recheck the database clock AFTER identity locks, immediately before the insertion.
+    const session=await client.query<{fresh:boolean;proof_live:boolean}>(`SELECT authenticated_at>clock_timestamp()-interval '15 minutes' AS fresh, clock_timestamp()<$3::timestamptz AS proof_live
+      FROM app_sessions WHERE id=$1 AND user_id=$2 AND audience='consumer_native' AND revoked_at IS NULL AND expires_at>clock_timestamp()`,[sessionId,userId,input.proofExpiresAt]);
+    if(!session.rows[0]) throw unauthorized();
+    if(!session.rows[0].fresh) throw forbidden("RECENT_AUTH_REQUIRED","Для подключения нужен недавний вход");
+    if(!session.rows[0].proof_live) throw conflict("ATTACH_PROOF_EXPIRED","Подтверждение истекло");
+    try {await client.query("INSERT INTO external_identities(user_id,provider_key,issuer_namespace,subject) VALUES($1,$2,$3,$4)",[userId,identity.provider,identity.issuerNamespace,identity.subject]);}
+    catch(error) {if((error as {code?:string}).code==="23505") throw conflict("IDENTITY_COLLISION","Учётная запись уже подключена");throw error;}
   }
 
   /** Test helper: attempt to attach an identity that already belongs to another user. */

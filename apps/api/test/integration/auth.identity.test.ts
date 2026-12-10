@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildTestCoreModule } from "./test-core.module";
 import { uniqueSuffix } from "./unique";
 import { AuthTransactionService } from "../../src/auth/auth-transaction.service";
+import { SessionService } from "../../src/auth/session.service";
 import { IdentityService } from "../../src/auth/identity.service";
 import { AuthModule } from "../../src/auth/auth.module";
 import { AUTH_BINDING_COOKIE, SESSION_COOKIE } from "../../src/auth/constants";
@@ -360,4 +361,20 @@ describeIntegration("F-02 identity/session integration", () => {
     expect(providers.statusCode).toBe(200);
     expect(providers.json()).toEqual({ providers: ["vk", "yandex"] });
   });
+  it("#522 failed native attach and unknown purposes never fall through into browser login", async () => {
+    const transactions=app.get(AuthTransactionService);
+    const resolve=vi.spyOn(app.get(IdentityService),"resolveOrCreateUser");
+    const issue=vi.spyOn(app.get(SessionService),"createConsumerSession");
+    try {
+      for(const purpose of ["native_attach","future-purpose"]) {
+        vi.spyOn(transactions,"consume").mockResolvedValueOnce({purpose,providerKey:"vk",pkceVerifier:"fixture",redirectUri:"http://127.0.0.1:3000/v1/auth/vk/callback",returnPath:"/account"} as Awaited<ReturnType<AuthTransactionService["consume"]>>);
+        const response=await app.inject({method:"GET",url:"/v1/auth/vk/callback?code=fake&state=fake&device_id=fake",cookies:{[AUTH_BINDING_COOKIE]:"fake-binding"}});
+        expect(response.statusCode).toBe(302);
+        expect(String(response.headers.location)).toContain(purpose==="native_attach"?"authError=ATTACH_FAILED":"authError=INVALID_AUTH_PURPOSE");
+        expect(parseSetCookie(response.headers["set-cookie"])[SESSION_COOKIE]).toBeUndefined();
+        expect(resolve).not.toHaveBeenCalled();expect(issue).not.toHaveBeenCalled();
+      }
+    } finally {vi.restoreAllMocks();}
+  });
+
 });

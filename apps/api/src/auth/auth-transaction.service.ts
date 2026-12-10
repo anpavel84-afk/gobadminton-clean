@@ -13,7 +13,7 @@ import {
 } from "./crypto";
 import { badRequest, conflict } from "./problem";
 
-export type AuthTransactionPurpose = "login" | "link" | "native_reauth";
+export type AuthTransactionPurpose = "login" | "link" | "native_reauth" | "native_attach";
 
 export type AuthTransactionRecord = {
   id: string;
@@ -47,7 +47,7 @@ export class AuthTransactionService {
     nativeTransactionHash?: string;
   }): Promise<{ state: string; codeChallenge: string; expiresAt: Date }> {
     const purpose: AuthTransactionPurpose = input.purpose ?? "login";
-    if (purpose === "link" || purpose === "native_reauth") {
+    if (purpose === "link" || purpose === "native_reauth" || purpose === "native_attach") {
       if (!input.boundUserId || !input.boundSessionId) {
         throw badRequest(
           "LINK_BINDING_REQUIRED",
@@ -61,7 +61,7 @@ export class AuthTransactionService {
       );
     }
 
-    if ((purpose === "native_reauth") !== !!input.nativeTransactionHash) throw badRequest("REAUTH_BINDING_REQUIRED", "Требуется исходная операция");
+    if ((["native_reauth","native_attach"].includes(purpose)) !== !!input.nativeTransactionHash) throw badRequest("REAUTH_BINDING_REQUIRED", "Требуется исходная операция");
     const state = randomToken(24);
     const verifier = randomToken(48);
     const codeChallenge = pkceChallengeS256(verifier);
