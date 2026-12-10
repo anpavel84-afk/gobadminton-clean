@@ -13,7 +13,7 @@ export class EmailAuthController {
     @Header("Cache-Control", "no-store")
     async inventory(
     @Req()
-    request: FastifyRequest) { return this.methods.inventory(await this.consumer.requirePrincipal(request)); }
+    request: FastifyRequest) { const principal=await this.consumer.requirePrincipal(request);return this.methods.inventory(principal,principal.transport==="bearer"); }
     @Post("auth/email/challenges")
     @HttpCode(202)
     @Header("Cache-Control", "no-store")
@@ -102,7 +102,7 @@ export class EmailAuthController {
     @Delete("me/auth-methods/email")
     @HttpCode(200)
     @Header("Cache-Control", "no-store")
-    unlinkEmail(@Req() request: FastifyRequest) { return this.email.unlink(request); }
+    unlinkEmail(@Req() request: FastifyRequest, @Body() body: unknown) { return request.headers.authorization!==undefined ? this.email.unlinkNative(request,body) : this.email.unlink(request); }
     @Post("me/auth-methods/email/change/current/challenges")
     @HttpCode(202)
     @Header("Cache-Control", "no-store")

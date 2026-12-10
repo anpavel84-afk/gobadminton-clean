@@ -97,7 +97,7 @@ function fixture(raw: string | null = null, initialReadFailure = false) {
     }); return () => { prefs = renderProvider(); h.start(); const tree = (mod.default as () => Element)(); h.finish(); return tree; };
   }
   const receiveModule = component('../app/+native-intent.tsx', { '../src/maps.ts': { publicGamesIntent }, '../src/auth-runtime.ts': { nativeAuth }, '../src/native-auth-protocol.ts': authProtocol, '../src/public-links.ts': links });
-  const receive = (path: string) => (receiveModule.redirectSystemPath as (arg: unknown) => Promise<string>)({ path, initial: false });
+  const receive = (path: string, initial = false) => (receiveModule.redirectSystemPath as (arg: unknown) => Promise<string>)({ path, initial });
   return { receive, authenticated: () => { authState = { status: 'authenticated', me: { id: 'actor-a', session: { id: 'session-a' } }, returnPath: null }; }, mountEntry, mountCity, mountStory, prefs: () => (prefs = renderProvider()), stored: () => stored, writes, routes,
     readFail: (value: boolean) => { readFailure = value; }, writeFail: (value: boolean) => { writeFailure = value; },
     gate: (value: Promise<void> | null, status: string | null = null) => { writeGate = value; gatedStatus = status; }, failStatus: (value: string | null) => { failedStatus = value; }, owner: (value: Omit<typeof authority, 'epoch'> & { epoch?: number }) => { authority = { ...value, epoch: value.epoch ?? authority.epoch }; }, live: (path: string | null) => { livePath = path; } };
@@ -245,4 +245,22 @@ test('QA02 restored consume retains exact goal through actual pending-write rere
     if (!failed) { assert.equal(render().props.href, goal.path); assert.equal(f.writes.filter(raw => JSON.parse(raw).publicGoal?.status === 'consumed').length, 1); }
     else { assert.equal(render().props.href, undefined); assert.equal(JSON.parse(f.stored()!).publicGoal.status, 'pending'); f.failStatus(null); f.gate(null); await button(render(), 'Повторить')(); render(); await tick(); render(); await tick(); assert.equal(render().props.href, goal.path); }
   }
+});
+
+test('ordinary initial framework root delegates to hydrated Entry and fresh actual Story then City without default city', async () => {
+  const f=fixture();assert.equal(await f.receive('gobadminton-dev:///',true),'/');assert.equal(links.getPublicLink(),null);
+  const render=f.mountEntry();assert.equal(render().props.href,'/story');await tick();render();await tick();assert.equal(render().props.href,'/story');assert.equal(f.prefs().preferences.cityId,null);
+  const story=f.mountStory();await button(story(),'Продолжить гостем')();await tick();assert.equal(f.routes.at(-1),'/city');assert.equal(story().props.href,'/city');assert.equal(f.prefs().preferences.cityId,null);assert.equal(f.prefs().preferences.publicGoal,undefined);
+});
+test('ordinary initial root preserves returning preferences authenticated origin and management ownership through Entry',async()=>{
+ const returning=fixture(completed);assert.equal(await returning.receive('gobadminton-dev:///',true),'/');const render=returning.mountEntry();render();await tick();assert.equal(render().props.href,'/games');assert.equal(returning.prefs().preferences.cityId,'city-a');
+ const active=fixture(completed);await tick();active.authenticated();active.live('/players/peer-original');assert.equal(await active.receive('gobadminton-dev:///',true),'/');assert.equal(active.mountEntry()().props.href,'/players/peer-original');assert.equal(links.getPublicLink(),null);
+ const owner=fixture(completed);owner.owner({ready:true,owned:true,revision:'email-unknown',route:'/profile'});assert.equal(await owner.receive('gobadminton-dev:///',true),'/');assert.equal(links.getPublicLink(),null);assert.equal(owner.writes.length,0);
+});
+test('framework launcher alias is exact initial-only and never opens custom callback public path or malformed root',async()=>{
+ const f=fixture();assert.equal(JSON.parse(readFileSync(new URL('../app.json',import.meta.url),'utf8')).expo.scheme,'gobadminton-dev');
+ for(const path of ['gobadminton-dev:///','gobadminton-dev://','gobadminton-dev:/','gobadminton-dev:////','gobadminton-dev:///?x=1','gobadminton-dev:///#x','gobadminton-dev:///games/game-a','gobadminton-dev:///players/peer-a','gobadminton-dev:///auth/native/callback?code=x','gobadminton-dev://user@/','gobadminton-dev://:443/','gobadminton-dev:///%2f','gobadminton-dev:///../','gobadminton-dev:///\n',' gobadminton-dev:///','GOBADMINTON-DEV:///','gobadminton:///','ru.gobadminton.mobile.dev:///']){
+  assert.notEqual(await f.receive(path,false),'/');if(path!=='gobadminton-dev:///')assert.notEqual(await f.receive(path,true),'/');assert.equal(links.getPublicLink(),null);
+ }
+ assert.equal(await f.receive('/',true),'/');
 });

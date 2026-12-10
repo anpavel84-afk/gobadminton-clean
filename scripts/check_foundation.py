@@ -460,6 +460,30 @@ def email_link_transport(document, route, method, operation, headers):
     return document.get("components", {}).get("schemas", {}).get(native_name) == {"type": "object", "additionalProperties": False, "properties": fields, "required": list(fields)}
 
 
+def email_unlink_transport(document, route, method, operation, headers):
+    if (route, method) != ("/me/auth-methods/email", "delete"):
+        return False
+    native = {"$ref": "#/components/schemas/NativeEmailUnlinkRequest"}
+    browser = {"$ref": "#/components/schemas/EmptyCommand"}
+    marker = {"protocol": "native-email-unlink-v1", "browser": {"security": [{"cookieSession": []}], "requiredHeaders": ["Origin", "X-GB-Email-Auth", "X-CSRF-Token"], "requestSchema": browser}, "native": {"security": [{"NativeBearer": []}], "rejectConsumerCookie": True, "requiredHeaders": ["Authorization", "X-GB-Email-Auth", "Idempotency-Key"], "requestSchema": native, "idempotencyKey": {"required": True, "minLength": 16, "maxLength": 128}}}
+    fields = {"operation": {"type": "string", "const": "email_unlink"}, "outcome": {"type": "string", "const": "refused"}, "actorId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$"}, "sessionId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$"}, "key": {"type": "string", "pattern": "^[A-Za-z0-9_-]{16,128}$"}, "expectedMethodId": {"type": "string", "format": "uuid"}}
+    terminal = {"schema": {"$ref": "#/components/schemas/NativeEmailUnlinkTerminalReceipt"}, "codes": {"EMAIL_METHOD_CHANGED": 409, "LAST_AUTH_METHOD": 409}, "binding": list(fields), "source": "completed-idempotency-receipt-only"}
+    schemas = document.get("components", {}).get("schemas", {})
+    expected_request = {"type": "object", "additionalProperties": False, "properties": {"expectedMethodId": {"type": "string", "format": "uuid"}}, "required": ["expectedMethodId"]}
+    expected_terminal = {"type": "object", "additionalProperties": False, "properties": fields, "required": list(fields)}
+    expected_receipt = {"type": "object", "additionalProperties": False, "properties": {"operation": {"type": "string", "const": "email_unlink"}, "status": {"type": "string", "const": "unlinked"}, "expectedMethodId": {"type": "string", "format": "uuid"}}, "required": ["operation", "status", "expectedMethodId"]}
+    error_schema = {"allOf": [{"$ref": "#/components/schemas/Problem"}, {"type": "object", "properties": {"nativeEmailUnlinkReceipt": {"$ref": "#/components/schemas/NativeEmailUnlinkTerminalReceipt"}}}]}
+    return (operation.get("operationId") == "unlinkEmail" and operation.get("security") == [{"cookieSession": []}, {"NativeBearer": []}]
+            and operation.get("x-email-unlink-transports") == marker and operation.get("x-email-unlink-terminal-receipt") == terminal
+            and headers.get("origin", {}).get("required") is False and headers.get("x-csrf-token", {}).get("required") is False
+            and headers.get("x-gb-email-auth", {}).get("required") is True and headers["x-gb-email-auth"].get("schema") == {"type": "string", "const": "1"}
+            and headers.get("idempotency-key", {}).get("required") is True and headers["idempotency-key"].get("schema") == {"type": "string", "minLength": 16, "maxLength": 128}
+            and operation.get("requestBody") == {"required": True, "content": {"application/json": {"schema": {"anyOf": [browser, native]}}}}
+            and schemas.get("NativeEmailUnlinkRequest") == expected_request and schemas.get("NativeEmailUnlinkTerminalReceipt") == expected_terminal and schemas.get("NativeEmailUnlinkReceipt") == expected_receipt
+            and operation.get("responses", {}).get("409", {}).get("content", {}).get("application/problem+json", {}).get("schema") == error_schema
+            and operation.get("responses", {}).get("200", {}).get("content", {}).get("application/json", {}).get("schema") == {"anyOf": [{"$ref": "#/components/schemas/EmailUnlinkResult"}, {"$ref": "#/components/schemas/NativeEmailUnlinkReceipt"}]})
+
+
 def contract_errors(document: dict) -> tuple[list[str], int]:
     errors: list[str] = []
     if document.get("openapi") != "3.1.1":
@@ -531,6 +555,9 @@ def contract_errors(document: dict) -> tuple[list[str], int]:
                                         or oid in {entry[0] for entry in EMAIL_LINK_TRANSPORTS.values()})
                 if email_link_candidate and not native_email_link:
                     errors.append(f"{label}: invalid closed email link transport declaration")
+                unlink_candidate = ((route, method) == ("/me/auth-methods/email", "delete") or oid == "unlinkEmail" or "x-email-unlink-transports" in operation or "x-email-unlink-terminal-receipt" in operation)
+                if unlink_candidate and not email_unlink_transport(document, route, method, operation, headers):
+                    errors.append(f"{label}: invalid closed email unlink transport declaration")
                 native_proof = native_proof_exemption(document, route, method, operation, parameters)
                 native_reauth = native_reauth_protocol(document, route, method, operation, parameters)
                 native_candidate = (route in NATIVE_PROOF_COMMANDS or route in NATIVE_REAUTH_COMMANDS or route in NATIVE_ATTACH_COMMANDS
@@ -576,6 +603,8 @@ def contract_errors(document: dict) -> tuple[list[str], int]:
     for route, method in EMAIL_LINK_TRANSPORTS:
         if method not in document.get("paths", {}).get(route, {}):
             errors.append(f"{method.upper()} {route}: missing closed email link transport")
+    if 'delete' not in document.get('paths', {}).get('/me/auth-methods/email', {}):
+        errors.append('DELETE /me/auth-methods/email: missing closed email unlink transport')
     if not ids:
         errors.append("contract: no operations")
     schemas = document.get("components", {}).get("schemas", {})

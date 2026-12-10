@@ -38,12 +38,13 @@ import type { NativeMe, NativeReauthProof, NativeAttachProof, NativeEmailChallen
 import type { NativeApi } from './native-api.ts';
 import { NATIVE_CLIENT_ID, NATIVE_REDIRECT, SECURE_AUTH_KEY, NativeAuthError, canonicalReturnPath,
   parseCallback, parseCredentials, parseNativeMe, parseOwnAuthMethods, parsePublicRoleLocalGoal, parseSecureEnvelope, parseSessions,
-  parseTransaction, publicRoleGoalPath, NativeReauthError, parseReauthProof, parseDetachReceipt, parseAttachProof, parseAttachReceipt, parseNativeEmailChallenge, parseNativeEmailReceipt, parseNativeEmailTerminalReceipt, NativeEmailTerminalError } from './native-auth-protocol.ts';
-import type { PendingLogin, PublicRoleLocalGoal, SecureEnvelope, SecureSession, NativeSessionRow, OwnAuthMethod, NativeDetachPacket, NativeAttachPacket, NativeEmailCommand } from './native-auth-protocol.ts';
+  parseTransaction, publicRoleGoalPath, NativeReauthError, parseReauthProof, parseDetachReceipt, parseAttachProof, parseAttachReceipt, parseNativeEmailChallenge, parseNativeEmailReceipt, parseNativeEmailTerminalReceipt, NativeEmailTerminalError, parseNativeEmailUnlinkReceipt, parseNativeEmailUnlinkTerminalReceipt, NativeEmailUnlinkTerminalError } from './native-auth-protocol.ts';
+import type { PendingLogin, PublicRoleLocalGoal, SecureEnvelope, SecureSession, NativeSessionRow, OwnAuthMethod, NativeDetachPacket, NativeAttachPacket, NativeEmailCommand, NativeEmailUnlinkCommand } from './native-auth-protocol.ts';
 
 type DetachStatus = 'idle'|'confirm'|'browser'|'ready'|'sending'|'unknown'|'error'|'done';
 type DetachIntent = { generation:string;epoch:number;actorId:string;sessionId:string;provider:'vk'|'yandex';transactionId?:string;pending?:PendingLogin;proof?:NativeReauthProof;packet?:NativeDetachPacket;dispatched?:boolean };
 type AttachIntent = { generation:string;epoch:number;actorId:string;sessionId:string;provider:'vk'|'yandex';transactionId?:string;pending?:PendingLogin;proof?:NativeAttachProof;packet?:NativeAttachPacket;dispatched?:boolean };
+type EmailUnlinkIntent = {epoch:number;actorId:string;sessionId:string;expectedMethodId:string;command?:NativeEmailUnlinkCommand;dispatched?:boolean};
 type EmailLinkIntent = {epoch:number;actorId:string;sessionId:string;challenge?:NativeEmailChallenge;retryTarget?:Pick<NativeEmailChallenge,'challengeId'|'generation'>;command?:NativeEmailCommand;dispatched?:boolean};
 export type AuthSnapshot = {
   status: 'hydrating' | 'guest' | 'signing-in' | 'authenticated' | 'unverifiable';
@@ -52,6 +53,7 @@ export type AuthSnapshot = {
   detach: {status:DetachStatus;provider:'vk'|'yandex'|null;code:string};
   attach: {status:DetachStatus;provider:'vk'|'yandex'|null;code:string};
   attachProviders: ('vk'|'yandex')[];
+  emailUnlink:{status:'idle'|'confirm'|'sending'|'unknown'|'error'|'done';expectedMethodId:string|null;code:string};
   emailLinkAvailable: boolean;
   emailLink: {status:'idle'|'address'|'code'|'sending'|'unknown'|'done';challenge:NativeEmailChallenge|null;command:NativeEmailCommand['operation']|null;code:string};
   notice: 'unavailable' | 'signin' | 'storage' | 'network' | 'cancelled' | 'remote-unconfirmed' | null;
@@ -81,7 +83,10 @@ export class AuthCoordinator {
   private validation: Promise<void> | null = null;
   private writable = true;
   private starting: Promise<{ url: string; generation: string } | null> | null = null;
-  private snapshot: AuthSnapshot = { emailLinkAvailable:false,emailLink:{status:'idle',challenge:null,command:null,code:''},attach:{status:'idle',provider:null,code:''},attachProviders:[],detach:{status:'idle',provider:null,code:''}, status: 'hydrating', me: null, sessions: [], returnPath: null, notice: null, authMethods: { status: 'idle', items: [] } };
+  private snapshot: AuthSnapshot = { emailUnlink:{status:'idle',expectedMethodId:null,code:''},emailLinkAvailable:false,emailLink:{status:'idle',challenge:null,command:null,code:''},attach:{status:'idle',provider:null,code:''},attachProviders:[],detach:{status:'idle',provider:null,code:''}, status: 'hydrating', me: null, sessions: [], returnPath: null, notice: null, authMethods: { status: 'idle', items: [] } };
+  private emailUnlinkIntent:EmailUnlinkIntent|null=null;
+  private emailUnlinkView=0;
+  private emailUnlinkDispatch=0;
   private emailLinkIntent: EmailLinkIntent|null=null;
   private emailLinkView=0;
   private emailLinkDispatch=0;
@@ -655,13 +660,13 @@ export class AuthCoordinator {
     const active = this.getActiveEntryReturnPath();
     const pending = this.envelope?.pending;
     const owned = Boolean(this.starting || this.exchange || this.attachIntent || this.attachExchange
-      || this.detachIntent || this.reauthExchange || this.emailLinkIntent || this.envelope?.nativeEmailLink
+      || this.detachIntent || this.reauthExchange || this.emailUnlinkIntent || this.envelope?.nativeEmailUnlink || this.emailLinkIntent || this.envelope?.nativeEmailLink
       || this.envelope?.nativeAttach || this.envelope?.nativeDetach || active
       || pending && pending.expiresAt > this.now() || this.snapshot.status === 'signing-in');
     return { ready: this.snapshot.status !== 'hydrating', owned, route: active ?? '/profile', epoch: this.epoch,
       revision: JSON.stringify([this.epoch, reference(this.snapshot), reference(this.envelope), reference(this.starting),
         reference(this.exchange), reference(this.attachIntent), reference(this.attachExchange), reference(this.detachIntent),
-        reference(this.reauthExchange), reference(this.emailLinkIntent)]) };
+        reference(this.reauthExchange), reference(this.emailLinkIntent), reference(this.emailUnlinkIntent)]) };
   };
   getSnapshot = (): AuthSnapshot => this.snapshot;
   /** Root entry may recover live auth intent; historical returnPath alone is not launch intent. No claim/write. */
@@ -683,6 +688,13 @@ export class AuthCoordinator {
   private show(patch: Partial<AuthSnapshot>) {
     const previous = this.snapshot.me;
     this.snapshot = { ...this.snapshot, ...patch };
+    if(this.snapshot.status!=='authenticated' || (this.emailUnlinkIntent && (this.snapshot.me?.id!==this.emailUnlinkIntent.actorId || this.snapshot.me.session.id!==this.emailUnlinkIntent.sessionId))) {
+      this.emailUnlinkIntent=null;++this.emailUnlinkView;this.snapshot.emailUnlink={status:'idle',expectedMethodId:null,code:''};
+    }
+    if(this.snapshot.status==='authenticated' && !this.emailUnlinkIntent && this.envelope?.nativeEmailUnlink && this.snapshot.me?.id===this.envelope.nativeEmailUnlink.actorId && this.snapshot.me.session.id===this.envelope.nativeEmailUnlink.sessionId) {
+      const command=this.envelope.nativeEmailUnlink;this.emailUnlinkIntent={epoch:this.epoch,actorId:command.actorId,sessionId:command.sessionId,expectedMethodId:command.expectedMethodId,command,dispatched:true};
+      this.snapshot.emailUnlink={status:'unknown',expectedMethodId:command.expectedMethodId,code:''};
+    }
     if(this.snapshot.status!=='authenticated' || (this.emailLinkIntent && (this.snapshot.me?.id!==this.emailLinkIntent.actorId || this.snapshot.me.session.id!==this.emailLinkIntent.sessionId))) {
       this.emailLinkIntent=null;++this.emailLinkView;this.snapshot.emailLinkAvailable=false;
       this.snapshot.emailLink={status:'idle',challenge:null,command:null,code:''};
@@ -1101,7 +1113,7 @@ export class AuthCoordinator {
   }
   chooseDetach = (provider:'vk'|'yandex') => {
     if (this.snapshot.status!=='authenticated' || !this.snapshot.me || !this.envelope?.session || !this.writable
-      || this.emailLinkIntent || this.envelope.nativeEmailLink || this.attachIntent || !['idle','done','error'].includes(this.snapshot.detach.status) || this.envelope.nativeDetach) return;
+      || this.emailUnlinkIntent || this.envelope.nativeEmailUnlink || this.emailLinkIntent || this.envelope.nativeEmailLink || this.attachIntent || !['idle','done','error'].includes(this.snapshot.detach.status) || this.envelope.nativeDetach) return;
     if (this.snapshot.authMethods.status!=='ready' || this.snapshot.authMethods.items.length<2
       || !this.snapshot.authMethods.items.some(item=>item.type==='oauth' && item.method===provider)) return;
     this.detachIntent={generation:this.deps.random(),epoch:this.epoch,actorId:this.snapshot.me.id,sessionId:this.snapshot.me.session.id,provider};
@@ -1212,7 +1224,7 @@ export class AuthCoordinator {
   }
   chooseAttach = (provider:'vk'|'yandex') => {
     if (this.snapshot.status!=='authenticated' || !this.snapshot.me || !this.envelope?.session || !this.writable
-      || this.emailLinkIntent || this.envelope.nativeEmailLink || this.detachIntent || !['idle','done','error'].includes(this.snapshot.attach.status) || this.envelope.nativeAttach) return;
+      || this.emailUnlinkIntent || this.envelope.nativeEmailUnlink || this.emailLinkIntent || this.envelope.nativeEmailLink || this.detachIntent || !['idle','done','error'].includes(this.snapshot.attach.status) || this.envelope.nativeAttach) return;
     if (this.snapshot.authMethods.status!=='ready' || !this.snapshot.attachProviders.includes(provider)
       || this.snapshot.authMethods.items.some(item=>item.type==='oauth' && item.method===provider)) return;
     this.attachIntent={generation:this.deps.random(),epoch:this.epoch,actorId:this.snapshot.me.id,sessionId:this.snapshot.me.session.id,provider};
@@ -1315,6 +1327,64 @@ export class AuthCoordinator {
     this.show({attach:{status:'idle',provider:null,code:''}});
     if(intent.transactionId) {try {const access=await this.token(intent.epoch);if(intent.epoch===this.epoch) await this.deps.api.cancelAttach(access,intent.transactionId);}catch { /* Local retirement is final even when server cancellation is unavailable. */ }}
   };
+  private emailUnlinkCurrent(intent:EmailUnlinkIntent) {
+    return this.emailUnlinkIntent===intent && intent.epoch===this.epoch && this.snapshot.status==='authenticated'
+      && this.snapshot.me?.id===intent.actorId && this.snapshot.me.session.id===intent.sessionId
+      && this.envelope?.session?.actorId===intent.actorId && this.envelope.session.sessionId===intent.sessionId;
+  }
+  chooseEmailUnlink = (expectedMethodId:string) => {
+    if(this.snapshot.status!=='authenticated' || !this.snapshot.me || !this.envelope?.session || !this.writable || !this.authMethodsView
+      || this.attachIntent || this.detachIntent || this.emailLinkIntent || this.envelope.nativeEmailLink || this.envelope.nativeAttach || this.envelope.nativeDetach || this.emailUnlinkIntent || this.envelope.nativeEmailUnlink
+      || this.snapshot.authMethods.status!=='ready' || this.snapshot.authMethods.items.length<2
+      || !this.snapshot.authMethods.items.some(item=>item.type==='email_code' && item.methodId===expectedMethodId))return;
+    this.emailUnlinkIntent={epoch:this.epoch,actorId:this.snapshot.me.id,sessionId:this.snapshot.me.session.id,expectedMethodId};
+    this.show({emailUnlink:{status:'confirm',expectedMethodId,code:''}});
+  };
+  confirmEmailUnlink = async () => {
+    const intent=this.emailUnlinkIntent;
+    if(!intent || !this.emailUnlinkCurrent(intent) || !this.authMethodsView || !this.writable || !['confirm','unknown'].includes(this.snapshot.emailUnlink.status))return;
+    const wasUnknown=this.snapshot.emailUnlink.status==='unknown',view=this.emailUnlinkView,attempt=++this.emailUnlinkDispatch;
+    const command=intent.command??{actorId:intent.actorId,sessionId:intent.sessionId,key:this.deps.random(),expectedMethodId:intent.expectedMethodId};intent.command=command;
+    const current=()=>this.emailUnlinkCurrent(intent) && this.authMethodsView && view===this.emailUnlinkView && attempt===this.emailUnlinkDispatch;
+    this.show({emailUnlink:{status:'sending',expectedMethodId:command.expectedMethodId,code:''}});
+    try {
+      const envelope={...this.envelope!,nativeEmailUnlink:command};this.envelope=envelope;
+      await this.persist(envelope,intent.epoch);if(!current())return;
+      const access=await this.token(intent.epoch);if(!current())return;
+      intent.dispatched=true;
+      const raw=await this.deps.api.emailUnlink(access,{expectedMethodId:command.expectedMethodId},command.key);if(!current())return;
+      parseNativeEmailUnlinkReceipt(raw,command);
+      const cleared={...this.envelope!};delete cleared.nativeEmailUnlink;
+      await this.persist(cleared,intent.epoch);if(!current())return;
+      this.envelope=cleared;this.emailUnlinkIntent=null;this.show({emailUnlink:{status:'done',expectedMethodId:null,code:''}});
+      await this.loadAuthMethods();await this.loadAttachMethods();
+    } catch(error) {
+      if(!current())return;
+      if(error instanceof NativeAuthError && error.kind==='authority'){await this.fail(intent.epoch,error);return;}
+      const terminal=error instanceof NativeEmailUnlinkTerminalError?parseNativeEmailUnlinkTerminalReceipt(error.receipt,error.code,error.status,command):undefined;
+      const knownPreflight=!wasUnknown && error instanceof NativeReauthError && error.kind==='refused' && ['RECENT_AUTH_REQUIRED','EMAIL_REQUEST_INVALID','EMAIL_FLOW_REQUIRED'].includes(error.code);
+      if(terminal || knownPreflight) {
+        const cleared={...this.envelope!};delete cleared.nativeEmailUnlink;
+        try{await this.persist(cleared,intent.epoch);if(!current())return;this.envelope=cleared;}
+        catch{this.show({emailUnlink:{status:'unknown',expectedMethodId:command.expectedMethodId,code:''}});return;}
+        this.emailUnlinkIntent=null;this.show({emailUnlink:{status:'error',expectedMethodId:null,code:error instanceof NativeReauthError?error.code:''}});
+      } else this.show({emailUnlink:{status:'unknown',expectedMethodId:command.expectedMethodId,code:error instanceof NativeReauthError?error.code:''}});
+    }
+  };
+  cancelEmailUnlink = async () => {
+    ++this.emailUnlinkView;
+    const intent=this.emailUnlinkIntent;if(!intent)return;
+    if(intent.dispatched || this.snapshot.emailUnlink.status==='unknown') {
+      this.show({emailUnlink:{status:'unknown',expectedMethodId:intent.expectedMethodId,code:this.snapshot.emailUnlink.code}});return;
+    }
+    if(this.envelope?.nativeEmailUnlink) {
+      const cleared={...this.envelope};delete cleared.nativeEmailUnlink;
+      try{await this.persist(cleared,intent.epoch);if(!this.emailUnlinkCurrent(intent))return;this.envelope=cleared;}
+      catch{if(this.emailUnlinkCurrent(intent))this.show({emailUnlink:{status:'unknown',expectedMethodId:intent.expectedMethodId,code:'EMAIL_STORAGE_FAILED'}});return;}
+    }
+    if(!this.emailUnlinkCurrent(intent))return;
+    this.emailUnlinkIntent=null;this.show({emailUnlink:{status:'idle',expectedMethodId:null,code:''}});
+  };
   private emailLinkCurrent(intent:EmailLinkIntent) {
     return this.emailLinkIntent===intent && intent.epoch===this.epoch && this.snapshot.status==='authenticated'
       && this.snapshot.me?.id===intent.actorId && this.snapshot.me.session.id===intent.sessionId
@@ -1322,7 +1392,7 @@ export class AuthCoordinator {
   }
   chooseEmailLink = () => {
     if(this.snapshot.status!=='authenticated' || !this.snapshot.me || !this.envelope?.session || !this.writable || !this.authMethodsView
-      || !this.snapshot.emailLinkAvailable || this.attachIntent || this.detachIntent || this.emailLinkIntent || this.envelope.nativeEmailLink) return;
+      || this.emailUnlinkIntent || this.envelope.nativeEmailUnlink || !this.snapshot.emailLinkAvailable || this.attachIntent || this.detachIntent || this.emailLinkIntent || this.envelope.nativeEmailLink) return;
     this.emailLinkIntent={epoch:this.epoch,actorId:this.snapshot.me.id,sessionId:this.snapshot.me.session.id};
     this.show({emailLink:{status:'address',challenge:null,command:null,code:''}});
   };
@@ -1414,6 +1484,7 @@ export class AuthCoordinator {
   /** Profile view lifetime is distinct from the authentication epoch; closing retires late reads too. */
   retireAuthMethods = () => {
     ++this.authMethodsRead; this.authMethodsView = false;
+    void this.cancelEmailUnlink();
     ++this.attachRead; this.show({attachProviders:[],emailLinkAvailable:false});
     if (this.snapshot.authMethods.status !== 'idle' || this.snapshot.authMethods.items.length) {
       this.show({ authMethods: { status: 'idle', items: [] } });

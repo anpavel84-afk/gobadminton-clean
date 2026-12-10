@@ -1,3 +1,15 @@
+## #522 · native103 email REMOVE checkpoint · SOURCE ONLY / PARTIAL · 2026-12-10
+
+Current source counter103 prepares the independently reviewed native email REMOVE slice on accepted DEV102; removal is explicit, current-account bound and cannot delete the final usable login method.
+
+Reviewed source `55c304a4c2a380cd843f8337b832fc4d1409e91e` and its 77 focused owning cases are reused. Only the Android counter, owning numeric expectations, dated documentation prefixes and one concise Profile copy line change here.
+
+CI/DEV103, APK103 and device acceptance remain separate future gates. Native email CHANGE is mandatory unfinished; full parity, mailbox-delivery UAT and iOS association/signing/binary/device gates are not claimed. Existing HTTPS filters, iOS configuration, dependencies and historical source/FAIL records remain unchanged.
+
+## Native email REMOVE — SOURCE_ONLY / PARTIAL · 2026-12-10
+
+Profile adds an explicit current-account email removal confirmation bound to the exact owner-only method ID. The existing User/last-usable credential rule and original15-minute native session freshness are shared with browser business rules; refresh never renews recency. No current-mailbox code or SMTP is required by existing REMOVE policy. A completed own receipt can replay after recency expiry while the original actor/session/family remains active; UNKNOWN never dispatches automatically and status/inventory cannot resolve it. Browser CHANGE/current-mailbox proof remains unchanged and native CHANGE remains mandatory unfinished. Counter102/config/dependencies are unchanged. This source slice does not claim CI/DEV/binary/runtime/provider/Owner acceptance or full parity; historical checkpoints/FAILs below remain scoped to their original source.
+
 ## #522 · native102 public links checkpoint · SOURCE ONLY / PARTIAL · 2026-12-10
 
 Current source counter102 combines accepted DEV101 with the bounded public game/profile HTTPS-link source slice; auth callbacks keep precedence and links never dispatch an automatic business action.

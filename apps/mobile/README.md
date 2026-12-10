@@ -1,3 +1,11 @@
+## #522 · native103 email REMOVE · SOURCE ONLY / PARTIAL · 2026-12-10
+
+Android source `versionCode: 103` prepares the reviewed current-account email REMOVE slice on accepted DEV102. Profile asks for a separate explicit confirmation bound to the exact current method.
+
+REMOVE source `55c304a4c2a380cd843f8337b832fc4d1409e91e` passed independent source QA. Existing last-usable login, original-session freshness, durable UNKNOWN and exact receipt rules remain unchanged by this metadata checkpoint.
+
+Product CI/DEV103, APK103 and device behavior are not claimed here. Native email CHANGE remains mandatory unfinished; email change is currently available through the web. Full parity, real mailbox delivery and iOS AASA/signing/binary/device acceptance remain open. Historical checkpoints and FAILs below retain their original scope.
+
 ## #522 · native102 public game/profile links · SOURCE ONLY / PARTIAL · 2026-12-10
 
 Android source `versionCode: 102` adds the independently reviewed public game/profile HTTPS-link slice to accepted DEV101, with callback-first routing and durable explicit entry/city ownership.

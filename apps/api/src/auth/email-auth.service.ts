@@ -9,7 +9,7 @@ import type { AppEnv } from "../config/env";
 import { JobEnqueueService } from "../jobs/job-enqueue.service";
 import { fromPoolClient } from "../jobs/from-pool-client";
 import { APP_ENV, DATABASE_POOL } from "../tokens";
-import { lockAuthActor, usableAuthMethodCount } from "./auth-method.service";
+import { lockAuthActor, unlinkEmailMethod } from "./auth-method.service";
 import { ConsumerAuthService, type AuthenticatedConsumer } from "./consumer-auth.service";
 import { readCookie, setSessionCookie } from "./cookies";
 import { hmacSha256Hex, randomToken, sealSecret, secretsEqual } from "./crypto";
@@ -241,13 +241,38 @@ export class EmailAuthService {
         const ctx = await this.context(request, "link", true);
         await this.transaction(async client => {
             await lockAuthActor(client, ctx.actor!.userId, ctx.actor!.sessionId, true);
-            const count = await usableAuthMethodCount(client, ctx.actor!.userId);
-            const own = await client.query("SELECT id FROM email_auth_methods WHERE user_id=$1 AND status='active'", [ctx.actor!.userId]);
-            if (!own.rows.length) throw notFound("EMAIL_METHOD_NOT_FOUND", "Email не подключён");
-            if (count <= 1) throw problem(409, "LAST_AUTH_METHOD", "Нельзя отключить последний способ входа");
-            await client.query("UPDATE email_auth_methods SET status='revoked',revoked_at=now(),updated_at=now(),version=version+1 WHERE user_id=$1 AND status='active'", [ctx.actor!.userId]);
+            await unlinkEmailMethod(client,ctx.actor!.userId);
         });
         return { unlinked: true };
+    }
+    /** Exact native DELETE opt-in. No mailbox lock/queue/provider side effects. */
+    async unlinkNative(request:FastifyRequest,raw:unknown) {
+        const ctx=await this.nativeContext(request,true),body=this.nativeBody(raw,["expectedMethodId"]);
+        if(typeof body.expectedMethodId!=="string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(body.expectedMethodId)) throw unprocessable("EMAIL_REQUEST_INVALID","Укажите подтверждённый способ входа");
+        const expectedMethodId=body.expectedMethodId.toLowerCase(),key=this.idempotency.requireKey(request.headers["idempotency-key"]);
+        if(!/^[A-Za-z0-9_-]{16,128}$/.test(key)) throw problem(400,"IDEMPOTENCY_KEY_INVALID","Некорректный ключ операции");
+        const input={actorId:ctx.actor.userId,operation:"identity.email.native.unlink",key,requestHash:this.idempotency.requestHash({domain:"native-email-unlink-v1",actor:ctx.actor.userId,session:ctx.actor.sessionId,client:ctx.clientId,expectedMethodId})};
+        const result=await this.transaction(async client=>{
+            // Same User→family order as native refresh/logout. Reread authority/recency after lock waits.
+            await this.nativeFence(client,ctx,false);
+            await client.query("SELECT session_id FROM native_refresh_families WHERE session_id=$1 FOR SHARE",[ctx.actor.sessionId]);
+            await this.nativeFence(client,ctx,false);
+            const gate=await this.idempotency.reserveOrReplay<Record<string,unknown>>(client,input);
+            if(gate.kind==="replay") return gate;
+            await this.nativeFence(client,ctx,true);
+            let outcome:NativeLinkResult;
+            try {
+                // Shared helper rereads freshness after credential-lock waits, immediately before its decision/apply.
+                await unlinkEmailMethod(client,ctx.actor.userId,expectedMethodId,()=>this.nativeFence(client,ctx,true));
+                outcome={statusCode:200,body:{operation:"email_unlink",status:"unlinked",expectedMethodId}};
+            } catch(error) {
+                if(!(error instanceof HttpException) || error.getStatus()!==409 || !["EMAIL_METHOD_CHANGED","LAST_AUTH_METHOD"].includes(String((error.getResponse() as Record<string,unknown>).code))) throw error;
+                outcome=this.nativeRefusal(error);
+                outcome.body={...outcome.body,nativeEmailUnlinkReceipt:{operation:"email_unlink",outcome:"refused",actorId:ctx.actor.userId,sessionId:ctx.actor.sessionId,key,expectedMethodId}};
+            }
+            await this.idempotency.complete(client,{...input,...outcome});return outcome;
+        });
+        return this.nativeResult(result);
     }
     async browserStatus(request: FastifyRequest, purpose: Purpose, id: string) {
         const ctx = await this.context(request, purpose, true);

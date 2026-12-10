@@ -63,7 +63,7 @@ class EmailProofContractPolicy(unittest.TestCase):
         for route, methods in doc["paths"].items():
             if "/email/" not in route: continue
             for method, op in methods.items():
-                if method not in {"get", "post", "delete"} or "x-email-link-transports" in op: continue
+                if method not in {"get", "post", "delete"} or "x-email-link-transports" in op or (route, method)==("/me/auth-methods/email", "delete"): continue
                 self.assertNotIn({"NativeBearer": []}, op.get("security", []), route)
         for route in ["/auth/email/challenges/{challengeId}/verify", "/me/auth-methods/email/link/challenges/{challengeId}/status", "/me/auth-methods/email/change/challenges/{challengeId}/verify"]:
             candidate = copy.deepcopy(doc); op = candidate["paths"][route]["post"]
@@ -82,6 +82,29 @@ class EmailProofContractPolicy(unittest.TestCase):
                 elif change=="response_schema": op["responses"]["422"]["content"]["application/problem+json"]["schema"]={"type":"object"}
                 else: doc["paths"]["/me/auth-methods/email/link/challenges"]["post"]["x-email-link-terminal-receipt"]=op["x-email-link-terminal-receipt"]
                 self.assertTrue(any("invalid closed email link transport" in error for error in contract_errors(doc)[0]))
+
+    def test_native_unlink_closed_transport_and_terminal_receipt(self):
+        original=json.loads((Path(__file__).resolve().parent.parent / "packages/contracts/openapi.json").read_text())
+        self.assertEqual(contract_errors(original)[0], [])
+        route="/me/auth-methods/email"
+        for change in ("marker", "anonymous", "mixed", "cookie_csrf", "key", "key_optional", "field", "owner", "terminal", "wrong_route", "missing", "flow", "response", "borrowed"):
+            with self.subTest(change=change):
+                doc=copy.deepcopy(original);op=doc["paths"][route]["delete"]
+                if change=="marker":op["x-email-unlink-transports"]["protocol"]="invented"
+                elif change=="anonymous":op["security"].append({})
+                elif change=="mixed":op["x-email-unlink-transports"]["native"]["rejectConsumerCookie"]=False
+                elif change=="cookie_csrf":op["x-email-unlink-transports"]["browser"]["requiredHeaders"].remove("X-CSRF-Token")
+                elif change=="key":op["parameters"]=[p for p in op["parameters"] if p.get("name")!="Idempotency-Key"]
+                elif change=="key_optional":next(p for p in op["parameters"] if p.get("name")=="Idempotency-Key")["required"]=False
+                elif change=="field":doc["components"]["schemas"]["NativeEmailUnlinkRequest"]["properties"]["actorId"]={"type":"string"}
+                elif change=="owner":doc["components"]["schemas"]["NativeEmailUnlinkTerminalReceipt"]["required"].remove("sessionId")
+                elif change=="terminal":del op["x-email-unlink-terminal-receipt"]
+                elif change=="wrong_route":doc["paths"][route+"/invented"]=doc["paths"].pop(route)
+                elif change=="missing":del doc["paths"][route]["delete"]
+                elif change=="flow":op["parameters"]=[p for p in op["parameters"] if p.get("name")!="X-GB-Email-Auth"]
+                elif change=="response":op["responses"]["409"]["content"]["application/problem+json"]["schema"]={"type":"object"}
+                else:doc["paths"]["/me/auth-methods/email/change/challenges"]["post"]["x-email-unlink-transports"]=op["x-email-unlink-transports"]
+                self.assertTrue(any("closed email unlink transport" in error for error in contract_errors(doc)[0]))
 
 
 if __name__ == "__main__":
