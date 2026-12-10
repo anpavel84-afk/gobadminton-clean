@@ -97,3 +97,19 @@ test('Owner #522 Players action dock excludes the list viewport and contains opt
   assert.match(read('../components/NativeMapButton.tsx'), />На карте</);
   assert.doesNotMatch(players, /showFloatingSwipe|inlineSwipeBottom/);
 });
+
+test('P99 shared map CTA uses the same bounded190 minimum and natural height for Games and active Players',async()=>{
+ const ts=await import('typescript'),{runInNewContext}=await import('node:vm');
+ const source=read('../components/NativeMapButton.tsx');const body=source.slice(source.indexOf('export function NativeMapButton')).replace('export function','function')+'\nNativeMapButton;';
+ type Element={type:string;props:Record<string,unknown>;children:Element[]};const createElement=(type:string,props:Record<string,unknown>|null,...children:Element[]):Element=>({type,props:props??{},children:children.flat().filter(Boolean)});
+ let presses=0;
+ for(const [width,left,right] of [[393,0,0],[393,24,24],[180,20,20]] as const){
+  const render=runInNewContext(ts.transpileModule(body,{compilerOptions:{jsx:ts.JsxEmit.React}}).outputText,{React:{createElement},Pressable:'Pressable',View:'View',Label:'Label',DiscoveryIcon:'Icon',colors:{},useWindowDimensions:()=>({width}),useSafeAreaInsets:()=>({left,right})}) as (p:Record<string,unknown>)=>Element;
+  const node=render({accessibilityLabel:'На карте',onPress:()=>presses++}),style=Object.assign({},...(node.props.style as object[]));
+  assert.equal(style.minWidth,Math.min(190,width-left-right-32));assert.equal(style.maxWidth,width-left-right-32);assert.equal(style.minHeight,48);assert.equal(style.height,undefined);assert.equal(style.paddingLeft,6);assert.equal(style.paddingRight,16);assert.equal(style.gap,10);
+  assert.equal((node.children[0]!.props.style as {width:number}).width,36);assert.equal(node.children[1]!.props.numberOfLines,undefined);assert.equal((node.children[1]!.props.style as {flexShrink:number}).flexShrink,1);(node.props.onPress as ()=>void)();
+ }
+ assert.equal(presses,3);
+ for(const path of ['../app/games/index.tsx','../app/players/index.tsx']){const caller=read(path);const entry=caller.slice(caller.indexOf('<NativeMapButton'),caller.indexOf('/>',caller.indexOf('<NativeMapButton'))+2);assert.ok(entry.startsWith('<NativeMapButton'));assert.doesNotMatch(entry,/minWidth|width:/);}
+ assert.match(read('../app/players/index.tsx'),/radarState\.activation\?\.state === 'active' && <NativeMapButton/);
+});

@@ -40,9 +40,11 @@ export function VenueSheet({ selection, expanded, games, onExpand, onClose, onRe
   /** Host opener/fallback (e.g. map filterTrigger) restored after final compact dismiss. */
   returnFocusRef?: RefObject<ComponentRef<typeof Pressable> | null>;
 }) {
-  const router = useRouter(), insets = useSafeAreaInsets(), spacing = venueSheetSpacing(insets.bottom);
+  const router = useRouter(), insets = useSafeAreaInsets(), spacing = venueSheetSpacing(0);
   const reduceMotion = useReduceMotion();
   const { height: windowHeight } = useWindowDimensions();
+  // The Modal wrapper owns each safe inset once; content/footer keep only local spacing.
+  const expandedHeight=Math.floor(Math.max(0,windowHeight-insets.top-insets.bottom-24)*0.88);
   const [view,setView] = useState<'info'|'schedule'>('info'), [selectedDate,setSelectedDate] = useState('');
   const [media, setMedia] = useState<GallerySelection | null>(null);
   const [lift, setLift] = useState(0);
@@ -109,6 +111,7 @@ export function VenueSheet({ selection, expanded, games, onExpand, onClose, onRe
   const create = expandedVenueCreate(expanded,venue);
   const days = venueScheduleDays(games ?? [],selection.timezone), day = days.find(d => d.date === selectedDate) ?? days[0];
   const schedule = view === 'schedule' && games !== null && days.length > 0;
+  const photoClose=expanded && !schedule && !!venue && !!resolveGallerySelection(venue.gallery,venue.mainImage,media);
 
   useEffect(() => {if (games === null || !days.length) {setView('info');setSelectedDate('');}},[games,days.length]);
   useEffect(() => {
@@ -180,9 +183,9 @@ export function VenueSheet({ selection, expanded, games, onExpand, onClose, onRe
   const travelFor = () => measuredSheetTravel(
     heights.current.compact,
     heights.current.expanded,
-    Math.floor(windowHeight * 0.88),
+    expandedHeight,
   );
-  const availableExpanded = () => Math.floor(windowHeight * 0.88);
+  const availableExpanded = () => expandedHeight;
   const beginFreshTouch = () => {
     suppressTap.current = suppressAfterFreshTouch(drag.current !== null, suppressTap.current);
   };
@@ -308,6 +311,11 @@ export function VenueSheet({ selection, expanded, games, onExpand, onClose, onRe
     else heights.current.compact = height;
   };
 
+  const overlayCloseControl=photoClose ? <Pressable ref={compactFocus} accessibilityRole="button" accessibilityLabel="Свернуть площадку"
+    onPressIn={noteControlOrigin} onPressOut={clearControlOrigin}
+    onPress={() => {clearControlOrigin();if (consumeSuppress()) return;close();}}
+    style={{position:'absolute',right:8,top:8,width:44,height:44,borderRadius:22,backgroundColor:colors.card,alignItems:'center',justifyContent:'center',zIndex:2}}><DiscoveryIcon name="close" /></Pressable> : undefined;
+
   const body = <>
     {(state.status === 'idle' || state.status === 'loading') && <Loading title="Загружаем площадку…" />}
     {state.status === 'error' && <VenueFailure error={state.error} retry={retry} />}
@@ -322,7 +330,7 @@ export function VenueSheet({ selection, expanded, games, onExpand, onClose, onRe
         <Label style={{fontSize:17,lineHeight:23,fontWeight:'700'}}>{game.title}</Label><Label>{levelLabel(game.levelRule)}</Label>
         <Label>Организатор: {game.organizer.displayName}</Label><Label style={{color:colors.limeDeep}}>Свободно мест: {game.availablePlaces}</Label>
       </Pressable>)}
-    </> : <VenueContent venue={venue} mapSheet selected={media} onSelectMedia={setMedia} onControlTouch={noteControlOrigin} onControlTouchEnd={clearControlOrigin} schedule={<View style={{gap:8}}>
+    </> : <VenueContent venue={venue} mapSheet selected={media} closeControl={overlayCloseControl} onSelectMedia={setMedia} onControlTouch={noteControlOrigin} onControlTouchEnd={clearControlOrigin} schedule={<View style={{gap:8}}>
       {games === null ? <>
         <Label>Расписание временно недоступно</Label>
         <TextButton title="Повторить загрузку расписания" onPress={onRetrySchedule} />
@@ -357,10 +365,10 @@ export function VenueSheet({ selection, expanded, games, onExpand, onClose, onRe
         bottom: expanded ? 0 : insets.bottom + 12,
         left: expanded ? 0 : 12,
         right: expanded ? 0 : 12,
-        maxHeight: expanded ? '88%' : (lift > 0 ? availableExpanded() : '60%'),
+        maxHeight: expanded ? expandedHeight : (lift > 0 ? availableExpanded() : '60%'),
         backgroundColor: colors.card,
         borderRadius: 20,
-        borderWidth: 1,
+        borderWidth: expanded ? 1 : 0,
         borderColor: colors.line,
         alignSelf: expanded ? 'stretch' as const : undefined,
       }, dragStyle]}
@@ -375,8 +383,8 @@ export function VenueSheet({ selection, expanded, games, onExpand, onClose, onRe
             <View style={{width:40,height:4,borderRadius:4,backgroundColor:colors.lineDark}} />
           </Pressable>
         </View>
-        <Pressable ref={compactFocus} accessibilityRole="button" accessibilityLabel={expanded ? 'Свернуть площадку' : 'Закрыть площадку'} onPress={() => { if (consumeSuppress()) return; close(); }}
-          style={{position:'absolute',right:4,top:0,width:44,height:44,alignItems:'center',justifyContent:'center'}}><DiscoveryIcon name="close" /></Pressable>
+        {!photoClose && <Pressable ref={compactFocus} accessibilityRole="button" accessibilityLabel={expanded ? 'Свернуть площадку' : 'Закрыть площадку'} onPress={() => { if (consumeSuppress()) return; close(); }}
+          style={{position:'absolute',right:4,top:0,width:44,height:44,alignItems:'center',justifyContent:'center'}}><DiscoveryIcon name="close" /></Pressable>}
       </View>
       {expanded ? (
         <ScrollView ref={scroll} style={{flexShrink:1}} contentInsetAdjustmentBehavior="never"
@@ -386,10 +394,10 @@ export function VenueSheet({ selection, expanded, games, onExpand, onClose, onRe
       ) : (
         <ScrollView {...compactResponder.panHandlers} style={{flexShrink:1}} contentInsetAdjustmentBehavior="never"
           keyboardShouldPersistTaps="handled" nestedScrollEnabled
-          contentContainerStyle={{paddingHorizontal:16,paddingBottom:16,gap:16}}>{body}</ScrollView>
+          contentContainerStyle={{minHeight:128,paddingHorizontal:16,paddingBottom:16,gap:16}}>{body}</ScrollView>
       )}
       {create && <View style={{padding:16,paddingBottom:spacing.footerBottom,borderTopWidth:1,borderColor:colors.line}}>
-        <PrimaryButton title="Создать игру на этой площадке →" align="left" onPress={openExpandedCreate} />
+        <View style={{borderRadius:999,overflow:'hidden'}}><PrimaryButton title="Создать игру на этой площадке →" align="left" onPress={openExpandedCreate} /></View>
       </View>}
     </View>
   );
@@ -399,7 +407,7 @@ export function VenueSheet({ selection, expanded, games, onExpand, onClose, onRe
   // Local Modal: Android TalkBack isolation + Back/escape; map host ownership unchanged.
   return <Modal transparent visible animationType="none" onRequestClose={close} onShow={focusExpandedHandle}
     presentationStyle={Platform.OS === 'ios' ? 'overFullScreen' : undefined} supportedOrientations={iosModalOrientations}>
-    <View style={[{ flex: 1, justifyContent: 'flex-end' }, Platform.OS === 'ios' && { paddingLeft: insets.left, paddingRight: insets.right }]} pointerEvents="box-none">
+    <View style={{flex:1,justifyContent:'flex-end',paddingTop:insets.top+12,paddingBottom:insets.bottom+12,paddingLeft:insets.left+12,paddingRight:insets.right+12}} pointerEvents="box-none">
       <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
         pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} />
       {sheet}

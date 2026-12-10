@@ -591,3 +591,13 @@ test('return-focus lifecycle: deferred dismiss survives unmount disposal; obsole
   assert.equal(sync, 1);
   handle.cancel();
 });
+
+test('P99 photo collapse control is a separate44dp press target with production collapse and control-touch ownership',async()=>{
+ const {readFileSync}=await import('node:fs'),{URL}=await import('node:url'),ts=await import('typescript'),{runInNewContext}=await import('node:vm');const source=readFileSync(new URL('../src/components/venue-sheet.tsx',import.meta.url),'utf8');
+ const jsx=source.slice(source.indexOf('  const overlayCloseControl='),source.indexOf('  const body ='))+'\noverlayCloseControl;';
+ let close=0,start=0,end=0,blocked=false;
+ const element=runInNewContext(ts.transpileModule(jsx,{compilerOptions:{jsx:ts.JsxEmit.React}}).outputText,{React:{createElement:(type:unknown,props:Record<string,unknown>)=>({type,props})},photoClose:true,Pressable:'Pressable',DiscoveryIcon:'Icon',compactFocus:{current:null},noteControlOrigin:()=>start++,clearControlOrigin:()=>end++,consumeSuppress:()=>blocked,close:()=>close++,colors:{card:'#fff'}}) as {props:Record<string,unknown>};
+ const style=element.props.style as Record<string,unknown>;assert.equal(style.width,44);assert.equal(style.height,44);assert.equal(style.borderRadius,22);assert.equal(style.top,8);assert.equal(style.right,8);assert.equal(element.props.accessibilityLabel,'Свернуть площадку');
+ (element.props.onPressIn as ()=>void)();(element.props.onPressOut as ()=>void)();(element.props.onPress as ()=>void)();assert.equal(close,1);assert.equal(start,1);assert.equal(end,2);blocked=true;(element.props.onPress as ()=>void)();assert.equal(close,1);
+ assert.match(source,/\{!photoClose && <Pressable ref=\{compactFocus\}/);assert.match(source,/closeControl=\{overlayCloseControl\}/);
+});

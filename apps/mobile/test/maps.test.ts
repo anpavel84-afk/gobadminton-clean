@@ -792,3 +792,17 @@ test('venue sheet/gallery UX seams: production handlers, media identity, local M
   makeClose(true)();assert.equal(collapsed,false);assert.equal(dismissed,0);
   makeClose(false)();assert.equal(dismissed,1);
 });
+
+test('P99 expanded sheet reserves12 inside safe bounds once, with bounded body and separate sticky pill footer',async()=>{
+ const {readFileSync}=await import('node:fs'),ts=await import('typescript'),{runInNewContext}=await import('node:vm');const source=readFileSync(new URL('../src/components/venue-sheet.tsx',import.meta.url),'utf8');
+ const height=source.match(/const expandedHeight=.+;/)![0],start=source.indexOf('  const sheet = ('),end=source.indexOf('  if (!expanded) return sheet;'),sheet=source.slice(start,end),modal=source.slice(source.indexOf('  return <Modal',end),source.indexOf('</Modal>;',end)+9);
+ type Element={type:string;props:Record<string,unknown>;children:Element[]};const createElement=(type:string,props:Record<string,unknown>|null,...children:Element[]):Element=>({type,props:props??{},children:children.flat().filter(Boolean)});
+ for(const safe of [{top:0,bottom:0,left:0,right:0},{top:24,bottom:34,left:10,right:18}]){
+  const context={React:{createElement},insets:safe,windowHeight:777,expanded:true,lift:0,dragStyle:null,colors:{},body:null,photoClose:true,View:'View',ScrollView:'ScrollView',Pressable:'Pressable',Modal:'Modal',DiscoveryIcon:'Icon',PrimaryButton:'PrimaryButton',handleResponder:{panHandlers:{}},compactResponder:{panHandlers:{}},handleFocus:{current:null},compactFocus:{current:null},scroll:{current:null},onMeasure:()=>{},onSheetLayout:()=>{},beginFreshTouch:()=>{},close:()=>{},consumeSuppress:()=>false,onExpand:()=>{},spacing:{bodyBottom:24,footerBottom:16},create:'/games/create',openExpandedCreate:()=>{},focusExpandedHandle:()=>{},Platform:{OS:'android'},iosModalOrientations:undefined,availableExpanded:()=>600};
+  const render=runInNewContext(ts.transpileModule('function render(){'+height+sheet+'if(!expanded)return sheet;'+modal+'}render;',{compilerOptions:{jsx:ts.JsxEmit.React}}).outputText,context) as ()=>Element;
+  const wrapper=render().children[0]!,surface=wrapper.children.at(-1)!,style=wrapper.props.style as Record<string,unknown>;assert.equal(style.paddingLeft,safe.left+12);assert.equal(style.paddingRight,safe.right+12);assert.equal(style.paddingBottom,safe.bottom+12);assert.equal((surface.props.style as Record<string,unknown>[])[0]!.maxHeight,Math.floor((777-safe.top-safe.bottom-24)*.88));
+  const scroll=surface.children.find(child=>child.type==='ScrollView')!;assert.equal((scroll.props.contentContainerStyle as {paddingBottom:number}).paddingBottom,24);const footer=surface.children.at(-1)!;assert.notEqual(footer,scroll);assert.equal((footer.props.style as {paddingBottom:number}).paddingBottom,16);assert.equal((footer.children[0]!.props.style as {borderRadius:number}).borderRadius,999);assert.equal(footer.children[0]!.children[0]!.props.onPress,context.openExpandedCreate);
+  context.expanded=false;context.photoClose=false;const compact=render(),compactStyle=(compact.props.style as Record<string,unknown>[])[0]!;assert.equal(compactStyle.borderWidth,0);assert.equal((compact.children[0]!.props.style as {minHeight:number}).minHeight,44);const compactScroll=compact.children.find(n=>n.type==='ScrollView')!;assert.equal((compactScroll.props.contentContainerStyle as {minHeight:number}).minHeight,128);
+ }
+ assert.match(source,/venueSheetSpacing\(0\)/);assert.match(source,/contentContainerStyle=\{\{minHeight:128/);
+});
