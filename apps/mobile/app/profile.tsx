@@ -162,6 +162,7 @@ export default function Profile() {
               <Label>{item.type === 'email_code' ? 'Email' : providerLabel(item.method)}</Label>
               {item.type === 'email_code' && <Label>{item.maskedEmail}</Label>}
               <Label style={{ color: colors.secondary }}>Подключён</Label>
+              {item.type==='email_code' && item.methodId && auth.emailChangeAvailable && ['idle','done','error'].includes(auth.emailChange.status) && <TextButton title="Изменить email" onPress={()=>{setEmailCode('');setEmailAddress('');auth.chooseEmailChange(item.methodId!);}} />}
               {item.type==='email_code' && item.methodId && auth.authMethods.items.length>=2 && ['idle','done','error'].includes(auth.emailUnlink.status) && <TextButton title="Отключить email" onPress={()=>auth.chooseEmailUnlink(item.methodId!)} />}
               {item.type==='oauth' && (item.method==='vk' || item.method==='yandex') && auth.authMethods.items.length>=2 && ['idle','done','error'].includes(auth.detach.status) && <TextButton title={`Отключить ${providerLabel(item.method)}`} onPress={() => auth.chooseDetach(item.method as 'vk'|'yandex')} />}
             </View>)}
@@ -214,10 +215,32 @@ export default function Profile() {
               </>}
               {!!auth.emailLink.code && <Label accessibilityRole="alert">{auth.emailLink.code==='RECENT_AUTH_REQUIRED'?'Нужен недавний вход. Отмените операцию, затем самостоятельно выйдите и войдите в этот аккаунт заново. Текущий вход сохранён.':auth.emailLink.code==='IDEMPOTENCY_KEY_REUSED'?'Данные отличаются от исходной операции. Её результат остаётся неподтверждённым.':auth.emailLink.code==='EMAIL_RATE_LIMITED'?'Достигнут лимит попыток или отправок. Подождите перед новой попыткой.':auth.emailLink.code==='EMAIL_CODE_FORMAT'?'Введите 8 цифр из письма.':auth.emailLink.code==='EMAIL_CODE_INVALID_OR_EXPIRED'?'Код неверен или истёк. Проверьте код или запросите новый.':'Не удалось выполнить операцию. Текущий аккаунт сохранён.'}</Label>}
               {auth.emailLink.challenge && auth.emailLink.status!=='sending' && <TextButton title="Проверить статус доставки" onPress={()=>void auth.refreshEmailLink()} />}
-              <TextButton title={auth.emailLink.status==='unknown'?'Скрыть операцию email':'Отменить подключение email'} onPress={()=>{setEmailCode('');setEmailAddress('');void auth.cancelEmailLink();if(auth.emailLink.status==='unknown')setSettingsOpen(false);}} />
+              <TextButton title={auth.emailLink.status==='unknown'?'Скрыть операцию email':'Отменить подключение email'} onPress={()=>{setEmailCode('');setEmailAddress('');void auth.cancelEmailLink();void auth.cancelEmailChange?.();if(auth.emailLink.status==='unknown')setSettingsOpen(false);}} />
             </View>}
             {auth.emailLink?.status==='done' && <Label accessibilityLiveRegion="polite">Email подключён.</Label>}
-            <Label style={{ color: colors.secondary }}>Изменить email пока можно в веб-версии.</Label>
+            {auth.emailChange && !['idle','done','error'].includes(auth.emailChange.status) && <View style={{gap:8}}>
+              <Label accessibilityRole="header">Изменить email текущего аккаунта</Label>
+              <Label>{auth.emailChange.phase==='email_change_current'?'Сначала подтвердите текущий email. Код отправляется только на адрес, подключённый к этому аккаунту.':'Текущий email подтверждён. Укажите новый адрес и подтвердите кодом из нового письма. Аккаунты не объединяются.'}</Label>
+              {auth.emailChange.status==='current' && <TextButton title="Запросить код на текущий email" onPress={()=>void auth.issueEmailChange()} />}
+              {auth.emailChange.phase==='email_change' && (auth.emailChange.status==='new'||(auth.emailChange.status==='unknown'&&auth.emailChange.command==='issue')) && <>
+                <TextInput accessibilityLabel="Новый email" style={styles.input} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} maxLength={254} value={emailAddress} onChangeText={setEmailAddress} />
+                {auth.emailChange.status==='new' && <TextButton title="Запросить код на новый email" onPress={()=>void auth.issueEmailChange(emailAddress)} />}
+              </>}
+              {auth.emailChange.challenge && <><Label accessibilityLiveRegion="polite">{auth.emailChange.challenge.deliveryState==='sent'?'Письмо отправлено.':auth.emailChange.challenge.deliveryState==='delivery_failed'?'Письмо пока не доставлено.':auth.emailChange.challenge.deliveryState==='consumed'?'Код использован. Статус не подтверждает результат операции.':auth.emailChange.challenge.deliveryState==='expired'?'Код истёк.':'Письмо в очереди.'}</Label><Label>Код действует до {new Date(auth.emailChange.challenge.expiresAt).toLocaleTimeString('ru')}. Повторная отправка с {new Date(auth.emailChange.challenge.resendAvailableAt).toLocaleTimeString('ru')}.</Label></>}
+              {(auth.emailChange.status==='code'||(auth.emailChange.status==='unknown'&&auth.emailChange.command==='verify')) && <>
+                <TextInput accessibilityLabel={auth.emailChange.phase==='email_change_current'?'Код из текущего email, 8 цифр':'Код из нового email, 8 цифр'} style={styles.input} keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="one-time-code" autoCorrect={false} maxLength={8} value={emailCode} onChangeText={value=>setEmailCode(value.replace(/\D/g,'').slice(0,8))} />
+                {auth.emailChange.status==='code' && <TextButton title={auth.emailChange.phase==='email_change_current'?'Подтвердить текущий email':'Подтвердить новый email и изменить'} onPress={()=>{const code=emailCode;setEmailCode('');void auth.verifyEmailChange(code);}} />}
+              </>}
+              {auth.emailChange.status==='code' && <TextButton title="Отправить новый код изменения email" onPress={()=>{setEmailCode('');void auth.resendEmailChange();}} />}
+              {auth.emailChange.status==='sending' && <Label accessibilityLiveRegion="polite">Проверяем результат изменения email…</Label>}
+              {auth.emailChange.status==='unknown' && <><Label accessibilityRole="alert">Результат не подтверждён. Для повтора введите те же данные. Статус и список способов входа не подтверждают операцию.</Label><TextButton title="Повторить ту же операцию изменения email" onPress={()=>{const code=emailCode;setEmailCode('');void (auth.emailChange.command==='issue'?auth.issueEmailChange(emailAddress):auth.emailChange.command==='verify'?auth.verifyEmailChange(code):auth.resendEmailChange());}} /></>}
+              {!!auth.emailChange.code && <Label accessibilityRole="alert">{auth.emailChange.code==='EMAIL_CODE_INVALID_OR_EXPIRED'?'Код неверен или истёк. Проверьте код.':auth.emailChange.code==='EMAIL_RATE_LIMITED'?'Достигнут лимит. Подождите или начните подтверждение заново.':auth.emailChange.code==='EMAIL_ALREADY_LINKED'?'Новый email уже подключён к аккаунту. Аккаунты не объединяются. Начните заново.':auth.emailChange.code==='IDEMPOTENCY_KEY_REUSED'?'Данные отличаются от исходной операции. Её результат остаётся неподтверждённым.':'Подтверждение устарело или запрос не выполнен. Начните с текущего email.'}</Label>}
+              {auth.emailChange.challenge&&auth.emailChange.status!=='sending'&&<TextButton title="Проверить статус письма изменения email" onPress={()=>void auth.refreshEmailChange()} />}
+              <TextButton title={auth.emailChange.status==='unknown'?'Скрыть изменение email':'Отменить изменение email'} onPress={()=>{setEmailCode('');setEmailAddress('');void auth.cancelEmailChange();if(auth.emailChange.status==='unknown')setSettingsOpen(false);}} />
+            </View>}
+            {auth.emailChange?.status==='done'&&<Label accessibilityLiveRegion="polite">Email изменён.</Label>}
+            {auth.emailChange?.status==='error'&&<Label accessibilityRole="alert">{auth.emailChange.code==='RECENT_AUTH_REQUIRED'?'Нужен недавний вход. Самостоятельно выйдите и войдите в этот аккаунт заново. Текущий вход сохранён.':'Способ входа изменился или запрос не выполнен. Обновите список и начните заново.'}</Label>}
+
           </View>
           <View style={styles.card}>
             <Label accessibilityRole="header" style={styles.subtitle}>Сессии</Label>

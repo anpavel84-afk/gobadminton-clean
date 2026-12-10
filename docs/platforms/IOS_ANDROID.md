@@ -1,3 +1,7 @@
+## Native email CHANGE — SOURCE_ONLY / PARTIAL · 2026-12-10
+
+Source preparation adds explicit current-mailbox proof, then a separate new-mailbox request and final native confirmation for the same original User/session/client/method. Existing web normalization, code/attempt/budget/queue and atomic replacement rules are shared; current proof and refresh never renew the original15-minute authentication window. Exact native opt-in covers only eight CHANGE operations, while browser/ADD/REMOVE keep their own contracts. Durable UNKNOWN contains safe command metadata only; replay/terminal receipts cannot switch accounts or cause automatic writes. Migration0076 extends the existing transport CHECK with guarded rollback; no new credential store or provider. Counter103/config/dependencies are unchanged. Independent QA, Product CI, DEV/binary/device/mail delivery/Owner UAT and full native parity remain unclaimed; history and prior FAILs below stay scoped to their original source.
+
 ## #522 · native103 email REMOVE checkpoint · SOURCE ONLY / PARTIAL · 2026-12-10
 
 Current source counter103 prepares the independently reviewed native email REMOVE slice on accepted DEV102; removal is explicit, current-account bound and cannot delete the final usable login method.

@@ -230,12 +230,14 @@ export class EmailAuthService {
         }
         return row;
     }
-    private async currentProof(client: PoolClient, id: string | null, ctx: Context, originalId: string) {
+    private async currentProof(client: PoolClient, id: string | null, ctx: Context|NativeLinkContext, originalId: string) {
         const proof = await client.query<Challenge>("SELECT * FROM email_auth_challenges WHERE id=$1 FOR UPDATE", [id]);
         const row = proof.rows[0];
         if (!row || row.purpose !== "change_current" || row.state !== "consumed" || row.expires_at.getTime() <= Date.now()
-            || row.original_method_id !== originalId || row.bound_user_id !== ctx.actor?.userId || row.bound_session_id !== ctx.actor?.sessionId || row.origin !== ctx.origin)
+            || row.original_method_id !== originalId || row.bound_user_id !== ctx.actor?.userId || row.bound_session_id !== ctx.actor?.sessionId
+            || ("origin" in ctx ? row.transport!=="browser" || row.origin!==ctx.origin : row.transport!=="native" || row.native_client_id!==ctx.clientId))
             throw forbidden("EMAIL_CURRENT_PROOF_REQUIRED", "Подтвердите текущий email заново");
+        return row;
     }
     async unlink(request: FastifyRequest) {
         const ctx = await this.context(request, "link", true);
@@ -320,11 +322,7 @@ export class EmailAuthService {
                 error=await this.linkEmail(client,row,ctx.actor!.userId);
             }
             else if (purpose === "change") {
-                if (userId) error = problem(409, "EMAIL_ALREADY_LINKED", "Email уже подключён к аккаунту");
-                else {
-                    await client.query("UPDATE email_auth_methods SET status='revoked',revoked_at=now(),updated_at=now(),version=version+1 WHERE id=$1", [row.original_method_id]);
-                    await client.query("INSERT INTO email_auth_methods(user_id,email_canonical,email_display) VALUES($1,$2,$3)", [ctx.actor!.userId, row.email_canonical, row.email_display]);
-                }
+                error=await this.replaceEmailMethod(client,row,ctx.actor!.userId);
             }
             else if (purpose === "login_signup") {
                 if (userId) {
@@ -404,6 +402,15 @@ export class EmailAuthService {
         await beforeApply?.();
         if (own.rows[0] && own.rows[0].email_canonical!==row.email_canonical) return problem(409,"EMAIL_METHOD_ALREADY_LINKED","Email уже подключён");
         if (!existing.rows[0]) await client.query("INSERT INTO email_auth_methods(user_id,email_canonical,email_display) VALUES($1,$2,$3)",[userId,row.email_canonical,row.email_display]);
+    }
+    private async replaceEmailMethod(client:PoolClient,row:Challenge,userId:string,beforeApply?:()=>Promise<void>):Promise<HttpException|undefined>{
+        const existing=await client.query("SELECT user_id FROM email_auth_methods WHERE email_canonical=$1 AND status='active'",[row.email_canonical]);
+        const own=await client.query("SELECT id FROM email_auth_methods WHERE id=$1 AND user_id=$2 AND status='active' FOR UPDATE",[row.original_method_id,userId]);
+        await beforeApply?.();
+        if(!own.rows.length)return problem(409,"EMAIL_METHOD_CHANGED","Способ входа изменился. Начните заново");
+        if(existing.rows.length)return problem(409,"EMAIL_ALREADY_LINKED","Email уже подключён к аккаунту");
+        await client.query("UPDATE email_auth_methods SET status='revoked',revoked_at=now(),updated_at=now(),version=version+1 WHERE id=$1",[row.original_method_id]);
+        await client.query("INSERT INTO email_auth_methods(user_id,email_canonical,email_display) VALUES($1,$2,$3)",[userId,row.email_canonical,row.email_display]);
     }
     private async consumeChallenge(client:PoolClient,id:string) {await client.query("UPDATE email_auth_challenges SET state='consumed',consumed_at=now(),code_ciphertext=NULL WHERE id=$1",[id]);}
     private nativeBody(raw: unknown, keys: string[]) {
@@ -523,4 +530,90 @@ export class EmailAuthService {
             if (!row) throw notFound("EMAIL_CHALLENGE_NOT_FOUND","Запрос не найден");this.nativeBinding(row,ctx);await this.nativeFence(client,ctx,false);return this.nativeChallenge(row);});
     }
 
+    private nativeChangeBinding(row:Challenge,ctx:NativeLinkContext,purpose:"change_current"|"change") {
+        if(row.transport!=="native" || row.purpose!==purpose || row.bound_user_id!==ctx.actor.userId || row.bound_session_id!==ctx.actor.sessionId || row.native_client_id!==ctx.clientId || !row.original_method_id) throw forbidden("EMAIL_BINDING_REJECTED","Неверная привязка запроса");
+    }
+    private nativeChangeChallenge(row:Challenge) {return {...this.publicChallenge(row),operation:row.purpose==="change_current"?"email_change_current" as const:"email_change" as const,expectedMethodId:row.original_method_id!,generation:row.generation};}
+    private async nativeChange(request:FastifyRequest,purpose:"change_current"|"change",command:"issue"|"resend"|"verify",raw:unknown,id?:string) {
+        const ctx=await this.nativeContext(request,true),phase=purpose==="change_current"?"email_change_current":"email_change";
+        const body=this.nativeBody(raw,command==="issue"?(purpose==="change_current"?["expectedMethodId"]:["expectedMethodId","email","proofChallengeId"]):command==="resend"?["expectedGeneration"]:["expectedGeneration","code"]);
+        const uuid=(v:unknown):v is string=>typeof v==="string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(v);
+        if(command==="issue" && (!uuid(body.expectedMethodId) || (purpose==="change" && !uuid(body.proofChallengeId)))) throw unprocessable("EMAIL_REQUEST_INVALID","Укажите исходный способ входа и подтверждение");
+        if(command!=="issue" && !uuid(id)) throw notFound("EMAIL_CHALLENGE_NOT_FOUND","Запрос не найден");
+        if(command!=="issue" && (!Number.isInteger(body.expectedGeneration) || Number(body.expectedGeneration)<1 || Number(body.expectedGeneration)>2147483647)) throw unprocessable("EMAIL_GENERATION_REQUIRED","Укажите поколение кода");
+        if(command==="verify" && (typeof body.code!=="string" || !/^\d{8}$/.test(body.code))) throw unprocessable("EMAIL_CODE_FORMAT","Требуется 8 цифр");
+        const target=command==="issue" && purpose==="change"?normalizeEmail(body.email):undefined;
+        const expectedId=command==="issue"?(body.expectedMethodId as string).toLowerCase():undefined;
+        const proofId=command==="issue" && purpose==="change"?(body.proofChallengeId as string).toLowerCase():undefined;
+        const key=this.idempotency.requireKey(request.headers["idempotency-key"]);if(!/^[A-Za-z0-9_-]{16,128}$/.test(key)) throw problem(400,"IDEMPOTENCY_KEY_INVALID","Некорректный ключ операции");
+        const input={actorId:ctx.actor.userId,operation:`identity.email.native.${purpose}.${command}`,key,requestHash:this.idempotency.requestHash({domain:"native-email-change-v1",purpose,command,actor:ctx.actor.userId,session:ctx.actor.sessionId,client:ctx.clientId,
+            ...(command==="issue"?{expectedMethodId:expectedId,...(target?{email:target.canonical,proofChallengeId:proofId}:{})}:{challengeId:id,generation:body.expectedGeneration}),...(command==="verify"?{proof:body.code}:{})})};
+        // Preflight ends before mailbox locks; it never reserves or applies a command.
+        const prior=await this.transaction(async client=>{await this.nativeFence(client,ctx,false);return this.idempotency.findCompletedReceipt<Record<string,unknown>>(client,input);});
+        if(prior)return this.nativeResult(prior);
+        const peek=id?(await this.pool.query<Challenge>("SELECT * FROM email_auth_challenges WHERE id=$1",[id])).rows[0]:undefined;
+        if(id && !peek)throw notFound("EMAIL_CHALLENGE_NOT_FOUND","Запрос не найден");if(peek)this.nativeChangeBinding(peek,ctx,purpose);
+        const originalId=expectedId??peek!.original_method_id!;
+        const original=command==="issue" && purpose==="change_current"?(await this.pool.query<{email_canonical:string;email_display:string}>("SELECT email_canonical,email_display FROM email_auth_methods WHERE id=$1 AND user_id=$2 AND status='active'",[originalId,ctx.actor.userId])).rows[0]:undefined;
+        const email=target?.canonical??peek?.email_canonical??original?.email_canonical;
+        if(command!=="verify" && email)await ensureEmailQueues(await this.jobs.ensureStarted());
+        const result=await this.transaction(async client=>{
+            if(email)await this.emailFence(client,email);
+            await this.nativeFence(client,ctx,false);
+            await client.query("SELECT session_id FROM native_refresh_families WHERE session_id=$1 FOR SHARE",[ctx.actor.sessionId]);await this.nativeFence(client,ctx,false);
+            const gate=await this.idempotency.reserveOrReplay<Record<string,unknown>>(client,input);if(gate.kind==="replay")return gate;
+            let row:Challenge|undefined;let outcome:NativeLinkResult;
+            try {
+                await this.nativeFence(client,ctx,true);
+                const own=(await client.query<{id:string;email_canonical:string;email_display:string}>("SELECT id,email_canonical,email_display FROM email_auth_methods WHERE user_id=$1 AND status='active' FOR UPDATE",[ctx.actor.userId])).rows[0];
+                await this.nativeFence(client,ctx,true);
+                if(!own || own.id!==originalId || (purpose==="change_current" && email!==own.email_canonical))throw problem(409,"EMAIL_METHOD_CHANGED","Способ входа изменился. Начните заново");
+                if(id){row=(await client.query<Challenge>("SELECT * FROM email_auth_challenges WHERE id=$1 FOR UPDATE",[id])).rows[0];if(!row)throw notFound("EMAIL_CHALLENGE_NOT_FOUND","Запрос не найден");this.nativeChangeBinding(row,ctx,purpose);if(row.original_method_id!==originalId)throw forbidden("EMAIL_BINDING_REJECTED","Неверная привязка запроса");if(row.generation!==body.expectedGeneration)throw problem(409,"EMAIL_GENERATION_CHANGED","Код обновлён. Проверьте текущий запрос");}
+                const proof=purpose==="change"?await this.currentProof(client,proofId??row!.change_proof_id,ctx,originalId):undefined;
+                await this.nativeFence(client,ctx,true);
+                const clock=(await client.query<{now:Date;authenticated_at:Date}>("SELECT clock_timestamp() AS now,authenticated_at FROM app_sessions WHERE id=$1",[ctx.actor.sessionId])).rows[0]!;
+                const cap=new Date(Math.min(clock.now.getTime()+600000,clock.authenticated_at.getTime()+900000,proof?.expires_at.getTime()??Infinity));
+                if(command==="issue"){
+                    if(purpose==="change" && target!.canonical===own.email_canonical)throw unprocessable("EMAIL_UNCHANGED","Укажите новый email");
+                    if(proof && (await client.query("SELECT id FROM email_auth_challenges WHERE change_proof_id=$1",[proof.id])).rows.length)throw forbidden("EMAIL_CURRENT_PROOF_REQUIRED","Подтвердите текущий email заново");
+                    const previous=(await client.query<Challenge>("SELECT * FROM email_auth_challenges WHERE transport='native' AND email_canonical=$1 AND purpose=$2 AND bound_session_id=$3 AND native_client_id=$4 AND state IN ('queued','sent','delivery_failed') FOR UPDATE",[email,purpose,ctx.actor.sessionId,ctx.clientId])).rows;
+                    if(previous.some(x=>x.resend_after.getTime()>Date.now() && x.expires_at.getTime()>Date.now()))throw rateError(60);
+                    await this.budgets(client,email!,ctx.ip);await this.nativeFence(client,ctx,true);if(purpose==="change")await this.currentProof(client,proofId??row!.change_proof_id,ctx,originalId);
+                    await client.query("UPDATE email_auth_challenges SET state='superseded',superseded_at=now(),code_ciphertext=NULL WHERE id=ANY($1::uuid[])",[previous.map(x=>x.id)]);
+                    const challengeId=randomUUID(),code=newEmailCode();row=(await client.query<Challenge>(`INSERT INTO email_auth_challenges(id,purpose,email_canonical,email_display,origin,bound_user_id,bound_session_id,return_path,code_hash,code_ciphertext,expires_at,resend_after,transport,native_client_id,original_method_id,change_proof_id)
+                        VALUES($1,$2,$3,$4,NULL,$5,$6,'/profile/settings/login-methods',$7,$8,$9,$10,'native',$11,$12,$13) RETURNING *`,[challengeId,purpose,email,target?.display??own.email_display,ctx.actor.userId,ctx.actor.sessionId,emailCodeHash(this.env.EMAIL_AUTH_HMAC_SECRET!,challengeId,1,code),sealSecret(this.env.EMAIL_AUTH_ENCRYPTION_SECRET!,code),cap,new Date(clock.now.getTime()+60000),ctx.clientId,originalId,proof?.id??null])).rows[0]!;
+                    await this.nativeFence(client,ctx,true);await this.enqueue(client,row.id,row.generation);outcome={statusCode:202,body:this.nativeChangeChallenge(row)};
+                }else if(command==="resend"){
+                    if(!["queued","sent","delivery_failed"].includes(row!.state)||row!.expires_at.getTime()<=Date.now())throw invalidCode();
+                    if(row!.resend_after.getTime()>Date.now())throw rateError(Math.ceil((row!.resend_after.getTime()-Date.now())/1000));
+                    await this.budgets(client,email!,ctx.ip);await this.nativeFence(client,ctx,true);if(purpose==="change")await this.currentProof(client,proofId??row!.change_proof_id,ctx,originalId);row=await this.rotateChallenge(client,row!);
+                    row=(await client.query<Challenge>("UPDATE email_auth_challenges SET expires_at=LEAST(expires_at,$2::timestamptz) WHERE id=$1 RETURNING *",[row.id,cap])).rows[0]!;
+                    await this.nativeFence(client,ctx,true);await this.enqueue(client,row.id,row.generation);outcome={statusCode:202,body:this.nativeChangeChallenge(row)};
+                }else{
+                    await this.nativeFence(client,ctx,true);const failure=await this.codeFailure(client,row!,body.code as string);
+                    if(failure)outcome=this.nativeRefusal(failure);
+                    else{
+                        const error=purpose==="change"?await this.replaceEmailMethod(client,row!,ctx.actor.userId,async()=>{await this.nativeFence(client,ctx,true);await this.currentProof(client,row!.change_proof_id,ctx,originalId);}):undefined;
+                        await this.nativeFence(client,ctx,true);await this.consumeChallenge(client,row!.id);
+                        outcome=error?this.nativeRefusal(error):{statusCode:200,body:{operation:phase,status:purpose==="change_current"?"proved":"changed",expectedMethodId:originalId,challengeId:row!.id,generation:row!.generation,...(purpose==="change_current"?{proofChallengeId:row!.id,proofExpiresAt:row!.expires_at.toISOString()}:{})}};
+                    }
+                }
+            }catch(error){
+                if(!(error instanceof HttpException)||!["EMAIL_METHOD_CHANGED","EMAIL_CURRENT_PROOF_REQUIRED","EMAIL_UNCHANGED","RECENT_AUTH_REQUIRED",...(row&&command==="resend"?["EMAIL_CODE_INVALID_OR_EXPIRED"]:[])].includes(String((error.getResponse() as Record<string,unknown>).code)))throw error;
+                outcome=this.nativeRefusal(error);
+            }
+            if(outcome.statusCode>=400)outcome.body={...outcome.body,nativeEmailChangeReceipt:{operation:phase,command,outcome:"refused",actorId:ctx.actor.userId,sessionId:ctx.actor.sessionId,key,expectedMethodId:originalId,
+                ...(id?{challengeId:id,generation:body.expectedGeneration}:{}),...(proofId?{proofChallengeId:proofId}:{}),recovery:command==="verify" && outcome.body.code==="EMAIL_CODE_INVALID_OR_EXPIRED" && row && ["queued","sent"].includes(row.state) && row.expires_at.getTime()>Date.now() && row.verify_attempts<4?"code":"restart"}};
+            await this.idempotency.complete(client,{...input,...outcome});return outcome;
+        });
+        return this.nativeResult(result);
+    }
+    issueNativeChange(request:FastifyRequest,purpose:"change_current"|"change",body:unknown){return this.nativeChange(request,purpose,"issue",body);}
+    resendNativeChange(request:FastifyRequest,purpose:"change_current"|"change",id:string,body:unknown){return this.nativeChange(request,purpose,"resend",body,id);}
+    verifyNativeChange(request:FastifyRequest,purpose:"change_current"|"change",id:string,body:unknown){return this.nativeChange(request,purpose,"verify",body,id);}
+    async statusNativeChange(request:FastifyRequest,purpose:"change_current"|"change",id:string){
+        const ctx=await this.nativeContext(request,false);if(!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id))throw notFound("EMAIL_CHALLENGE_NOT_FOUND","Запрос не найден");
+        const peek=(await this.pool.query<Challenge>("SELECT * FROM email_auth_challenges WHERE id=$1",[id])).rows[0];if(!peek)throw notFound("EMAIL_CHALLENGE_NOT_FOUND","Запрос не найден");this.nativeChangeBinding(peek,ctx,purpose);
+        return this.transaction(async client=>{await this.emailFence(client,peek.email_canonical);await this.nativeFence(client,ctx,false);const row=(await client.query<Challenge>("SELECT * FROM email_auth_challenges WHERE id=$1 FOR UPDATE",[id])).rows[0];if(!row)throw notFound("EMAIL_CHALLENGE_NOT_FOUND","Запрос не найден");this.nativeChangeBinding(row,ctx,purpose);await this.nativeFence(client,ctx,false);return this.nativeChangeChallenge(row);});
+    }
 }

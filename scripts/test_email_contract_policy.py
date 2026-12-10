@@ -3,7 +3,7 @@ import copy
 import json
 import unittest
 from pathlib import Path
-from check_foundation import contract_errors
+from check_foundation import contract_errors, EMAIL_CHANGE_TRANSPORTS
 
 
 class EmailProofContractPolicy(unittest.TestCase):
@@ -63,9 +63,9 @@ class EmailProofContractPolicy(unittest.TestCase):
         for route, methods in doc["paths"].items():
             if "/email/" not in route: continue
             for method, op in methods.items():
-                if method not in {"get", "post", "delete"} or "x-email-link-transports" in op or (route, method)==("/me/auth-methods/email", "delete"): continue
+                if method not in {"get", "post", "delete"} or "x-email-link-transports" in op or (route, method)==("/me/auth-methods/email", "delete") or (route, method) in EMAIL_CHANGE_TRANSPORTS: continue
                 self.assertNotIn({"NativeBearer": []}, op.get("security", []), route)
-        for route in ["/auth/email/challenges/{challengeId}/verify", "/me/auth-methods/email/link/challenges/{challengeId}/status", "/me/auth-methods/email/change/challenges/{challengeId}/verify"]:
+        for route in ["/auth/email/challenges/{challengeId}/verify", "/me/auth-methods/email/link/challenges/{challengeId}/status", "/me/auth-methods/email/change/challenges/{challengeId}/status"]:
             candidate = copy.deepcopy(doc); op = candidate["paths"][route]["post"]
             op["parameters"] = [p for p in op["parameters"] if p.get("name") != "Origin"]
             self.assertTrue(any("business mutation needs required Idempotency-Key" in error for error in contract_errors(candidate)[0]))
@@ -105,6 +105,35 @@ class EmailProofContractPolicy(unittest.TestCase):
                 elif change=="response":op["responses"]["409"]["content"]["application/problem+json"]["schema"]={"type":"object"}
                 else:doc["paths"]["/me/auth-methods/email/change/challenges"]["post"]["x-email-unlink-transports"]=op["x-email-unlink-transports"]
                 self.assertTrue(any("closed email unlink transport" in error for error in contract_errors(doc)[0]))
+
+    def test_native_change_exact_eight_closed_optins_keep_owner_proof_and_receipt_security(self):
+        original=json.loads((Path(__file__).resolve().parent.parent / "packages/contracts/openapi.json").read_text())
+        self.assertEqual(contract_errors(original)[0], [])
+        for (route,method), entry in EMAIL_CHANGE_TRANSPORTS.items():
+            changes=["marker","anonymous","mixed","origin","phase","wrong_route","missing","success"]
+            if method=="post":changes += ["key","native_key","csrf","body","field","terminal","owner","receipt"]
+            for change in changes:
+                with self.subTest(route=route,change=change):
+                    doc=copy.deepcopy(original);op=doc["paths"][route][method]
+                    if change=="marker":op["x-email-change-transports"]["protocol"]="invented"
+                    elif change=="anonymous":op["security"].append({})
+                    elif change=="mixed":op["x-email-change-transports"]["native"]["rejectConsumerCookie"]=False
+                    elif change=="origin":op["x-email-change-transports"]["browser"]["requiredHeaders"]=[]
+                    elif change=="phase":op["x-email-change-transports"]["phase"]="email_link"
+                    elif change=="wrong_route":doc["paths"][route+"/invented"]=doc["paths"].pop(route)
+                    elif change=="missing":del doc["paths"][route][method]
+                    elif change=="success":op["responses"]["200" if entry[2] in {"status","verify"} else "202"]["content"]["application/json"]["schema"]={"type":"object"}
+                    elif change in {"key","csrf"}:op["parameters"]=[p for p in op["parameters"] if p.get("name")!={"key":"Idempotency-Key","csrf":"X-CSRF-Token"}[change]]
+                    elif change=="native_key":op["x-email-change-transports"]["native"]["idempotencyKey"]="optional"
+                    elif change=="body":op["requestBody"]["content"]["text/plain"]={}
+                    elif change=="field":doc["components"]["schemas"][entry[3]]["properties"]["actorId"]={"type":"string"}
+                    elif change=="terminal":del op["x-email-change-terminal-receipt"]
+                    elif change=="owner":doc["components"]["schemas"]["NativeEmailChangeTerminalReceipt"]["oneOf"][0]["required"].remove("sessionId")
+                    else:op["responses"]["403"]["content"]["application/problem+json"]["schema"]={"type":"object"}
+                    self.assertTrue(any("closed email change transport" in error for error in contract_errors(doc)[0]))
+        for route in ["/auth/email/challenges","/me/auth-methods/email/change/challenges/{challengeId}/status"]:
+            doc=copy.deepcopy(original);doc["paths"][route]["post"]["x-email-change-transports"]=original["paths"][next(iter(EMAIL_CHANGE_TRANSPORTS))[0]]["post"]["x-email-change-transports"]
+            self.assertTrue(any("closed email change transport" in e for e in contract_errors(doc)[0]))
 
 
 if __name__ == "__main__":

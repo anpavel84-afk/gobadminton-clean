@@ -50,7 +50,8 @@ run("native email ADD with original session authority and immutable receipts",()
  });
  it("requires exact four opt-ins, JSON/flow/key; invalid and mixed credentials never fall back",async()=>{
   const a=await actor(),browser=await sessions.createConsumerSession(a.id),c=await issue(a);
-  for(const url of ["/v1/auth/email/challenges",`${base}/${c.id}/status`,"/v1/me/auth-methods/email/change/current/challenges","/v1/me/auth-methods/email/change/challenges"]){const r=await post(a,url,{email:c.email,code:"12345678"});expect(r.statusCode,r.body).toBe(401);}
+  for(const url of ["/v1/auth/email/challenges",`${base}/${c.id}/status`]){const r=await post(a,url,{email:c.email,code:"12345678"});expect(r.statusCode,r.body).toBe(401);}
+  for(const url of ["/v1/me/auth-methods/email/change/current/challenges","/v1/me/auth-methods/email/change/challenges"]){const r=await post(a,url,{email:c.email,code:"12345678"});expect(r.statusCode,r.body).toBe(422);expect(r.json().code).toBe("EMAIL_REQUEST_INVALID");}
   const invalidUnlink=await app.inject({method:"DELETE",url:"/v1/me/auth-methods/email",headers:headers(a),payload:{}});expect(invalidUnlink.statusCode).toBe(422);expect(invalidUnlink.json().code).toBe("EMAIL_REQUEST_INVALID");
   for(const authorization of ["invalid",`Bearer ${"x".repeat(43)}`,`Bearer ${a.accessToken}, Bearer ${a.accessToken}`])expect((await app.inject({method:"POST",url:base,headers:{...headers(a),authorization},payload:{email:c.email}})).statusCode).toBe(401);
   expect((await app.inject({method:"POST",url:base,headers:headers(a),cookies:{[SESSION_COOKIE]:browser.sessionToken},payload:{email:c.email}})).statusCode).toBe(403);
