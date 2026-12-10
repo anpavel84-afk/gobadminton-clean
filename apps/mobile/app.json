@@ -50,7 +50,7 @@
           ]
         }
       ],
-      "versionCode": 97
+      "versionCode": 98
     },
     "plugins": [
       "./plugins/with-native-library-packaging.cjs",

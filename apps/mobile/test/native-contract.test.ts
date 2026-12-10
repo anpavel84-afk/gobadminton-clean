@@ -113,7 +113,7 @@ test('conditions use server counts, timezone and external price terms without im
 });
 
 test('native navigation/version source binds canonical WEB order and paths while owners stay above Stack', () => {
-  assert.equal(JSON.parse(read('../app.json')).expo.android.versionCode, 97);
+  assert.equal(JSON.parse(read('../app.json')).expo.android.versionCode, 98);
   const nav = read('../src/components/main-navigation.tsx');
   const paths = read('../../web/src/components/consumer/nav-icon-paths.tsx');
   for (const section of ['games', 'players', 'mine', 'messages']) {
@@ -133,4 +133,43 @@ test('native navigation/version source binds canonical WEB order and paths while
   assert.ok(owners.length > 0);
   assert.doesNotMatch(owners, /key=/);
   assert.match(nav, /paddingBottom: insets.bottom/);
+});
+
+test('cold cover does not measure the Onest wordmark before font registration', async () => {
+  const ts = await import('typescript'), { runInNewContext } = await import('node:vm');
+  const source = read('../src/components/ui.tsx');
+  const code = source.slice(source.indexOf('export function BrandLockup('), source.indexOf('export function PrimaryButton('))
+    .replace('export function', 'function');
+  type Element = { type: string; props: Record<string, unknown>; children: Array<Element | string> };
+  const createElement = (type: string, props: Record<string, unknown> | null, ...children: Element[]): Element =>
+    ({ type, props: props ?? {}, children: children.flat().filter(Boolean) });
+  const js = ts.transpileModule(code + '\nBrandLockup;', {
+    compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+  const render = runInNewContext(js, {
+    React: { createElement }, View: 'View', Text: 'Text', SvgXml: 'SvgXml',
+    styles: { brand: {}, mark: {}, brandName: { fontFamily: 'Onest' } }, colors, brandMarkXml,
+  }) as (props: { launch?: boolean; light?: boolean; wordmarkReady?: boolean }) => Element;
+  const find = (root: Element, type: string): Element[] => [
+    ...(root.type === type ? [root] : []),
+    ...root.children.flatMap(child => typeof child === 'object' ? find(child, type) : []),
+  ];
+  // Loading and font-error cover states retain the approved SVG and accessible label,
+  // but create no custom-family Text that could populate native fallback-width caches.
+  for (const phase of ['loading', 'error']) {
+    const tree = render({ light: true, wordmarkReady: false });
+    assert.equal(tree.props.accessibilityLabel, 'GoBadminton', phase);
+    assert.equal(find(tree, 'SvgXml').length, 1, phase);
+    assert.equal(find(tree, 'Text').length, 0, phase);
+  }
+  for (const props of [{ light: true, wordmarkReady: true }, { light: true }]) {
+    const texts = find(render(props), 'Text');
+    assert.deepEqual(texts.map(text => text.children.join('')), ['Go', 'Badminton']);
+    assert.deepEqual(texts.map(text => (text.props.style as Array<{ fontWeight?: string }>)[1]!.fontWeight), ['700', '500']);
+    assert.ok(texts.every(text => text.props.allowFontScaling === false));
+  }
+  assert.equal(find(render({ launch: true, wordmarkReady: false }), 'Text').length, 0);
+  const layout = read('../app/_layout.tsx');
+  assert.match(layout, /wordmarkReady=\{font === 'ready'\}/);
+  assert.match(layout, /key=\{font === 'ready' \? 'brand-onest' : 'brand-fallback'\}/);
 });

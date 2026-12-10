@@ -25,12 +25,12 @@ export function Label({ style, ...props }: ComponentProps<typeof Text>) {
   const accessibility = nativeLabelAccessibility(props.accessibilityRole, props.accessibilityLiveRegion);
   return <Text {...props} {...accessibility} allowFontScaling={typography.allowFontScaling} style={[styles.text, style]} />;
 }
-export function BrandLockup({ launch = false, light = false }: { launch?: boolean; light?: boolean }) {
+export function BrandLockup({ launch = false, light = false, wordmarkReady = true }: { launch?: boolean; light?: boolean; wordmarkReady?: boolean }) {
   return <View accessible accessibilityRole="image" accessibilityLabel="GoBadminton" style={[styles.brand, launch && { flex: 1, alignSelf: 'center', justifyContent: 'center' }]}>
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.mark, !light && !launch && { width: 112, height: 64 }, launch && { width: 168, height: 96 }]}>
       <SvgXml xml={brandMarkXml} width={launch ? 168 : light ? 47 : 112} height={launch ? 96 : light ? 32 : 63.7} style={!light && !launch ? { transform: [{ translateX: -7.71 }] } : undefined} accessible={false} />
     </View>
-    {!launch && light && <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: 'row', flexShrink: 0 }}>
+    {!launch && light && wordmarkReady && <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: 'row', flexShrink: 0 }}>
       <Text accessible={false} allowFontScaling={false} style={[styles.brandName, { fontWeight: '700', color: colors.onPurple }]}>Go</Text>
       <Text accessible={false} allowFontScaling={false} style={[styles.brandName, { fontWeight: '500', color: colors.onPurple }]}>Badminton</Text>
     </View>}

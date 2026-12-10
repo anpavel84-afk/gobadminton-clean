@@ -93,7 +93,7 @@ export default function Players() {
   const [mapFilter,setMapFilter] = useState(false), filterTrigger = useRef<ComponentRef<typeof Pressable>>(null);
   const personTrigger = useRef<ComponentRef<typeof Pressable>>(null);
   const [sheetMeasurement,setSheetMeasurement] = useState<SheetMeasurement | null>(null);
-  const [controlsBottom,setControlsBottom] = useState<number | null>(null), [floatingEntryHeight,setFloatingEntryHeight] = useState(48);
+  const [controlsBottom,setControlsBottom] = useState<number | null>(null);
   const [now,setNow] = useState(Date.now());
   const [inspectionAttempt,setInspectionAttempt] = useState(0);
   const [inspection,setInspection] = useState<{row:UnifiedRow;context:RadarContactContext;preview:UnifiedPreview | null;failed:boolean} | null>(null);
@@ -315,8 +315,9 @@ export default function Players() {
     </Modal>
     <DiscoverySheet visible={!mapOpen && !!person} title="Игрок Radar" onClose={() => setSelectedPerson(null)} returnFocusRef={personTrigger}>{personContent}</DiscoverySheet>
     <FlatList data={merged.ordinary} keyExtractor={p => p.publicPlayerId}
+      style={{flex:1}}
       keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentInsetAdjustmentBehavior="never"
-      contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 22, paddingBottom: floatingEntryHeight+32, gap: 16 }}
+      contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 22, paddingBottom: 16, gap: 16 }}
       ListHeaderComponent={<View style={{ gap: 16 }}>
         <Label accessibilityRole="header" style={[styles.title, { fontSize: 32, lineHeight: Platform.OS === 'ios' ? 39 : 35 }]}>Игроки</Label>
         <Label style={{ color: colors.secondary, fontSize: 13, lineHeight: 19 }}>Найдите партнёров для хорошей игры.</Label>
@@ -398,8 +399,8 @@ export default function Players() {
         {list?.moreError != null && <><Label>Не удалось загрузить следующую страницу. Загруженные игроки сохранены.</Label><ErrorState error={list.moreError} retry={more} /></>}
         {list?.data?.nextCursor && !list.moreError && <PrimaryButton title={list.loadingMore ? 'Загружаем…' : 'Показать ещё'} disabled={list.loadingMore} onPress={more} />}
       </View>} />
-    <View pointerEvents="box-none" onLayout={event => setFloatingEntryHeight(event.nativeEvent.layout.height)}
-      style={{position:'absolute',bottom:16,left:0,right:0,alignItems:'center',paddingHorizontal:16,gap:8}}>
+    <View pointerEvents="box-none"
+      style={{flexShrink:0,alignItems:'center',paddingHorizontal:16,paddingTop:16,paddingBottom:16,gap:8}}>
     <Pressable accessibilityRole="button" accessibilityLabel="Свайп — просмотр игроков карточками"
       onPress={openSwipeBrowse}
       style={{width:Math.min(280,window.width-insets.left-insets.right-32),minHeight:48,borderRadius:999,paddingHorizontal:20,paddingVertical:12,backgroundColor:colors.ink,alignItems:'center',justifyContent:'center'}}>
