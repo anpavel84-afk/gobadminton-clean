@@ -2,6 +2,8 @@ import { useStartupContent } from '../src/startup.tsx';
 import { useCallback, useState } from 'react';
 import { Keyboard, Platform, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
+import { nativeAuth } from '../src/auth-runtime.ts';
+import { getPublicLink, retirePublicLink } from '../src/public-links.ts';
 import { publicApi } from '../src/public-api.ts';
 import { filterCities, selectedCity } from '../src/entry.ts';
 import { useResource } from '../src/hooks.ts';
@@ -12,16 +14,35 @@ import { BackLink, ErrorState, Header, Label, Loading, OutlineButton, Page, Text
 export default function ManualCity() {
   const [query, setQuery] = useState('');
   const [all, setAll] = useState(false);
+  const [publicError, setPublicError] = useState(false);
   const task = useCallback((signal: AbortSignal) => publicApi.cities(signal), []);
   const { state, retry } = useResource('cities', task);
-  const { preferences, chooseCity, storageError } = usePreferences();
+  const { preferences, chooseCity, storageError, consumePublicGoal, cancelPublicGoal, publicGoalRevision } = usePreferences();
   useStartupContent('/city', state.status === 'ready' || state.status === 'error');
   const router = useRouter();
   const matches = filterCities(state.data ?? [], all ? '' : query);
   const current = selectedCity(state.data ?? [], preferences.cityId);
-  function back() { if (router.canGoBack()) router.back(); else router.replace('/games'); }
-  function pick(cityId: string) {
+  async function back() {
+    const goal = preferences.publicGoal;
+    if (goal?.status === 'pending') {
+      if (!await cancelPublicGoal(goal.id)) { setPublicError(true); return; }
+      const incoming = getPublicLink(); if (incoming && incoming.goal.id !== goal.id) return;
+      retirePublicLink(goal.id);
+      const owner = nativeAuth.getPublicEntryOwnership(); router.replace((owner.owned || !owner.ready ? owner.route : '/games') as '/games'); return;
+    }
+    if (router.canGoBack()) router.back(); else router.replace('/games');
+  }
+  async function pick(cityId: string) {
     Keyboard.dismiss();
+    const goal = preferences.publicGoal;
+    if (goal?.status === 'pending') {
+      const captured = nativeAuth.getPublicEntryOwnership();
+      const permit = () => { const next = nativeAuth.getPublicEntryOwnership(); const incoming = getPublicLink();
+        return publicGoalRevision(goal.id) === captured.revision && captured.ready && !captured.owned && next.ready && !next.owned && next.revision === captured.revision && (!incoming || incoming.goal.id === goal.id); };
+      const path = await consumePublicGoal(goal.id, permit, cityId);
+      if (!path || !permit()) { if (!permit()) await cancelPublicGoal(goal.id); setPublicError(true); return; }
+      retirePublicLink(goal.id); router.replace(path as '/games'); return;
+    }
     chooseCity(cityId);
     if (router.canGoBack()) router.back(); else router.replace('/games');
   }
@@ -35,6 +56,7 @@ export default function ManualCity() {
       allowFontScaling style={styles.input} returnKeyType="search"
       clearButtonMode={Platform.OS === 'ios' ? 'while-editing' : undefined} />
     <TextButton title="Все доступные города" onPress={() => { setAll(true); setQuery(''); }} />
+    {publicError && <Label>Переход не завершён. Завершите текущее действие входа или повторите выбор города; ссылка не открывается автоматически.</Label>}
     {storageError && <Label>Настройки не удалось сохранить или прочитать. Этот выбор будет действовать в текущем запуске.</Label>}
     {state.status === 'loading' && <Loading title="Загружаем города…" />}
     {state.status === 'error' && <ErrorState error={state.error} retry={retry} />}

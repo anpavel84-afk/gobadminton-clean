@@ -186,3 +186,11 @@ test('native email ADD has explicit confirmation and ephemeral fields with no ch
   assert.doesNotMatch(api,/emailLink(?:Remove|Change|Unlink)/);
   assert.equal(JSON.parse(read('../app.json')).expo.android.versionCode,101);
 });
+
+test('public HTTPS detail filters are exactly fixed DEV prefixes beside unchanged callback', () => {
+  const config = JSON.parse(read('../app.json')).expo;
+  assert.deepEqual(config.android.intentFilters, [
+    { action: 'VIEW', autoVerify: true, data: [{ scheme: 'https', host: 'dev.gobadminton.ru', path: '/auth/native/callback' }], category: ['BROWSABLE', 'DEFAULT'] },
+    ...['games', 'players'].map(kind => ({ action: 'VIEW', autoVerify: true, data: [{ scheme: 'https', host: 'dev.gobadminton.ru', pathPrefix: `/${kind}/` }], category: ['BROWSABLE', 'DEFAULT'] })),
+  ]);
+});

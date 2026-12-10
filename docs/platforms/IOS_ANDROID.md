@@ -1,3 +1,9 @@
+## Public game/profile HTTPS links — SOURCE_ONLY / PARTIAL
+
+A bounded source slice admits only exact bare DEV HTTPS game/player detail links. Existing verified auth callbacks remain first; no URL can log in, change account or dispatch a business action. One typed public target is stored outside credentials, retained through the existing introduction/manual city, and durably consumed or cancelled before navigation. An ordinary icon remount with a pending goal after onboarding requires explicit resume; it cannot silently resume after auth ownership changes. Storage failures require explicit retry; auth ownership/revision and newer targets fence stale awaits. A crash after the durable tombstone and before navigation may lose that intent: routing is at most once, not atomic with the OS.
+
+Android source declares only the two fixed-host public prefixes beside the unchanged callback filter. Actual generated manifest, owned APK/OS verification and fresh first-launch device behavior remain NOT_TESTED for this slice. No domain-default mutation is proof. Browser fallback stays the existing public website. iOS AASA/effective signed Application Identifier Prefix/signing/device gates remain external; no iOS association claim. Counter101 is unchanged source preparation. Email change/remove and full native parity remain mandatory.
+
 ## #522 · native101 email ADD + approved web composition · SOURCE ONLY / PARTIAL
 
 Следующий общий source counter101 включает explicit email ADD к текущему аккаунту и восстановление четырёх согласованных UI-композиций: одинаковый bounded map CTA Games/Players, intrinsic guest Radar CTA, компактный адрес/доступность/рост и expanded venue safe-area/photo-close/contact/sticky-create layout. Backend email правила общие с web; callback/последняя цифра OTP не подтверждают команду автоматически. Change/current-mailbox proof/remove остаются обязательным последующим объёмом.

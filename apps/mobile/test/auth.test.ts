@@ -4002,3 +4002,39 @@ test('N101-QA01 receipt settlement is failclosed on durable-clear failure or a r
   gate.resolve(emailTerminal(packet));await retry;assert.equal(s.auth.getSnapshot().emailLink.status,'unknown');assert.deepEqual(JSON.parse(s.stored()!).nativeEmailLink,packet);assert.equal(s.auth.getSnapshot().status,'authenticated');assert.equal(s.calls.filter(c=>c.path.endsWith('/verify')).length,2);
  }
 });
+
+test('public entry ownership projection fences beginLogin hydrate/logout window and callback exchange without effects', async () => {
+  const s = setup(), hydration = deferred<string | null>();
+  s.store.getItem = async () => hydration.promise;
+  const before = s.auth.getPublicEntryOwnership();
+  const work = s.auth.beginLogin('/games/same-game');
+  const starting = s.auth.getPublicEntryOwnership();
+  assert.equal(starting.owned, true); assert.notEqual(starting.revision, before.revision);
+  assert.equal(s.auth.getSnapshot().status, 'hydrating'); assert.equal(s.calls.length, 0);
+  hydration.resolve(null); await work;
+  assert.equal(s.auth.getPublicEntryOwnership().owned, true);
+  const stored = s.stored(), calls = s.calls.length;
+  const projection = s.auth.getPublicEntryOwnership();
+  assert.deepEqual(Object.keys(projection).sort(), ['owned', 'ready', 'revision', 'route']);
+  assert.equal(s.stored(), stored); assert.equal(s.calls.length, calls);
+  await s.auth.cancelLogin(); assert.notEqual(s.auth.getPublicEntryOwnership().revision, projection.revision);
+  const callbackOwner = setup(envelope), gate = deferred<unknown>();
+  callbackOwner.setHandler(async path => path === '/auth/native/exchange' ? gate.promise : me);
+  const exchange = callbackOwner.auth.callback(callback); await new Promise(done => setImmediate(done));
+  assert.equal(callbackOwner.auth.getPublicEntryOwnership().owned, true);
+  gate.resolve(credentials); await exchange;
+  assert.equal(callbackOwner.calls.filter(c => c.path === '/auth/native/exchange').length, 1);
+});
+test('public entry ownership includes real attach detach and email UNKNOWN; projection never changes packets or dispatches', async () => {
+  for (const prepare of [attachReady, detachReady, emailReady]) {
+    const s = await prepare(); assert.equal(s.auth.getPublicEntryOwnership().owned, true);
+    if ('callback' in s && typeof s.callback === 'string') {
+      await s.auth.callback(s.callback); s.setHandler(async () => { throw Error('lost'); });
+      if (s.auth.getSnapshot().attach.status === 'ready') await s.auth.confirmAttach(); else await s.auth.confirmDetach();
+    } else { s.setHandler(async () => { throw Error('lost'); }); await s.auth.issueEmailLink('one@example.test'); }
+    const stored = s.stored(), calls = s.calls.length;
+    for (let i = 0; i < 3; i++) assert.equal(s.auth.getPublicEntryOwnership().owned, true);
+    assert.equal(s.stored(), stored); assert.equal(s.calls.length, calls);
+    assert.equal(s.auth.getSnapshot().status, 'authenticated');
+  }
+});

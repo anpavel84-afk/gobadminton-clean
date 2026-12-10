@@ -1,8 +1,10 @@
+import { parsePublicGoal } from './public-links.ts';
+import type { PublicGoal } from './public-links.ts';
 import {
   canonicalGamePath, canonicalPlayerPath, canonicalPostgamePath, canonicalVenuePath,
 } from './native-auth-protocol.ts';
 import type { City } from './public-api.ts';
-export type Preferences = { storyCompleted: boolean; cityId: string | null };
+export type Preferences = { storyCompleted: boolean; cityId: string | null; publicGoal?: PublicGoal };
 export const emptyPreferences: Preferences = { storyCompleted: false, cityId: null };
 export function parsePreferences(raw: string | null): Preferences {
   if (!raw) return { ...emptyPreferences };
@@ -10,7 +12,9 @@ export function parsePreferences(raw: string | null): Preferences {
     const data: unknown = JSON.parse(raw);
     if (!data || typeof data !== 'object') return { ...emptyPreferences };
     const row = data as Record<string, unknown>;
+    const publicGoal = parsePublicGoal(row.publicGoal);
     return {
+      ...(publicGoal ? { publicGoal } : {}),
       storyCompleted: row.storyCompleted === true,
       cityId: typeof row.cityId === 'string' && row.cityId.length > 0 && row.cityId.length <= 128 ? row.cityId : null,
     };
