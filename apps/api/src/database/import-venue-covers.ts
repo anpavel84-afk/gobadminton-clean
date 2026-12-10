@@ -6,7 +6,7 @@ import path from "node:path";
 import { randomBytes } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { createDatabase } from "./client";
-import { ProblemHttpException } from "../auth/problem";
+import { ProblemHttpException, problem } from "../auth/problem";
 import { loadEnv } from "../config/env";
 import { adminTransaction, appendAudit } from "../admin/admin-db";
 import { AvatarService } from "../profiles/avatar.service";
@@ -64,7 +64,7 @@ import {
 import { VENUE_GALLERY_MAX } from "../venues/venue-gallery";
 import {
   bindVenueCreditPublication,
-  bindVenueDescriptionPublication,
+  bindVenuePublicDataPublication,
   captureCoverAdmission,
   coverAdmissionFingerprint,
   coverAdmissionKeyHash,
@@ -77,7 +77,7 @@ import {
   planCoverAcceptedReplay,
   planCoverAttemptReplay,
   planPublicDataAttemptReplay,
-  publicDataDescriptionCandidate,
+  publicDataTextCandidates,
   type CoverAdmissionCapture,
   type CoverAdmissionRecord,
   type PublicDataAttemptRecord,
@@ -1377,6 +1377,14 @@ async function applyPublicDataItem(
   const planned = await planPublicDataItemState(c, manifest.batch, item, current);
   if (planned.result.action !== "READY" || !current) return planned.result;
 
+  // Rebuild required fields from the locked snapshot before touching public state.
+  const candidates = publicDataTextCandidates(current, item);
+  if (candidates.length > 0 && !services) throw new Error("PUBLIC_DATA_MODERATION_REQUIRED");
+  if (candidates.some((candidate) => !textPrep.approval.fields.some((field) =>
+    field.surface === candidate.surface && field.text === candidate.text,
+  ))) {
+    throw problem(503, "MODERATION_POLICY_MISMATCH", "Проверка содержимого временно недоступна");
+  }
   const keyHash = publicDataKeyHash(manifest.batch, item.venueId);
   const touchIdentity = item.identity !== undefined;
   const nextIdentity = touchIdentity
@@ -1467,8 +1475,13 @@ async function applyPublicDataItem(
     throw new Error("PUBLIC_DATA_READBACK_MISMATCH");
   }
 
-  if (services && textPrep.committed.length > 0) {
-    await bindVenueDescriptionPublication(c, services.moderation, textPrep, {
+  if (services && candidates.length > 0) {
+    const committed = candidates.map(({ surface }) => ({
+      surface,
+      text: surface === "venue_name" ? updated.name
+        : surface === "venue_address" ? updated.address : (updated.public_description ?? ""),
+    }));
+    await bindVenuePublicDataPublication(c, services.moderation, textPrep, committed, {
       venueId: item.venueId,
       resourceVersion: updated.version,
       actorUserId: userId,
@@ -1617,14 +1630,12 @@ export async function importVenuePublicData(
               if (attemptGate.action !== "READY") {
                 result = attemptGate;
               } else {
-                const candidate = publicDataDescriptionCandidate(preview, item);
-                if (candidate) {
-                  const approval = await services.moderation.approveTexts(userId, [candidate]);
-                  textPrep = {
-                    approval,
-                    committed: [{ surface: "venue_description", text: candidate.text }],
-                  };
-                }
+                const candidates = publicDataTextCandidates(preview, item);
+                const approval = await services.moderation.approveTexts(userId, candidates);
+                textPrep = {
+                  approval,
+                  committed: candidates.map(({ surface, text }) => ({ surface, text })),
+                };
                 result = await adminTransaction(pool, async (c) =>
                   applyPublicDataItem(c, principalId, userId, manifest, item, textPrep, services),
                 );
@@ -1679,7 +1690,7 @@ export async function main(argv:string[], raw:NodeJS.ProcessEnv = process.env):P
     const manifest = validatePublicDataManifest(JSON.parse((await readBatchFile(dir, file, 256 * 1024)).toString("utf8")));
     const env = loadEnv(raw), { pool } = createDatabase(env.DATABASE_URL);
     try {
-      // Narrow moderation injection for description gate only; dry-run still skips provider.
+      // Existing public text moderation for changed name/address/description; dry-run skips provider.
       const moderation = new ContentModerationService(pool, env, new OpenAIModerationProvider(env));
       return await importVenuePublicData(
         pool, manifest, actor, apply, (line) => console.log(JSON.stringify(line)),
