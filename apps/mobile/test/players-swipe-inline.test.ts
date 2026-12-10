@@ -8,12 +8,20 @@ const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8'
 test('Owner #522: Swipe is a persistent floating list action from initial layout', () => {
   const players = read('../app/players/index.tsx');
   const header = players.slice(players.indexOf('ListHeaderComponent='), players.indexOf('renderItem='));
-  const floating = players.slice(players.indexOf('<View pointerEvents="box-none" onLayout={event => setFloatingEntryHeight'));
+  const listStart = players.indexOf('<FlatList data=');
+  const dockStart = players.indexOf('<View pointerEvents="box-none"', listStart);
+  const dockEnd = players.indexOf('</ScreenFrame>', dockStart);
+  assert.ok(listStart >= 0 && dockStart > listStart && dockEnd > dockStart, 'Players list and action dock must exist');
+  const list = players.slice(listStart, dockStart);
+  const floating = players.slice(dockStart, dockEnd);
+  assert.ok(list.trimEnd().endsWith('/>'), 'Persistent dock must be an unconditional sibling after the list');
   assert.doesNotMatch(header, /openSwipeBrowse/);
   assert.doesNotMatch(players, /showFloatingSwipe|inlineSwipeBottom|scrollOffset/);
   assert.match(floating, /onPress=\{openSwipeBrowse\}/);
   assert.match(floating, /radarState\.activation\?\.state === 'active' && <NativeMapButton/);
-  assert.match(players, /paddingBottom: floatingEntryHeight\+32/);
+  assert.match(list, /style=\{\{flex:1\}\}/);
+  assert.match(floating, /flexShrink:0/);
+  assert.doesNotMatch(floating, /position:\s*['"]absolute['"]/);
   assert.match(players, /const openSwipeBrowse = \(\) => \{ browse\.stage\(filters, list\?\.data \?\? null\); router\.push\('\/players\/browse'\); \};/);
 });
 
