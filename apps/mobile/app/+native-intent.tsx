@@ -4,13 +4,16 @@ import { nativeAuth } from '../src/auth-runtime.ts';
 import { canonicalMessagePath, canonicalReturnPath, isNativeCallback } from '../src/native-auth-protocol.ts';
 
 /** Expo Router intercepts the external URL before placing it in navigation history/params. */
-export async function redirectSystemPath({ path }: { path: string; initial: boolean }) {
+export async function redirectSystemPath({ path, initial }: { path: string; initial: boolean }) {
   if (isNativeCallback(path)) {
     try {
       const destination = await nativeAuth.callback(path);
       return canonicalReturnPath(destination) ?? canonicalReturnPath(nativeAuth.getSnapshot().returnPath) ?? '/profile';
     } catch { return '/profile'; }
   }
+  // Expo Router synthesizes this exact configured root when an ordinary launcher has no URL.
+  // Entry retains hydration, intro/city and existing auth-return ownership.
+  if (initial && path === 'gobadminton-dev:///') return '/';
   // A nonapproved/custom-scheme callback cannot bypass the exact verified HTTPS tuple.
   try { if (new URL(path, 'https://dev.gobadminton.ru').pathname === '/auth/native/callback') return '/profile'; }
   catch { return '/games'; }

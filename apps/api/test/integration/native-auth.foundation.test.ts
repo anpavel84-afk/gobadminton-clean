@@ -110,13 +110,15 @@ run("native auth atomic handoff and refresh foundation",()=>{
       expect(response.statusCode,response.body).toBe(200);
       expect(response.headers["cache-control"]).toBe("no-store");
       const items=response.json().items;
-      expect(items).toEqual([
+      const methodId=(await pool.query<{id:string}>("SELECT id FROM email_auth_methods WHERE user_id=$1 AND status='active'",[actor.id])).rows[0]!.id;
+      const browserExpected=[
         {method:provider,type:"oauth",status:"connected",linkedAt:expect.any(String)},
         {method:"email",type:"email_code",status:"connected",maskedEmail:"p***@example.test",linkedAt:expect.any(String)},
-      ]);
+      ];
+      expect(items).toEqual(browserExpected.map(item=>item.method==="email"?{...item,methodId}:item));
       for(const secret of [emailA,emailB,a.id,b.id,issued.accessToken,issued.refreshToken,issued.sessionId]) expect(response.body).not.toContain(secret);
       const cookie=await app.inject({url:inventoryUrl,headers:{cookie:actor.cookie}});
-      expect(cookie.statusCode).toBe(200);expect(cookie.json()).toEqual(response.json());expect(cookie.headers["cache-control"]).toBe("no-store");
+      expect(cookie.statusCode).toBe(200);expect(cookie.json()).toEqual({items:browserExpected});expect(cookie.body).not.toContain(methodId);expect(cookie.headers["cache-control"]).toBe("no-store");
       expect((await app.inject({url:inventoryUrl,headers:{...headers,cookie:actor.cookie}})).statusCode).toBe(403);
       // Other provider routes retain their existing cookie-only policy.
       expect((await app.inject({url:"/v1/me/linked-providers",headers})).statusCode).toBe(401);
@@ -160,7 +162,7 @@ run("native auth atomic handoff and refresh foundation",()=>{
       const revokePid=(await revokePool.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
       await blocker.query("BEGIN");await blocker.query("LOCK TABLE email_auth_methods IN ACCESS EXCLUSIVE MODE");
       reading=service.inventory(principal);
-      await waitForLock(readPid,"SELECT email_display");
+      await waitForLock(readPid,"SELECT id, email_display");
       revoking=new SessionService(revokePool,env).revokeSession(issued.sessionId);
       await waitForLock(revokePid,"FOR NO KEY UPDATE");
       await blocker.query("COMMIT");
