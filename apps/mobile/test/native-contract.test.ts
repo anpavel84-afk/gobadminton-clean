@@ -175,12 +175,12 @@ test('cold cover does not measure the Onest wordmark before font registration', 
 });
 
 
-test('native email ADD has explicit confirmation and ephemeral fields with no change/remove claim',()=>{
+test('native email ADD remains explicit beside REMOVE while CHANGE stays unavailable',()=>{
   const profile=read('../app/profile.tsx');
   assert.match(profile,/title="Подтвердить и подключить email" onPress=/);
   assert.match(profile,/value=\{emailCode\} onChangeText=\{value=>setEmailCode/);
-  assert.match(profile,/setEmailCode\(''\);setEmailAddress\(''\);void auth.cancelEmailLink/);
-  assert.match(profile,/Изменить или отключить email пока можно в веб-версии/);
+  assert.match(profile,/setEmailCode\(''\);setEmailAddress\(''\);void auth.cancelEmailUnlink\?\.\(\);void auth.cancelEmailLink/);
+  assert.match(profile,/Изменить email пока можно в веб-версии; native CHANGE/);
   const api=read('../src/native-api.ts');
   for(const name of ['emailLinkIssue','emailLinkStatus','emailLinkResend','emailLinkVerify'])assert.ok(api.includes(name));
   assert.doesNotMatch(api,/emailLink(?:Remove|Change|Unlink)/);
@@ -193,4 +193,12 @@ test('public HTTPS detail filters are exactly fixed DEV prefixes beside unchange
     { action: 'VIEW', autoVerify: true, data: [{ scheme: 'https', host: 'dev.gobadminton.ru', path: '/auth/native/callback' }], category: ['BROWSABLE', 'DEFAULT'] },
     ...['games', 'players'].map(kind => ({ action: 'VIEW', autoVerify: true, data: [{ scheme: 'https', host: 'dev.gobadminton.ru', pathPrefix: `/${kind}/` }], category: ['BROWSABLE', 'DEFAULT'] })),
   ]);
+});
+
+test('native email REMOVE exposes separate intentional confirm and no CHANGE transport or counter change',()=>{
+ const profile=read('../app/profile.tsx');assert.match(profile,/title="Отключить email" onPress=\{\(\)=>auth.chooseEmailUnlink\(item.methodId!\)\}/);
+ assert.match(profile,/title="Да, отключить email" onPress=\{\(\)=>void auth.confirmEmailUnlink\(\)\}/);
+ assert.match(profile,/Повторить ту же операцию отключения email/);
+ const api=read('../src/native-api.ts');assert.match(api,/emailUnlink:.*request\('\/me\/auth-methods\/email','DELETE'/);assert.doesNotMatch(api,/email(?:Unlink|Link)Change/);
+ const contracts=read('../../../packages/contracts/openapi.json');assert.match(contracts,/native-email-unlink-v1/);
 });

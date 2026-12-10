@@ -1,3 +1,7 @@
+## Native email REMOVE — SOURCE_ONLY / PARTIAL · 2026-12-10
+
+Profile adds an explicit current-account email removal confirmation bound to the exact owner-only method ID. The existing User/last-usable credential rule and original15-minute native session freshness are shared with browser business rules; refresh never renews recency. No current-mailbox code or SMTP is required by existing REMOVE policy. A completed own receipt can replay after recency expiry while the original actor/session/family remains active; UNKNOWN never dispatches automatically and status/inventory cannot resolve it. Browser CHANGE/current-mailbox proof remains unchanged and native CHANGE remains mandatory unfinished. Counter102/config/dependencies are unchanged. This source slice does not claim CI/DEV/binary/runtime/provider/Owner acceptance or full parity; historical checkpoints/FAILs below remain scoped to their original source.
+
 ## #522 · native102 public links checkpoint · SOURCE ONLY / PARTIAL · 2026-12-10
 
 Current source counter102 combines accepted DEV101 with the bounded public game/profile HTTPS-link source slice; auth callbacks keep precedence and links never dispatch an automatic business action.

@@ -68,7 +68,7 @@ export default function Profile() {
   const scrollSettingsOnLayout = useRef(false);
   const { loadAuthMethods, retireAuthMethods, cancelDetach, cancelAttach, loadAttachMethods } = auth;
   useEffect(()=>{setEmailCode('');setEmailAddress('');},[auth.status,auth.me?.id,auth.me?.session.id]);
-  useFocusEffect(useCallback(()=>()=>{setEmailCode('');setEmailAddress('');void auth.cancelEmailLink?.();},[auth.cancelEmailLink]));
+  useFocusEffect(useCallback(()=>()=>{setEmailCode('');setEmailAddress('');void auth.cancelEmailUnlink?.();void auth.cancelEmailLink?.();},[auth.cancelEmailLink,auth.cancelEmailUnlink]));
   useFocusEffect(useCallback(() => () => { void cancelDetach(); void cancelAttach?.(); }, [cancelDetach,cancelAttach]));
   useFocusEffect(useCallback(() => {
     if (!settingsOpen || auth.status !== 'authenticated') { retireAuthMethods(); return; }
@@ -84,7 +84,7 @@ export default function Profile() {
     setSettingsOpen(open => {
       const next = !open;
       if (next) scrollSettingsOnLayout.current = true;
-      else {setEmailCode('');setEmailAddress('');void auth.cancelEmailLink?.();void cancelDetach();void cancelAttach?.();}
+      else {setEmailCode('');setEmailAddress('');void auth.cancelEmailUnlink?.();void auth.cancelEmailLink?.();void cancelDetach();void cancelAttach?.();}
       return next;
     });
   }
@@ -162,6 +162,7 @@ export default function Profile() {
               <Label>{item.type === 'email_code' ? 'Email' : providerLabel(item.method)}</Label>
               {item.type === 'email_code' && <Label>{item.maskedEmail}</Label>}
               <Label style={{ color: colors.secondary }}>Подключён</Label>
+              {item.type==='email_code' && item.methodId && auth.authMethods.items.length>=2 && ['idle','done','error'].includes(auth.emailUnlink.status) && <TextButton title="Отключить email" onPress={()=>auth.chooseEmailUnlink(item.methodId!)} />}
               {item.type==='oauth' && (item.method==='vk' || item.method==='yandex') && auth.authMethods.items.length>=2 && ['idle','done','error'].includes(auth.detach.status) && <TextButton title={`Отключить ${providerLabel(item.method)}`} onPress={() => auth.chooseDetach(item.method as 'vk'|'yandex')} />}
             </View>)}
             {auth.authMethods.status !== 'loading' && auth.authMethods.status !== 'idle' && <TextButton title={auth.authMethods.status === 'error' ? 'Повторить загрузку способов входа' : 'Обновить способы входа'} onPress={() => void loadAuthMethods()} />}
@@ -183,6 +184,12 @@ export default function Profile() {
             {auth.attach?.status==='error' && <Label accessibilityRole="alert">{auth.attach.code==='RECENT_AUTH_REQUIRED'?'Для подключения нужен недавний вход. Отмените подключение, затем самостоятельно выйдите и войдите в этот аккаунт заново. Текущий вход сохранён.':'Не удалось подключить способ входа. Начните заново; текущий аккаунт сохранён.'}</Label>}
             {auth.attach?.status==='done' && <Label accessibilityLiveRegion="polite">Способ входа подключён.</Label>}
             {auth.attach && ['confirm','browser','ready','error'].includes(auth.attach.status) && <TextButton title="Отменить подключение" onPress={() => void auth.cancelAttach()} />}
+             {auth.emailUnlink.status==='confirm' && <View style={{gap:8}}><Label>Отключить этот email от текущего аккаунта? Должен остаться другой способ входа.</Label><TextButton title="Да, отключить email" onPress={()=>void auth.confirmEmailUnlink()} /></View>}
+             {auth.emailUnlink.status==='sending' && <Label accessibilityLiveRegion="polite">Проверяем результат отключения email…</Label>}
+             {auth.emailUnlink.status==='unknown' && <View style={{gap:8}}><Label accessibilityRole="alert">Результат отключения email не подтверждён. Список способов входа не подтверждает эту операцию.</Label><TextButton title="Повторить ту же операцию отключения email" onPress={()=>void auth.confirmEmailUnlink()} /></View>}
+             {auth.emailUnlink.status==='error' && <Label accessibilityRole="alert">{auth.emailUnlink.code==='RECENT_AUTH_REQUIRED'?'Нужен недавний вход. Самостоятельно выйдите и войдите в этот аккаунт заново. Текущий вход сохранён.':auth.emailUnlink.code==='LAST_AUTH_METHOD'?'Нельзя отключить последний способ входа.':auth.emailUnlink.code==='EMAIL_METHOD_CHANGED'?'Способ входа изменился. Обновите список и подтвердите заново.':'Операция не выполнена; текущий аккаунт сохранён.'}</Label>}
+             {auth.emailUnlink.status==='done' && <Label accessibilityLiveRegion="polite">Email отключён.</Label>}
+             {auth.emailUnlink.status==='confirm' && <TextButton title="Отменить отключение email" onPress={()=>void auth.cancelEmailUnlink()} />}
             {auth.emailLinkAvailable && auth.emailLink?.status==='idle' && ['idle','done'].includes(auth.attach.status) && ['idle','done'].includes(auth.detach.status) && <TextButton title="Добавить email" onPress={()=>auth.chooseEmailLink()} />}
             {auth.emailLink && !['idle','done'].includes(auth.emailLink.status) && <View style={{gap:8}}>
               <Label accessibilityRole="header">Подключить email к текущему аккаунту</Label>
@@ -210,7 +217,7 @@ export default function Profile() {
               <TextButton title={auth.emailLink.status==='unknown'?'Скрыть операцию email':'Отменить подключение email'} onPress={()=>{setEmailCode('');setEmailAddress('');void auth.cancelEmailLink();if(auth.emailLink.status==='unknown')setSettingsOpen(false);}} />
             </View>}
             {auth.emailLink?.status==='done' && <Label accessibilityLiveRegion="polite">Email подключён.</Label>}
-            <Label style={{ color: colors.secondary }}>Изменить или отключить email пока можно в веб-версии.</Label>
+            <Label style={{ color: colors.secondary }}>Изменить email пока можно в веб-версии; native CHANGE остаётся обязательным следующим этапом.</Label>
           </View>
           <View style={styles.card}>
             <Label accessibilityRole="header" style={styles.subtitle}>Сессии</Label>

@@ -1,4 +1,4 @@
-import type { NativeCredentials, NativeMe, NativeTransactionResponse, NativeReauthProof, NativeDetachReceipt, NativeAttachProof, NativeAttachReceipt, NativeEmailChallenge, NativeEmailReceipt, NativeEmailTerminalReceipt } from '@gobadminton/contracts/native-auth';
+import type { NativeCredentials, NativeMe, NativeTransactionResponse, NativeReauthProof, NativeDetachReceipt, NativeAttachProof, NativeAttachReceipt, NativeEmailChallenge, NativeEmailReceipt, NativeEmailTerminalReceipt, NativeEmailUnlinkReceipt, NativeEmailUnlinkTerminalReceipt } from '@gobadminton/contracts/native-auth';
 
 export const NATIVE_CLIENT_ID = 'gobadminton-native-dev';
 export const NATIVE_REDIRECT = 'https://dev.gobadminton.ru/auth/native/callback';
@@ -163,6 +163,7 @@ export type SecureEnvelope = {
   nativeDetach?: NativeDetachPacket;
   nativeAttach?: NativeAttachPacket;
   nativeEmailLink?: NativeEmailCommand;
+  nativeEmailUnlink?: NativeEmailUnlinkCommand;
 };
 function parseUnclaimedPublicRoleGoal(
   value: unknown, returnPath: string | null, generation: string, session: SecureSession, now: number,
@@ -203,7 +204,8 @@ export function parseSecureEnvelope(raw: string | null, now: number): SecureEnve
         if (row.nativeDetach!==undefined) envelope.nativeDetach=parseNativeDetachPacket(row.nativeDetach,envelope.session);
         if (row.nativeAttach!==undefined) envelope.nativeAttach=parseNativeAttachPacket(row.nativeAttach,envelope.session);
         if (row.nativeEmailLink!==undefined) envelope.nativeEmailLink=parseNativeEmailCommand(row.nativeEmailLink,envelope.session);
-        if ([envelope.nativeAttach,envelope.nativeDetach,envelope.nativeEmailLink].filter(Boolean).length>1) throw new NativeAuthError('storage');
+        if(row.nativeEmailUnlink!==undefined) envelope.nativeEmailUnlink=parseNativeEmailUnlinkCommand(row.nativeEmailUnlink,envelope.session);
+        if ([envelope.nativeAttach,envelope.nativeDetach,envelope.nativeEmailLink,envelope.nativeEmailUnlink].filter(Boolean).length>1) throw new NativeAuthError('storage');
       }
     }
     if (row.pending !== undefined) {
@@ -268,7 +270,7 @@ export function parseSessions(value: unknown): NativeSessionRow[] {
 /** Connected credentials only, separate from public sign-in availability. Extra private fields never survive parsing. */
 export type OwnAuthMethod =
   | { method: string; type: 'oauth'; status: 'connected'; linkedAt: string }
-  | { method: 'email'; type: 'email_code'; status: 'connected'; linkedAt: string; maskedEmail: string };
+  | { method: 'email'; type: 'email_code'; status: 'connected'; linkedAt: string; maskedEmail: string; methodId?:string };
 export function parseOwnAuthMethods(value: unknown): OwnAuthMethod[] {
   const row = record(value);
   if (!Array.isArray(row.items)) throw new NativeAuthError('invalid');
@@ -282,7 +284,8 @@ export function parseOwnAuthMethods(value: unknown): OwnAuthMethod[] {
     if (item.type === 'oauth') return { method: item.method, type: 'oauth', status: 'connected', linkedAt: item.linkedAt };
     if (item.type !== 'email_code' || item.method !== 'email' || typeof item.maskedEmail !== 'string'
       || !/^[^\s@]\*{3}@[^\s@]+$/.test(item.maskedEmail)) throw new NativeAuthError('invalid');
-    return { method: 'email', type: 'email_code', status: 'connected', linkedAt: item.linkedAt, maskedEmail: item.maskedEmail };
+    if(item.methodId!==undefined && !emailChallengeId(item.methodId)) throw new NativeAuthError('invalid');
+    return { method: 'email', type: 'email_code', status: 'connected', linkedAt: item.linkedAt, maskedEmail: item.maskedEmail,...(item.methodId===undefined?{}:{methodId:item.methodId as string}) };
   });
 }
 export type AuthMethod = { method: string; type: string; available: boolean };
@@ -376,4 +379,30 @@ export function parseNativeEmailTerminalReceipt(value:unknown,code:string,status
 export class NativeEmailTerminalError extends NativeReauthError {
   readonly status:number;readonly receipt:NativeEmailTerminalReceipt;
   constructor(code:string,status:number,receipt:NativeEmailTerminalReceipt) {super('refused',code);this.name='NativeEmailTerminalError';this.status=status;this.receipt=receipt;}
+}
+
+/** Durable REMOVE contains only the exact owner/key/credential metadata, never mailbox or OTP. */
+export type NativeEmailUnlinkCommand = {actorId:string;sessionId:string;key:string;expectedMethodId:string};
+export function parseNativeEmailUnlinkCommand(value:unknown,session:SecureSession):NativeEmailUnlinkCommand {
+  const row=record(value),keys=['actorId','sessionId','key','expectedMethodId'];
+  if(Object.keys(row).length!==4 || Object.keys(row).some(key=>!keys.includes(key)) || row.actorId!==session.actorId || row.sessionId!==session.sessionId || typeof row.key!=='string' || !opaque.test(row.key) || !emailChallengeId(row.expectedMethodId))throw new NativeAuthError('storage');
+  return {actorId:session.actorId,sessionId:session.sessionId,key:row.key,expectedMethodId:row.expectedMethodId};
+}
+export function parseNativeEmailUnlinkReceipt(value:unknown,command:NativeEmailUnlinkCommand):NativeEmailUnlinkReceipt {
+  const row=record(value);
+  if(row.operation!=='email_unlink' || row.status!=='unlinked' || row.expectedMethodId!==command.expectedMethodId)throw new NativeAuthError('invalid');
+  return {operation:'email_unlink',status:'unlinked',expectedMethodId:command.expectedMethodId};
+}
+export function parseNativeEmailUnlinkTerminalReceipt(value:unknown,code:string,status:number,command?:NativeEmailUnlinkCommand):NativeEmailUnlinkTerminalReceipt|undefined {
+  if(status!==409 || !['EMAIL_METHOD_CHANGED','LAST_AUTH_METHOD'].includes(code) || !value || typeof value!=='object' || Array.isArray(value))return;
+  const row=value as Record<string,unknown>,keys=['operation','outcome','actorId','sessionId','key','expectedMethodId'];
+  if(Object.keys(row).length!==keys.length || Object.keys(row).some(key=>!keys.includes(key)) || row.operation!=='email_unlink' || row.outcome!=='refused'
+    || typeof row.actorId!=='string' || !/^[A-Za-z0-9_-]{1,128}$/.test(row.actorId) || typeof row.sessionId!=='string' || !/^[A-Za-z0-9_-]{1,128}$/.test(row.sessionId)
+    || typeof row.key!=='string' || !/^[A-Za-z0-9_-]{16,128}$/.test(row.key) || !emailChallengeId(row.expectedMethodId))return;
+  if(command && (row.actorId!==command.actorId || row.sessionId!==command.sessionId || row.key!==command.key || row.expectedMethodId!==command.expectedMethodId))return;
+  return {operation:'email_unlink',outcome:'refused',actorId:row.actorId,sessionId:row.sessionId,key:row.key,expectedMethodId:row.expectedMethodId};
+}
+export class NativeEmailUnlinkTerminalError extends NativeReauthError {
+  readonly status:number;readonly receipt:NativeEmailUnlinkTerminalReceipt;
+  constructor(code:string,status:number,receipt:NativeEmailUnlinkTerminalReceipt){super('refused',code);this.name='NativeEmailUnlinkTerminalError';this.status=status;this.receipt=receipt;}
 }

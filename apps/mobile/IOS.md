@@ -36,7 +36,7 @@ Native99 меняет auth JS/API и Android counter; iOS configuration, зав�
    {
      "applinks": {
        "details": [
-         { "appIDs": ["VERIFIED_APP_IDENTIFIER_PREFIX.ru.gobadminton.mobile.dev"], "components": [{ "/": "/auth/native/callback" }] }
+         { "appIDs": ["VERIFIED_APP_IDENTIFIER_PREFIX.ru.gobadminton.mobile.dev"], "components": [{ "/": "/auth/native/callback" }, { "/": "/games/*" }, { "/": "/players/*" }] }
        ]
      },
      "webcredentials": { "apps": ["VERIFIED_APP_IDENTIFIER_PREFIX.ru.gobadminton.mobile.dev"] }
@@ -44,6 +44,7 @@ Native99 меняет auth JS/API и Android counter; iOS configuration, зав�
    ```
 
    Для AASA нужен source-файл/ответ по `https://dev.gobadminton.ru/.well-known/apple-app-site-association`: HTTPS 200, `Content-Type: application/json`, без редиректов, с точным callback-path. Последний публичный readback 2026-12-10 дал **404**: одного Apple ID недостаточно, публикация документа/JSON-ответа ещё не реализована. Android `assetlinks.json` этим не затрагивается; текущая заметка не публикует AASA.
+   Публичные game/profile HTTPS links требуют включить в AASA те же `/games/*` и `/players/*` рядом с callback; это пример области ассоциации, не разрешение действия. Native parser допускает только bare canonical detail IDs, отвергает query/fragment/encoding/traversal и reserved games create/map/manage, players browse; broad AASA prefix не обходит parser. `VERIFIED_APP_IDENTIFIER_PREFIX` по-прежнему должен прийти из effective signed entitlements. Публикация AASA, HTTPS200 и реальная unforced iOS/Android OS verification/cold/warm device проверка ещё нужны; source/CNG не доказывают их. Если приложение не перехватило ссылку, сохраняется существующая публичная web-страница. Заметка не публикует AASA и не меняет entitlements/buildNumber/SDK.
 3. Тестовый iPhone с **iOS ≥ 17.4** для проверки входа.
 4. Перед внешним review (TestFlight-external / App Store) — проверить фактически включённые способы входа по [App Review Guideline 4.8](https://developer.apple.com/app-store/review/guidelines/#login-services) (проверено 2026-12-03). Если сторонний/social login создаёт или аутентифицирует основной аккаунт и исключение не применимо, нужен равнозначный способ входа, который собирает только имя и email, позволяет скрыть email при создании аккаунта и не собирает взаимодействия с приложением для рекламы без согласия. Применимость исключений и выполнение всех условий нужно подтвердить отдельно; наличие собственного email-входа само по себе этого не доказывает. Это отдельный gate store review, а не технической готовности внутреннего DEV/ad hoc; новый provider этим шагом не включается.
 

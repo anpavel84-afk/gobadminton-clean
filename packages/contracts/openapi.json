@@ -9471,10 +9471,13 @@
         "tags": [
           "Auth"
         ],
-        "description": "Revoke active email with exact Origin/session/CSRF/recent-auth and transactional unified last-method guard. Repeated unlink returns 404. Lost response must reread inventory; never success-replay credentials.",
+        "description": "Browser REMOVE preserves Origin/CSRF/original15min and legacy response. Exact native bearer opt-in rejects mixed cookies, binds expectedMethodId and active original session/client, uses mandatory idempotent terminal receipts and shared User/last-usable lock; no mailbox proof required. CHANGE remains cookie-only.",
         "security": [
           {
             "cookieSession": []
+          },
+          {
+            "NativeBearer": []
           }
         ],
         "responses": {
@@ -9491,7 +9494,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EmailUnlinkResult"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EmailUnlinkResult"
+                    },
+                    {
+                      "$ref": "#/components/schemas/NativeEmailUnlinkReceipt"
+                    }
+                  ]
                 }
               }
             }
@@ -9506,7 +9516,26 @@
             "$ref": "#/components/responses/Problem"
           },
           "409": {
-            "$ref": "#/components/responses/Problem"
+            "description": "Definitive owned native refusal or ordinary preflight conflict; only matching terminal receipt settles UNKNOWN.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailUnlinkReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailUnlinkTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
           },
           "422": {
             "description": "Invalid email/code/returnPath",
@@ -9550,7 +9579,7 @@
           {
             "name": "Origin",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -9567,13 +9596,21 @@
           {
             "name": "X-CSRF-Token",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
-            "$ref": "#/components/parameters/IdempotencyKey"
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            },
+            "description": "Required for native REMOVE; cookie behavior remains unchanged."
           }
         ],
         "requestBody": {
@@ -9581,10 +9618,74 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/EmptyCommand"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/EmptyCommand"
+                  },
+                  {
+                    "$ref": "#/components/schemas/NativeEmailUnlinkRequest"
+                  }
+                ]
               }
             }
           }
+        },
+        "x-email-unlink-transports": {
+          "protocol": "native-email-unlink-v1",
+          "browser": {
+            "security": [
+              {
+                "cookieSession": []
+              }
+            ],
+            "requiredHeaders": [
+              "Origin",
+              "X-GB-Email-Auth",
+              "X-CSRF-Token"
+            ],
+            "requestSchema": {
+              "$ref": "#/components/schemas/EmptyCommand"
+            }
+          },
+          "native": {
+            "security": [
+              {
+                "NativeBearer": []
+              }
+            ],
+            "rejectConsumerCookie": true,
+            "requiredHeaders": [
+              "Authorization",
+              "X-GB-Email-Auth",
+              "Idempotency-Key"
+            ],
+            "requestSchema": {
+              "$ref": "#/components/schemas/NativeEmailUnlinkRequest"
+            },
+            "idempotencyKey": {
+              "required": true,
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        },
+        "x-email-unlink-terminal-receipt": {
+          "schema": {
+            "$ref": "#/components/schemas/NativeEmailUnlinkTerminalReceipt"
+          },
+          "codes": {
+            "EMAIL_METHOD_CHANGED": 409,
+            "LAST_AUTH_METHOD": 409
+          },
+          "binding": [
+            "operation",
+            "outcome",
+            "actorId",
+            "sessionId",
+            "key",
+            "expectedMethodId"
+          ],
+          "source": "completed-idempotency-receipt-only"
         }
       }
     },
@@ -35981,6 +36082,11 @@
                     },
                     "maskedEmail": {
                       "type": "string"
+                    },
+                    "methodId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Owner-only native opaque credential binding; absent on legacy cookie inventory."
                     }
                   },
                   "required": [
@@ -46661,6 +46767,80 @@
           "challengeId",
           "generation",
           "recovery"
+        ]
+      },
+      "NativeEmailUnlinkRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "expectedMethodId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "expectedMethodId"
+        ]
+      },
+      "NativeEmailUnlinkReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operation": {
+            "type": "string",
+            "const": "email_unlink"
+          },
+          "status": {
+            "type": "string",
+            "const": "unlinked"
+          },
+          "expectedMethodId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "operation",
+          "status",
+          "expectedMethodId"
+        ]
+      },
+      "NativeEmailUnlinkTerminalReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operation": {
+            "type": "string",
+            "const": "email_unlink"
+          },
+          "outcome": {
+            "type": "string",
+            "const": "refused"
+          },
+          "actorId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "sessionId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "key": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{16,128}$"
+          },
+          "expectedMethodId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "operation",
+          "outcome",
+          "actorId",
+          "sessionId",
+          "key",
+          "expectedMethodId"
         ]
       }
     }

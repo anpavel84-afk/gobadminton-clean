@@ -33,3 +33,8 @@ export type NativeEmailVerifyRequest = {expectedGeneration:number;code:string};
 export type NativeEmailReceipt = {operation:'email_link';challengeId:string;generation:number;status:'linked'};
 /** Only a committed native verify refusal, never a preflight/business error by itself. */
 export type NativeEmailTerminalReceipt = {operation:'email_link';command:'verify';outcome:'refused';actorId:string;sessionId:string;key:string;challengeId:string;generation:number;recovery:'code'|'restart'};
+
+/** Intentional same-account REMOVE, separate from email ADD and cookie CHANGE. */
+export type NativeEmailUnlinkRequest = {expectedMethodId:string};
+export type NativeEmailUnlinkReceipt = {operation:'email_unlink';status:'unlinked';expectedMethodId:string};
+export type NativeEmailUnlinkTerminalReceipt = {operation:'email_unlink';outcome:'refused';actorId:string;sessionId:string;key:string;expectedMethodId:string};
