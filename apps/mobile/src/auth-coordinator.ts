@@ -1,3 +1,4 @@
+import type { PublicEntryOwnership } from './public-links.ts';
 import type { Packet as CommunityPacket, Query as CommunityQuery } from './venue-community.ts';
 import type { GameCommentPacket, GameCommentQuery } from './game-comments.ts';
 import { PostgameCoordinator } from './postgame-coordinator.ts';
@@ -641,6 +642,27 @@ export class AuthCoordinator {
   private matchesActor(actor: Actor) {
     return actor.generation === this.epoch && sameActor(actor, this.participation.getSnapshot().actor);
   }
+  private readonly publicEntryObjects = new WeakMap<object, number>();
+  private publicEntrySerial = 0;
+  /** Nonsecret, read-only projection. Does not claim/clear/authenticate or change auth transactions. */
+  getPublicEntryOwnership = (): PublicEntryOwnership => {
+    const reference = (value: object | null | undefined) => {
+      if (!value) return 0;
+      let id = this.publicEntryObjects.get(value);
+      if (id === undefined) { id = ++this.publicEntrySerial; this.publicEntryObjects.set(value, id); }
+      return id;
+    };
+    const active = this.getActiveEntryReturnPath();
+    const pending = this.envelope?.pending;
+    const owned = Boolean(this.starting || this.exchange || this.attachIntent || this.attachExchange
+      || this.detachIntent || this.reauthExchange || this.emailLinkIntent || this.envelope?.nativeEmailLink
+      || this.envelope?.nativeAttach || this.envelope?.nativeDetach || active
+      || pending && pending.expiresAt > this.now() || this.snapshot.status === 'signing-in');
+    return { ready: this.snapshot.status !== 'hydrating', owned, route: active ?? '/profile', epoch: this.epoch,
+      revision: JSON.stringify([this.epoch, reference(this.snapshot), reference(this.envelope), reference(this.starting),
+        reference(this.exchange), reference(this.attachIntent), reference(this.attachExchange), reference(this.detachIntent),
+        reference(this.reauthExchange), reference(this.emailLinkIntent)]) };
+  };
   getSnapshot = (): AuthSnapshot => this.snapshot;
   /** Root entry may recover live auth intent; historical returnPath alone is not launch intent. No claim/write. */
   getActiveEntryReturnPath = (): string | null => {

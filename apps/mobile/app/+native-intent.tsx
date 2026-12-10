@@ -1,3 +1,4 @@
+import { classifyPublicLink, stagePublicLink } from '../src/public-links.ts';
 import { publicGamesIntent } from '../src/maps.ts';
 import { nativeAuth } from '../src/auth-runtime.ts';
 import { canonicalMessagePath, canonicalReturnPath, isNativeCallback } from '../src/native-auth-protocol.ts';
@@ -13,6 +14,17 @@ export async function redirectSystemPath({ path }: { path: string; initial: bool
   // A nonapproved/custom-scheme callback cannot bypass the exact verified HTTPS tuple.
   try { if (new URL(path, 'https://dev.gobadminton.ru').pathname === '/auth/native/callback') return '/profile'; }
   catch { return '/games'; }
+  const detail = classifyPublicLink(path);
+  if (detail.kind === 'target') {
+    const owner = nativeAuth.getPublicEntryOwnership();
+    stagePublicLink(detail.path, owner.owned, owner.revision, owner.ready, owner.epoch);
+    return '/';
+  }
+  if (detail.kind === 'invalid') {
+    // Messages have their existing closed owner below; other unknown external URLs never fall through raw.
+    try { if (!new URL(path).pathname.startsWith('/messages')) return '/games'; }
+    catch { return '/games'; }
+  }
   const games = publicGamesIntent(path);
   if (games !== null) return games;
   if (path.startsWith('/messages')) return canonicalMessagePath(path) ?? '/messages';

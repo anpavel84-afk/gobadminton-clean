@@ -1,3 +1,4 @@
+import { publicLinkMatchesOwnership } from '../src/public-links.ts';
 import { RadarCoordinator } from '../src/radar-coordinator.ts';
 import { PlayInterestCoordinator } from '../src/play-interest-coordinator.ts';
 import { PlayInterestError, type PlayInterestPacket } from '../src/play-interests.ts';
@@ -993,11 +994,12 @@ test('permanent Header profile action preserves only typed venue intent through 
 test('owning public native intent adapts exact Games map context while verified auth and rejected callbacks retain their authority', async () => {
   const {publicGamesIntent}=await import('../src/maps.ts');
   const protocol=await import('../src/native-auth-protocol.ts');
+  const publicLinks=await import('../src/public-links.ts');
   const source=readFileSync(new URL('../app/+native-intent.tsx',import.meta.url),'utf8');
   const body=source.slice(source.indexOf('export async function redirectSystemPath')).replace('export async function','async function');
   let callbacks=0;
   const redirect=runInNewContext(`(${stripTypeScriptTypes(body)})`,{
-    URL,publicGamesIntent,...protocol,nativeAuth:{callback:async()=>{callbacks++;return '/profile';},getSnapshot:()=>({returnPath:null})},
+    URL,publicGamesIntent,...protocol,...publicLinks,nativeAuth:{callback:async()=>{callbacks++;return '/profile';},getSnapshot:()=>({returnPath:null})},
   }) as (input:{path:string;initial:boolean})=>Promise<string>;
   const cityId='a0000000-0000-4000-8000-000000000001';
   const accepted=await redirect({path:`https://dev.gobadminton.ru/games?view=map&cityId=${cityId}&day=2026-11-20&activity=trainer_led`,initial:true});
@@ -4001,4 +4003,52 @@ test('N101-QA01 receipt settlement is failclosed on durable-clear failure or a r
   const retry=s.auth.verifyEmailLink('11111111');await new Promise(r=>setImmediate(r));if(phase==='blur'){await s.auth.cancelEmailLink();s.auth.retireAuthMethods();}
   gate.resolve(emailTerminal(packet));await retry;assert.equal(s.auth.getSnapshot().emailLink.status,'unknown');assert.deepEqual(JSON.parse(s.stored()!).nativeEmailLink,packet);assert.equal(s.auth.getSnapshot().status,'authenticated');assert.equal(s.calls.filter(c=>c.path.endsWith('/verify')).length,2);
  }
+});
+
+test('public entry ownership projection fences beginLogin hydrate/logout window and callback exchange without effects', async () => {
+  const s = setup(), hydration = deferred<string | null>();
+  s.store.getItem = async () => hydration.promise;
+  const before = s.auth.getPublicEntryOwnership();
+  const work = s.auth.beginLogin('/games/same-game');
+  const starting = s.auth.getPublicEntryOwnership();
+  assert.equal(starting.owned, true); assert.notEqual(starting.revision, before.revision);
+  assert.equal(s.auth.getSnapshot().status, 'hydrating'); assert.equal(s.calls.length, 0);
+  hydration.resolve(null); await work;
+  assert.equal(s.auth.getPublicEntryOwnership().owned, true);
+  const stored = s.stored(), calls = s.calls.length;
+  const projection = s.auth.getPublicEntryOwnership();
+  assert.deepEqual(Object.keys(projection).sort(), ['epoch', 'owned', 'ready', 'revision', 'route']);
+  assert.equal(s.stored(), stored); assert.equal(s.calls.length, calls);
+  await s.auth.cancelLogin(); assert.notEqual(s.auth.getPublicEntryOwnership().revision, projection.revision);
+  const callbackOwner = setup(envelope), gate = deferred<unknown>();
+  callbackOwner.setHandler(async path => path === '/auth/native/exchange' ? gate.promise : me);
+  const exchange = callbackOwner.auth.callback(callback); await new Promise(done => setImmediate(done));
+  assert.equal(callbackOwner.auth.getPublicEntryOwnership().owned, true);
+  gate.resolve(credentials); await exchange;
+  assert.equal(callbackOwner.calls.filter(c => c.path === '/auth/native/exchange').length, 1);
+});
+test('public entry ownership includes real attach detach and email UNKNOWN; projection never changes packets or dispatches', async () => {
+  for (const prepare of [attachReady, detachReady, emailReady]) {
+    const s = await prepare(); assert.equal(s.auth.getPublicEntryOwnership().owned, true);
+    if ('callback' in s && typeof s.callback === 'string') {
+      await s.auth.callback(s.callback); s.setHandler(async () => { throw Error('lost'); });
+      if (s.auth.getSnapshot().attach.status === 'ready') await s.auth.confirmAttach(); else await s.auth.confirmDetach();
+    } else { s.setHandler(async () => { throw Error('lost'); }); await s.auth.issueEmailLink('one@example.test'); }
+    const stored = s.stored(), calls = s.calls.length;
+    for (let i = 0; i < 3; i++) assert.equal(s.auth.getPublicEntryOwnership().owned, true);
+    assert.equal(s.stored(), stored); assert.equal(s.calls.length, calls);
+    assert.equal(s.auth.getSnapshot().status, 'authenticated');
+  }
+});
+
+test('public entry real cold auth epoch permits normal guest/session hydration but fences completed login transitions', async () => {
+  for (const initial of [null, sessionEnvelope()]) {
+    const s = setup(initial), before = s.auth.getPublicEntryOwnership(); assert.equal(before.ready, false);
+    const link = { goal: { version: 1 as const, id: 'cold', path: '/games/cold' as const, status: 'pending' as const }, blocked: before.owned, authReady: before.ready, authEpoch: before.epoch, authRevision: before.revision };
+    await s.auth.hydrate(); const after = s.auth.getPublicEntryOwnership(); assert.equal(after.ready, true); assert.equal(after.epoch, before.epoch); assert.notEqual(after.revision, before.revision);
+    assert.equal(publicLinkMatchesOwnership(link, after), true);
+  }
+  const s = setup(), before = s.auth.getPublicEntryOwnership();
+  const link = { goal: { version: 1 as const, id: 'before-transition', path: '/games/cold' as const, status: 'pending' as const }, blocked: false, authReady: false, authEpoch: before.epoch, authRevision: before.revision };
+  await s.auth.beginLogin('/games/explicit'); await s.auth.cancelLogin(); const after = s.auth.getPublicEntryOwnership(); assert.notEqual(after.epoch, before.epoch); assert.equal(publicLinkMatchesOwnership(link, after), false);
 });

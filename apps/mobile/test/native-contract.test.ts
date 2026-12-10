@@ -113,7 +113,7 @@ test('conditions use server counts, timezone and external price terms without im
 });
 
 test('native navigation/version source binds canonical WEB order and paths while owners stay above Stack', () => {
-  assert.equal(JSON.parse(read('../app.json')).expo.android.versionCode, 101);
+  assert.equal(JSON.parse(read('../app.json')).expo.android.versionCode, 102);
   const nav = read('../src/components/main-navigation.tsx');
   const paths = read('../../web/src/components/consumer/nav-icon-paths.tsx');
   for (const section of ['games', 'players', 'mine', 'messages']) {
@@ -184,5 +184,13 @@ test('native email ADD has explicit confirmation and ephemeral fields with no ch
   const api=read('../src/native-api.ts');
   for(const name of ['emailLinkIssue','emailLinkStatus','emailLinkResend','emailLinkVerify'])assert.ok(api.includes(name));
   assert.doesNotMatch(api,/emailLink(?:Remove|Change|Unlink)/);
-  assert.equal(JSON.parse(read('../app.json')).expo.android.versionCode,101);
+  assert.equal(JSON.parse(read('../app.json')).expo.android.versionCode,102);
+});
+
+test('public HTTPS detail filters are exactly fixed DEV prefixes beside unchanged callback', () => {
+  const config = JSON.parse(read('../app.json')).expo;
+  assert.deepEqual(config.android.intentFilters, [
+    { action: 'VIEW', autoVerify: true, data: [{ scheme: 'https', host: 'dev.gobadminton.ru', path: '/auth/native/callback' }], category: ['BROWSABLE', 'DEFAULT'] },
+    ...['games', 'players'].map(kind => ({ action: 'VIEW', autoVerify: true, data: [{ scheme: 'https', host: 'dev.gobadminton.ru', pathPrefix: `/${kind}/` }], category: ['BROWSABLE', 'DEFAULT'] })),
+  ]);
 });

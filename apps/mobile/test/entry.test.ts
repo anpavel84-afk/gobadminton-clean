@@ -1,9 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { stripTypeScriptTypes } from 'node:module';
-import { URL } from 'node:url';
-import { runInNewContext } from 'node:vm';
 import { completeStory, emptyPreferences, entryRoute, hydratedEntryRoute, filterCities, parsePreferences, selectedCity } from '../src/entry.ts';
 import { cities } from './fixtures.ts';
 
@@ -106,23 +102,9 @@ test('active friends auth intent restores exact path; query/hash/encoding reject
   }
 });
 
-test('Entry retains its captured live origin while the root host claims; a later ordinary mount opens Games', () => {
-  const source = readFileSync(new URL('../app/index.tsx', import.meta.url), 'utf8');
-  const body = source.slice(source.indexOf('export default function Entry()'), source.indexOf('  return route ?'))
-    .replace('export default function', 'function') + '  return route;\n}';
-  let livePath: string | null = '/players/public-peer-a';
-  let intent = { current: null as unknown };
-  const auth = { status: 'authenticated', returnPath: livePath, me: { id: 'actor', session: { id: 'session' } } };
-  const render = runInNewContext(`(${stripTypeScriptTypes(body)})`, {
-    hydratedEntryRoute,
-    usePreferences: () => ({ hydrated: true, preferences: { storyCompleted: true, cityId: 'city-a' } }),
-    useAuth: () => auth,
-    nativeAuth: { getActiveEntryReturnPath: () => livePath },
-    useRef: () => intent,
-  }) as () => string;
-  assert.equal(render(), livePath);
-  livePath = null; // Actual claim owner has reserved/cleared its envelope before its awaited navigation.
-  assert.equal(render(), '/players/public-peer-a', 'same Entry render lifetime cannot redirect away from the claim');
-  intent = { current: null }; // Entry remount after the goal was consumed.
-  assert.equal(render(), '/games');
+test('Entry retains its captured live origin while the root host claims; later ordinary mount opens Games', async () => {
+  // The actual component/hook lifetime is exercised by public-links.test.ts. This owns the icon resolver's boundary.
+  const auth = { status: 'authenticated', returnPath: '/players/public-peer-a', activeReturnPath: '/players/public-peer-a' };
+  assert.equal(hydratedEntryRoute(emptyPreferences, true, auth), '/players/public-peer-a');
+  assert.equal(hydratedEntryRoute(emptyPreferences, true, { ...auth, activeReturnPath: null }), '/games');
 });
