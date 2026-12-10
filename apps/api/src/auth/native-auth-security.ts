@@ -57,3 +57,6 @@ export function nativeReauthBody(raw: unknown, keys: readonly string[]) {
   if (Object.keys(body).some(key => !keys.includes(key))) throw badRequest("INVALID_NATIVE_REQUEST", "Некорректный запрос подтверждения");
   return body;
 }
+
+// Native attach uses the original session age, independently of access-token refresh.
+export const NATIVE_ATTACH_RECENT_SECONDS = 900;

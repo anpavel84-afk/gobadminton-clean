@@ -1,5 +1,19 @@
 # iOS и Android
 
+## #522 · native100: подключение OAuth к текущему аккаунту · SOURCE ONLY
+
+Используются существующие PKCE/browser bridge, native bearer, actor/session fence и MutationRunner; отдельный purpose `native_attach` не наследует authority `native_reauth`. Выбор VK/Яндекс и переход в браузер явные. Callback сохраняет только зашифрованный provider/issuer/subject, отбрасывает необязательные PII и не создаёт login session/identity. Отдельный native confirm атомарно вставляет identity, потребляет proof и фиксирует собственный idempotent receipt. Коллизия чужой identity или уже подключённый провайдер отказывают без email merge/синхронизации профиля.
+
+Новая create/start/provider-finish/exchange/commit требует исходного native `authenticated_at` строго моложе 15 минут по DB clock; refresh не продлевает окно. После ожидания identity locks возраст и proof проверяются повторно. Proof expiry — минимум verified+600 секунд и authenticated_at+900 секунд, handoff одноразовый 60 секунд. Это подтверждает контроль provider identity, не свежий ввод пароля или IdP auth_time. Отмена и точный immutable receipt replay не требуют свежести, но требуют активного исходного actor/session; они не подключают identity повторно. UNKNOWN не отправляется автоматически. Истёкший handoff/proof — отказ операции с сохранением валидного входа; действительная потеря bearer/session authority по-прежнему завершает вход.
+
+| Сценарий | Native/API состояние исходников | Приёмка |
+| --- | --- | --- |
+| VK/Яндекс attach к текущему аккаунту | Явный выбор → browser proof → явный confirm; collision/PKCE/session/intent guards | SOURCE ONLY, независимая QA/CI/DEV100 и runtime ещё не заявлены |
+| Ранее принятые login и detach | Старые wire shapes и отдельная authority сохранены; counter100 не переименовывает историю99 | Новые source checks не заменяют реальный provider/device UAT |
+| Email attach/verification и полная parity | Обязательный оставшийся объём | Не READY/full parity |
+
+База — принятый DEV99 `1b1c9ce081cf9e06446505a0cbdeb11c41df4186`; Android source counter100, без новых SDK/deps/permissions и без изменения iOS counter. Существующие iOS CNG proof и внешние signing/AASA/binary/device gates остаются на своих checkpoint: этот slice не является iOS binary acceptance. Исторические checkpoints/FAIL ниже сохранены.
+
 ## Текущий #522 · native99 source и границы приёмки · 2026-12-10
 
 Эта краткая запись дополняет сохранённые ниже checkpoints. Старые pending, FAIL, counter и release-статусы описывают свой этап; они не заменяются и не становятся текущей приёмкой автоматически.

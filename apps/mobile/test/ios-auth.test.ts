@@ -92,7 +92,9 @@ test('detach browser guard is iOS-only before proof creation; Android retains ex
   const source = read('../src/auth.tsx');
   const guardLine = source.match(/^const iosSignInUnavailable = .+;$/m)![0];
   assert.match(guardLine, /^const iosSignInUnavailable = Platform\.OS === 'ios' && !iosAuthSessionSupported\(Platform\.Version\) \? IOS_AUTH_UNSUPPORTED : null;$/);
-  const body = source.slice(source.indexOf('  async function startDetachBrowser('), source.indexOf('  return <Context.Provider'));
+  const start = source.indexOf('  async function startDetachBrowser('), end = source.indexOf('  async function startAttachBrowser(');
+  assert.ok(start >= 0 && end > start);
+  const body = source.slice(start, end);
   const guard = body.indexOf('if (iosSignInUnavailable)');
   assert.ok(guard > 0 && guard < body.indexOf('browserBusy.current=true') && guard < body.indexOf('nativeAuth.beginDetach('));
   assert.match(source, /signInUnavailable: iosSignInUnavailable/);
@@ -108,6 +110,52 @@ test('detach browser guard is iOS-only before proof creation; Android retains ex
       nativeAuth: {
         beginDetach: async () => { calls.begin++; return { url: 'https://dev.gobadminton.ru/v1/auth/native/start', generation: 1 }; },
         cancelDetach: async () => { calls.cancelled++; },
+        callback: async () => null,
+      },
+      WebBrowser: { openAuthSessionAsync: async (...args: unknown[]) => { calls.sessions.push(args.map(arg => arg && typeof arg === 'object' ? { ...arg } : arg)); return { type: 'cancel' }; } },
+      router: { replace: () => {} },
+    }) as (returnPath?: string | null) => Promise<void>;
+    return { calls, signIn };
+  }
+  for (const version of ['17.3.1', '16.7', '17.0']) {
+    const old = run('ios', version); await old.signIn('/games');
+    assert.equal(old.calls.begin, 0, version); assert.equal(old.calls.sessions.length, 0, version);
+    assert.deepEqual(old.calls.alerts, [['Подтверждение недоступно', IOS_AUTH_UNSUPPORTED]], version);
+  }
+  for (const version of ['17.4', '18']) {
+    const current = run('ios', version); await current.signIn('/games');
+    assert.equal(current.calls.begin, 1, version); assert.equal(current.calls.alerts.length, 0, version);
+    assert.deepEqual(current.calls.sessions, [['https://dev.gobadminton.ru/v1/auth/native/start', NATIVE_REDIRECT, { preferUniversalLinks: true }]], version);
+    assert.equal(current.calls.cancelled, 1, version);
+  }
+  for (const version of [33, 26, '17.3.1']) {
+    const android = run('android', version); await android.signIn('/games');
+    assert.equal(android.calls.begin, 1, String(version)); assert.equal(android.calls.alerts.length, 0, String(version));
+    assert.deepEqual(android.calls.sessions, [['https://dev.gobadminton.ru/v1/auth/native/start', NATIVE_REDIRECT]], String(version));
+    assert.equal(android.calls.cancelled, 1, String(version));
+  }
+});
+
+test('attach browser guard is iOS-only before proof creation; Android retains existing callback transport', async () => {
+  const source = read('../src/auth.tsx');
+  const guardLine = source.match(/^const iosSignInUnavailable = .+;$/m)![0];
+  assert.match(guardLine, /^const iosSignInUnavailable = Platform\.OS === 'ios' && !iosAuthSessionSupported\(Platform\.Version\) \? IOS_AUTH_UNSUPPORTED : null;$/);
+  const body = source.slice(source.indexOf('  async function startAttachBrowser('), source.indexOf('  return <Context.Provider'));
+  const guard = body.indexOf('if (iosSignInUnavailable)');
+  assert.ok(guard > 0 && guard < body.indexOf('browserBusy.current=true') && guard < body.indexOf('nativeAuth.beginAttach('));
+  assert.match(source, /signInUnavailable: iosSignInUnavailable/);
+  assert.doesNotMatch(source, /gobadminton-dev:/);
+
+  function run(os: string, version: unknown) {
+    const calls: { begin: number; alerts: unknown[][]; sessions: unknown[][]; cancelled: number } = { begin: 0, alerts: [], sessions: [], cancelled: 0 };
+    const Platform = { OS: os, Version: version };
+    const signIn = runInNewContext(stripTypeScriptTypes(`${guardLine}\n(${body.trim()})`), {
+      Platform, iosAuthSessionSupported, IOS_AUTH_UNSUPPORTED, NATIVE_REDIRECT,
+      Alert: { alert: (...args: unknown[]) => { calls.alerts.push(args); } },
+      browserBusy: { current: false },
+      nativeAuth: {
+        beginAttach: async () => { calls.begin++; return { url: 'https://dev.gobadminton.ru/v1/auth/native/start', generation: 1 }; },
+        cancelAttach: async () => { calls.cancelled++; },
         callback: async () => null,
       },
       WebBrowser: { openAuthSessionAsync: async (...args: unknown[]) => { calls.sessions.push(args.map(arg => arg && typeof arg === 'object' ? { ...arg } : arg)); return { type: 'cancel' }; } },

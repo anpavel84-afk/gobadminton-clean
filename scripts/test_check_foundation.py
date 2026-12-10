@@ -4,7 +4,7 @@ import copy
 import json
 import unittest
 
-from check_foundation import ROOT, NATIVE_PROOF_COMMANDS, NATIVE_REAUTH_COMMANDS, contract_errors, markdown_errors, repository_files
+from check_foundation import ROOT, NATIVE_PROOF_COMMANDS, NATIVE_REAUTH_COMMANDS, NATIVE_ATTACH_COMMANDS, contract_errors, markdown_errors, repository_files
 
 
 class FoundationExceptionsTest(unittest.TestCase):
@@ -438,6 +438,36 @@ class FoundationExceptionsTest(unittest.TestCase):
             if p.get('$ref') != '#/components/parameters/IdempotencyKey' and p.get('name') != 'Idempotency-Key'
         ]
         self.assert_idempotency('/me/role-reviews')
+
+
+    def test_native_attach_closed_declarations_and_business_receipt(self):
+        self.assertEqual(self.findings(), [])
+        for route, (_, dto) in NATIVE_ATTACH_COMMANDS.items():
+            for change in ("marker", "security", "credentials", "operation", "route", "unknown field", "body"):
+                with self.subTest(route=route, change=change):
+                    self.document = copy.deepcopy(self.contract)
+                    op = self.document["paths"][route]["post"]
+                    if change == "marker": op["x-native-auth-protocol"] = "native-operation-bound-reauth-v1"
+                    elif change == "security": op["security"] = [{"NativeBearer": []}, {}]
+                    elif change == "credentials": op["x-native-credentials"] = "cookie-also-allowed"
+                    elif change == "operation": op["operationId"] = "nativeAuthCreate"
+                    elif change == "route": self.document["paths"][route+"-unknown"] = self.document["paths"].pop(route)
+                    elif change == "body": op["requestBody"]["required"] = False
+                    else:
+                        schema = self.document["components"]["schemas"][dto] if dto else op["requestBody"]["content"]["application/json"]["schema"]
+                        schema["properties"]["actorId"] = {"type": "string"}
+                    self.assertTrue(self.findings())
+        route = "/auth/native/attach/commit"
+        for change in ("missing", "optional", "unbounded", "duplicate"):
+            with self.subTest(commit_key=change):
+                self.document = copy.deepcopy(self.contract)
+                op = self.document["paths"][route]["post"]
+                if change == "missing": op["parameters"] = []
+                elif change == "optional": op["parameters"][0]["required"] = False
+                elif change == "unbounded": op["parameters"][0]["schema"].pop("maxLength")
+                else: op["parameters"].append(copy.deepcopy(op["parameters"][0]))
+                self.assertTrue(self.findings())
+                if change in ("missing", "optional"): self.assert_idempotency(route)
 
 
 if __name__ == '__main__':

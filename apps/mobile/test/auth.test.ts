@@ -3857,3 +3857,45 @@ test('#522 handoff expiry: unknown malformed and genuine authority401 remain fai
   ];
   for(const request of requests)await assert.rejects(request,error=>error instanceof NativeAuthError && error.kind==='authority');
 });
+
+const attachProofFixture={...detachProof,operation:'oauth_attach' as const};
+async function attachReady(options?:{exchange?:Promise<unknown>;clock?:()=>number}) {
+  const s=setup(sessionEnvelope(),{now:options?.clock});await s.auth.hydrate();let state='';
+  s.setHandler(async(path,init)=>{
+    if(path==='/me/auth-methods')return {items:ownMethods.items.filter(item=>item.method!=='vk')};
+    if(path==='/auth/methods')return {items:[{method:'vk',type:'oauth',available:true},{method:'yandex',type:'oauth',available:false}]};
+    if(path==='/auth/native/attach/transactions'){state=JSON.parse(String(init.body)).state;return {transactionId:token('t'),expiresAt:attachProofFixture.expiresAt,browserStartUrl:`https://dev.gobadminton.ru/auth/native?transactionId=${token('t')}`};}
+    if(path==='/auth/native/attach/exchange')return options?.exchange??attachProofFixture;
+    if(path==='/auth/native/attach/commit')return {transactionId:token('t'),operation:'oauth_attach',provider:'vk',status:'linked',linkedAt:new Date(now).toISOString()};
+    if(path==='/auth/native/attach/cancel')return {ok:true};return path==='/me'?me:credentials;
+  });
+  await s.auth.loadAuthMethods();await s.auth.loadAttachMethods();assert.deepEqual(s.auth.getSnapshot().attachProviders,['vk']);s.auth.chooseAttach('vk');assert.equal(s.auth.getSnapshot().attach.status,'confirm');assert.ok(await s.auth.beginAttach());
+  return {...s,callback:`${NATIVE_REDIRECT}?code=${token('c')}&state=${state}`};
+}
+test('#522 attach explicit confirmation follows one exchange, preserves account and sends no optional provider data',async()=>{
+  const gate=deferred<unknown>(),s=await attachReady({exchange:gate.promise}),a=s.auth.callback(s.callback),b=s.auth.callback(s.callback);
+  gate.resolve({...attachProofFixture,subject:'private-subject',email:'private@example.test'});await Promise.all([a,b]);assert.equal(s.auth.getSnapshot().attach.status,'ready');
+  assert.equal(s.calls.filter(c=>c.path.endsWith('/attach/exchange')).length,1);assert.equal(s.calls.some(c=>c.path.endsWith('/attach/commit')),false);
+  assert.equal(s.auth.getSnapshot().me?.session.id,me.session.id);assert.equal(JSON.stringify(s.auth.getSnapshot()).includes('private-subject'),false);
+  await s.auth.confirmAttach();assert.equal(s.auth.getSnapshot().attach.status,'done');assert.equal(s.auth.getSnapshot().status,'authenticated');
+  const sent=s.calls.find(c=>c.path.endsWith('/attach/commit'))!;assert.deepEqual(JSON.parse(String(sent.init.body)),{transactionId:token('t'),proof:token('p')});assert.ok(new Headers(sent.init.headers).get('Idempotency-Key'));assert.equal(new Headers(sent.init.headers).get('Cookie'),null);
+  assert.equal(JSON.parse(s.stored()!).nativeAttach,undefined);
+});
+test('#522 attach UNKNOWN restart retains exact packet and key; inventory and refresh never replay automatically',async()=>{
+  const s=await attachReady();await s.auth.callback(s.callback);s.setHandler(async()=>{throw new Error('lost response');});await s.auth.confirmAttach();assert.equal(s.auth.getSnapshot().attach.status,'unknown');const packet=JSON.parse(s.stored()!).nativeAttach;assert.ok(packet.key);
+  const resumed=setup(JSON.parse(s.stored()!));await resumed.auth.hydrate();assert.equal(resumed.auth.getSnapshot().attach.status,'unknown');assert.equal(resumed.calls.some(c=>c.path.endsWith('/attach/commit')),false);
+  resumed.setHandler(async path=>path.endsWith('/attach/commit')?{transactionId:packet.transactionId,operation:'oauth_attach',provider:'vk',status:'linked',linkedAt:new Date(now).toISOString()}:path==='/me'?me:credentials);await resumed.auth.validate();assert.equal(resumed.calls.some(c=>c.path.endsWith('/attach/commit')),false);
+  await resumed.auth.confirmAttach();const sent=resumed.calls.find(c=>c.path.endsWith('/attach/commit'))!;assert.equal(new Headers(sent.init.headers).get('Idempotency-Key'),packet.key);assert.deepEqual(JSON.parse(String(sent.init.body)),{transactionId:packet.transactionId,proof:packet.proof});assert.equal(resumed.auth.getSnapshot().attach.status,'done');
+});
+test('#522 attach late cancel logout storage and wrong proof fences never commit',async()=>{
+  for(const mode of ['cancel','logout']as const){const gate=deferred<unknown>(),s=await attachReady({exchange:gate.promise}),work=s.auth.callback(s.callback);await new Promise(done=>setImmediate(done));if(mode==='cancel')await s.auth.cancelAttach();else await s.auth.logout();gate.resolve(attachProofFixture);await work;await s.auth.confirmAttach();assert.equal(s.calls.some(c=>c.path.endsWith('/attach/commit')),false);}
+  const locked=await attachReady();await locked.auth.callback(locked.callback);locked.store.setItem=async()=>{throw new Error('storage locked');};await locked.auth.confirmAttach();assert.equal(locked.calls.some(c=>c.path.endsWith('/attach/commit')),false);
+  for(const proof of [{...attachProofFixture,provider:'yandex'},{...attachProofFixture,operation:'oauth_detach'},{...attachProofFixture,transactionId:token('x')}]){const s=await attachReady({exchange:Promise.resolve(proof)});await s.auth.callback(s.callback);await s.auth.confirmAttach();assert.equal(s.calls.some(c=>c.path.endsWith('/attach/commit')),false);assert.equal(s.auth.getSnapshot().status,'authenticated');}
+});
+test('#522 attach handoff t71 and stale recency preserve original login; unknown401 and trueauthority retire it',async()=>{
+  for(const [status,code,kept] of [[401,'INVALID_NATIVE_GRANT',true],[409,'ATTACH_PROOF_EXPIRED',true],[403,'RECENT_AUTH_REQUIRED',true],[401,'REAUTH_SESSION_MISMATCH',false],[401,'INVALID_NATIVE_TOKEN',false],[401,'UNKNOWN',false],[401,'INVALID_NATIVE_GRANT'.repeat(10),false]]as const){
+    let clock=now;const s=await attachReady({clock:()=>clock,exchange:Promise.resolve(new Response(JSON.stringify({code,private:'never-retained'}),{status}))});clock=now+71000;assert.ok(clock<now+600000);await s.auth.callback(s.callback);await s.auth.callback(s.callback);await s.auth.confirmAttach();
+    assert.equal(s.auth.getSnapshot().status,kept?'authenticated':'guest',code);assert.equal(s.calls.filter(c=>c.path.endsWith('/attach/exchange')).length,1);assert.equal(s.calls.some(c=>c.path.endsWith('/attach/commit')),false);assert.equal(s.calls.filter(c=>c.path.endsWith('/attach/transactions')).length,1);assert.equal(JSON.parse(s.stored()!).nativeAttach,undefined);assert.equal(JSON.stringify(s.auth.getSnapshot()).includes('never-retained'),false);
+    if(kept){assert.equal(s.auth.getSnapshot().me?.session.id,me.session.id);assert.equal(s.auth.getSnapshot().attach.status,'error');}
+  }
+});

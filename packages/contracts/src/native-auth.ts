@@ -17,4 +17,11 @@ export type NativeDetachRequest = { transactionId: string; proof: string };
 export type NativeDetachReceipt = {
   transactionId: string; operation: "oauth_detach"; provider: "vk" | "yandex"; status: "detached"; detachedAt: string;
 };
-export type NativeBridgeBinding = { ok: true } & ({ purpose: "login" } | { purpose: "native_reauth"; provider: "vk" | "yandex" });
+export type NativeBridgeBinding = { ok: true } & ({ purpose: "login" } | { purpose: "native_reauth"|"native_attach"; provider: "vk" | "yandex" });
+
+/** Attach verifies a new external identity but never changes the native account on callback. */
+export type NativeAttachTransactionRequest = Omit<NativeTransactionRequest,"returnPath"> & {operation:"oauth_attach";provider:"vk"|"yandex"};
+export type NativeAttachExchangeRequest = NativeExchangeRequest & {transactionId:string};
+export type NativeAttachProof = {transactionId:string;operation:"oauth_attach";provider:"vk"|"yandex";proof:string;expiresAt:string};
+export type NativeAttachRequest = {transactionId:string;proof:string};
+export type NativeAttachReceipt = {transactionId:string;operation:"oauth_attach";provider:"vk"|"yandex";status:"linked";linkedAt:string};

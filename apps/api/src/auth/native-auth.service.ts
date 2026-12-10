@@ -8,7 +8,7 @@ import { NativeSessionService } from "./native-session.service";
 import { ConsumerAuthService } from "./consumer-auth.service";
 import { NATIVE_BINDING_COOKIE, NATIVE_POLICY } from "./constants";
 import { readCookie, validateMutationOrigin } from "./cookies";
-import { randomToken } from "./crypto";
+import { randomToken, sealSecret, openSecret } from "./crypto";
 import { badRequest, conflict, forbidden, problem, unauthorized } from "./problem";
 import { nativeBody, nativeString, opaquePattern, s256 } from "./native-auth-security";
 import { normalizeReturnPath } from "./return-path";
@@ -20,14 +20,14 @@ import { IdempotencyService } from "../common/idempotency.service";
 import { MutationRunner } from "../common/mutation-runner.service";
 import { setAuthBindingCookie } from "./cookies";
 import { isProviderKey, type ProviderKey } from "./constants";
-import { explicitBearer, nativeReauthBody, NATIVE_REAUTH_TTL_SECONDS } from "./native-auth-security";
+import { explicitBearer, nativeReauthBody, NATIVE_REAUTH_TTL_SECONDS, NATIVE_ATTACH_RECENT_SECONDS } from "./native-auth-security";
 
 type Transaction = { id_hash:string;client_id:string;redirect_uri:string;challenge:string;callback_state:string;
-  binding_hash:string|null;user_id:string|null;browser_session_id:string|null;code_expires_at:Date|null;
+  binding_hash:string|null;user_id:string|null;browser_session_id:string|null;code_hash:string|null;code_expires_at:Date|null;
   completed_at:Date|null;consumed_at:Date|null;cancelled_at:Date|null;expires_at:Date;
-  purpose:"login"|"native_reauth";native_session_id:string|null;target_provider:ProviderKey|null;
+  purpose:"login"|"native_reauth"|"native_attach";native_session_id:string|null;target_provider:ProviderKey|null;
   target_identity_id:string|null;target_created_at:Date|null;target_identity_hash:string|null;
-  reauth_started_at:Date|null;proof_verified_at:Date|null;proof_expires_at:Date|null;proof_hash:string|null;proof_consumed_at:Date|null };
+  reauth_started_at:Date|null;proof_verified_at:Date|null;proof_expires_at:Date|null;proof_hash:string|null;proof_consumed_at:Date|null;attach_identity_ciphertext:string|null;attach_identity_hash:string|null };
 type NativeActor = { userId:string;sessionId:string };
 type Target = { id:string;provider_key:ProviderKey;created_at:string;issuer_namespace:string;subject:string };
 @Injectable()
@@ -98,7 +98,9 @@ export class NativeAuthService {
       if (row.completed_at) throw conflict("NATIVE_ALREADY_COMPLETED","Вход уже подтверждён");
       if (row.binding_hash) this.bound(row,request);
       else await client.query("UPDATE native_auth_transactions SET binding_hash=$2 WHERE id_hash=$1",[row.id_hash,this.native.hash(nonce)]);
-      return row.purpose==="native_reauth" ? {purpose:row.purpose,provider:row.target_provider} : {purpose:"login" as const};
+      if(row.purpose==="native_reauth" || row.purpose==="native_attach") return {purpose:row.purpose,provider:row.target_provider};
+      if(row.purpose!=="login") throw forbidden("INVALID_AUTH_PURPOSE","Некорректная операция");
+      return {purpose:"login" as const};
     });
     (reply as FastifyReply & {setCookie: (name:string,value:string,options:Record<string,unknown>)=>unknown}).setCookie(NATIVE_BINDING_COOKIE,nonce,
       {path:"/",httpOnly:true,secure:this.env.COOKIE_SECURE,sameSite:"lax",maxAge:NATIVE_POLICY.transaction});
@@ -275,6 +277,111 @@ export class NativeAuthService {
       if (row.proof_consumed_at) throw conflict("REAUTH_ALREADY_APPLIED","Операция уже выполнена");
       await client.query("UPDATE native_auth_transactions SET cancelled_at=COALESCE(cancelled_at,clock_timestamp()) WHERE id_hash=$1",[row.id_hash]);
     });return {ok:true};
+  }
+  private ownedAttach(row:Transaction|undefined,actor:NativeActor):Transaction {
+    if(!row) throw conflict("ATTACH_PROOF_EXPIRED","Подтверждение истекло");
+    if(row.user_id!==actor.userId || row.native_session_id!==actor.sessionId) throw unauthorized("ATTACH_SESSION_MISMATCH");
+    if(row.purpose!=="native_attach") throw conflict("ATTACH_PROOF_REQUIRED","Требуется исходное подключение");
+    return row;
+  }
+  private async freshAttach(client:PoolClient,actor:NativeActor) {
+    const row=(await client.query<{fresh:boolean;authenticated_at:Date}>(`SELECT authenticated_at,authenticated_at>clock_timestamp()-make_interval(secs=>$3) AS fresh
+      FROM app_sessions WHERE id=$1 AND user_id=$2 AND audience='consumer_native' AND revoked_at IS NULL AND expires_at>clock_timestamp()`,[actor.sessionId,actor.userId,NATIVE_ATTACH_RECENT_SECONDS])).rows[0];
+    if(!row) throw unauthorized();
+    if(!row.fresh) throw forbidden("RECENT_AUTH_REQUIRED","Для подключения нужен недавний вход; войдите заново вручную");
+    return row.authenticated_at;
+  }
+  private async liveAttach(client:PoolClient,row:Transaction,handoff=false) {
+    const valid=(await client.query<{valid:boolean}>(`SELECT (expires_at>clock_timestamp() OR ($2 AND code_expires_at>clock_timestamp())) AS valid
+      FROM native_auth_transactions WHERE id_hash=$1`,[row.id_hash,handoff])).rows[0]?.valid;
+    if(!valid || row.cancelled_at || row.consumed_at) throw conflict("ATTACH_PROOF_EXPIRED","Начните подключение заново");
+  }
+  private async attachAbsent(client:PoolClient,userId:string,provider:ProviderKey) {
+    if((await client.query("SELECT id FROM external_identities WHERE user_id=$1 AND provider_key=$2 FOR UPDATE",[userId,provider])).rowCount) throw conflict("PROVIDER_ALREADY_LINKED","Способ входа уже подключён");
+  }
+  async createAttach(raw:unknown,request:FastifyRequest) {
+    const body=nativeReauthBody(raw,["clientId","redirectUri","codeChallenge","codeChallengeMethod","state","operation","provider"]),actor=await this.nativeActor(request),config=this.client(body);
+    const redirectUri=nativeString(body,"redirectUri",/^https:\/\//),challenge=nativeString(body,"codeChallenge",opaquePattern),state=nativeString(body,"state",/^[A-Za-z0-9_-]{16,128}$/);
+    if(!config.redirectUris.includes(redirectUri) || body.codeChallengeMethod!=="S256" || body.operation!=="oauth_attach" || !isProviderKey(String(body.provider))) throw badRequest("INVALID_NATIVE_REQUEST","Некорректное подключение");
+    const provider=body.provider as ProviderKey;this.providers.getConfiguredOrThrow(provider);const transactionId=randomToken(32);
+    const expiresAt=await this.native.transaction(async client=>{
+      await this.lockNativeActor(client,actor,config.clientId);await this.attachAbsent(client,actor.userId,provider);await this.freshAttach(client,actor);
+      return (await client.query<{expires_at:Date}>(`INSERT INTO native_auth_transactions(id_hash,client_id,redirect_uri,challenge,callback_state,return_path,expires_at,purpose,user_id,native_session_id,target_provider)
+        VALUES($1,$2,$3,$4,$5,'/profile',clock_timestamp()+interval '10 minutes','native_attach',$6,$7,$8) RETURNING expires_at`,[this.native.hash(transactionId),config.clientId,redirectUri,challenge,state,actor.userId,actor.sessionId,provider])).rows[0]!.expires_at;
+    });
+    const url=new URL("/auth/native",this.env.PUBLIC_WEB_ORIGIN);url.searchParams.set("transactionId",transactionId);return {transactionId,expiresAt:expiresAt.toISOString(),browserStartUrl:url.toString()};
+  }
+  async startAttach(id:string,request:FastifyRequest,reply:FastifyReply) {
+    this.bridge(request);const initial=(await this.pool.query<Transaction>("SELECT * FROM native_auth_transactions WHERE id_hash=$1",[this.native.hash(id)])).rows[0];
+    if(!initial?.user_id || !initial.native_session_id || !initial.target_provider || initial.purpose!=="native_attach") throw conflict("ATTACH_PROOF_EXPIRED","Начните подключение из приложения");
+    const actor={userId:initial.user_id,sessionId:initial.native_session_id},provider=initial.target_provider,adapter=this.providers.getConfiguredOrThrow(provider),redirectUri=provider==="vk"?this.env.VK_REDIRECT_URI:this.env.YANDEX_REDIRECT_URI;
+    if(!redirectUri) throw badRequest("PROVIDER_MISCONFIGURED","Провайдер недоступен");
+    const row=await this.native.transaction(async client=>{
+      await this.lockNativeActor(client,actor,initial.client_id);const row=this.ownedAttach((await client.query<Transaction>("SELECT * FROM native_auth_transactions WHERE id_hash=$1 FOR UPDATE",[initial.id_hash])).rows[0],actor);
+      this.bound(row,request);await this.liveAttach(client,row);await this.attachAbsent(client,actor.userId,provider);await this.freshAttach(client,actor);
+      if(row.reauth_started_at || row.completed_at) throw conflict("NATIVE_ALREADY_COMPLETED","Начните новое подключение");
+      await client.query("UPDATE native_auth_transactions SET reauth_started_at=clock_timestamp() WHERE id_hash=$1",[row.id_hash]);return row;
+    });
+    const bindingSecret=randomToken(24);const grant=await this.transactions.create({providerKey:provider,redirectUri,returnPath:"/profile",bindingSecret,purpose:"native_attach",boundUserId:actor.userId,boundSessionId:actor.sessionId,nativeTransactionHash:row.id_hash});
+    setAuthBindingCookie(reply,this.env,bindingSecret,this.env.AUTH_TRANSACTION_TTL_SECONDS);return adapter.startAuthorization({state:grant.state,codeChallenge:grant.codeChallenge,redirectUri});
+  }
+  async finishAttach(transaction:AuthTransactionRecord,identity:VerifiedIdentity,request:FastifyRequest) {
+    if(transaction.purpose!=="native_attach" || !transaction.nativeTransactionHash || !transaction.boundUserId || !transaction.boundSessionId) throw unauthorized();
+    const actor={userId:transaction.boundUserId,sessionId:transaction.boundSessionId};
+    return this.native.transaction(async client=>{
+      await this.lockNativeActor(client,actor);const row=this.ownedAttach((await client.query<Transaction>("SELECT * FROM native_auth_transactions WHERE id_hash=$1 FOR UPDATE",[transaction.nativeTransactionHash])).rows[0],actor);
+      this.bound(row,request);await this.liveAttach(client,row);await this.attachAbsent(client,actor.userId,row.target_provider!);await this.freshAttach(client,actor);
+      if(!row.reauth_started_at || row.completed_at || identity.provider!==row.target_provider || transaction.providerKey!==row.target_provider) throw conflict("ATTACH_IDENTITY_MISMATCH","Подтвердите выбранную учётную запись");
+      const minimal={provider:identity.provider,issuerNamespace:nativeString(identity as unknown as Record<string,unknown>,"issuerNamespace",/^\S{1,512}$/),subject:nativeString(identity as unknown as Record<string,unknown>,"subject",/^\S{1,512}$/)};
+      const sealed=sealSecret(this.env.AUTH_PEPPER,JSON.stringify(minimal)),binding=this.native.hash(JSON.stringify(minimal)),code=randomToken(32);
+      // One DB instant owns verification and its derived deadlines, including microseconds.
+      await client.query(`WITH verification AS MATERIALIZED (SELECT clock_timestamp() AS at)
+        UPDATE native_auth_transactions SET completed_at=verification.at,proof_verified_at=verification.at,
+        proof_expires_at=LEAST(verification.at+interval '10 minutes',(SELECT authenticated_at+interval '15 minutes' FROM app_sessions WHERE id=$2)),
+        code_hash=$3,code_expires_at=verification.at+interval '60 seconds',attach_identity_ciphertext=$4,attach_identity_hash=$5
+        FROM verification WHERE id_hash=$1`,[row.id_hash,actor.sessionId,this.native.hash(code),sealed,binding]);
+      const callback=new URL(row.redirect_uri);callback.searchParams.set("code",code);callback.searchParams.set("state",row.callback_state);return {redirectTo:callback.toString()};
+    });
+  }
+  async exchangeAttach(raw:unknown,request:FastifyRequest) {
+    const body=nativeReauthBody(raw,["transactionId","clientId","redirectUri","code","verifier"]),actor=await this.nativeActor(request),config=this.client(body),id=nativeString(body,"transactionId",opaquePattern),code=nativeString(body,"code",opaquePattern),verifier=nativeString(body,"verifier",/^[A-Za-z0-9._~-]{43,128}$/),redirectUri=nativeString(body,"redirectUri",/^https:\/\//);
+    if(!config.redirectUris.includes(redirectUri)) throw badRequest("INVALID_NATIVE_REQUEST","Redirect не зарегистрирован");
+    return this.native.transaction(async client=>{
+      await this.lockNativeActor(client,actor,config.clientId);const row=this.ownedAttach((await client.query<Transaction>("SELECT * FROM native_auth_transactions WHERE id_hash=$1 FOR UPDATE",[this.native.hash(id)])).rows[0],actor);
+      await this.liveAttach(client,row,true);await this.freshAttach(client,actor);
+      const valid=(await client.query<{valid:boolean}>("SELECT code_expires_at>clock_timestamp() AND proof_expires_at>clock_timestamp() AS valid FROM native_auth_transactions WHERE id_hash=$1",[row.id_hash])).rows[0]?.valid;
+      if(row.client_id!==config.clientId || row.redirect_uri!==redirectUri || row.challenge!==s256(verifier) || row.completed_at===null || row.attach_identity_ciphertext===null || row.code_hash!==this.native.hash(code) || !valid) throw conflict("ATTACH_PROOF_EXPIRED","Подтверждение недоступно");
+      const proof=randomToken(32);await client.query("UPDATE native_auth_transactions SET consumed_at=clock_timestamp(),proof_hash=$2 WHERE id_hash=$1",[row.id_hash,this.native.hash(proof)]);
+      return {transactionId:id,operation:"oauth_attach" as const,provider:row.target_provider!,proof,expiresAt:row.proof_expires_at!.toISOString()};
+    });
+  }
+  async commitAttach(raw:unknown,request:FastifyRequest) {
+    const body=nativeReauthBody(raw,["transactionId","proof"]),actor=await this.nativeActor(request),id=nativeString(body,"transactionId",opaquePattern),proofHash=this.native.hash(nativeString(body,"proof",opaquePattern)),initial=this.ownedAttach((await this.pool.query<Transaction>("SELECT * FROM native_auth_transactions WHERE id_hash=$1",[this.native.hash(id)])).rows[0],actor),key=this.idempotency.requireKey(request.headers["idempotency-key"]);
+    const authorize=async(client:PoolClient)=>{
+      await this.lockNativeActor(client,actor,initial.client_id);const row=this.ownedAttach((await client.query<Transaction>("SELECT * FROM native_auth_transactions WHERE id_hash=$1 FOR UPDATE",[initial.id_hash])).rows[0],actor);
+      if(!row.proof_hash || row.proof_hash!==proofHash) throw conflict("ATTACH_PROOF_REQUIRED","Требуется исходное подтверждение");return row;
+    };
+    const result=await this.mutations.runIdempotent({actorId:actor.userId,sessionId:actor.sessionId,operation:"identity.provider.link",key,
+      requestHash:this.idempotency.requestHash({mode:"native_attach",sessionId:actor.sessionId,transaction:initial.id_hash,provider:initial.target_provider,identityHash:initial.attach_identity_hash,proofHash}),
+      authorizeReplay:async(client)=>{const row=await authorize(client);if(!row.proof_consumed_at)throw conflict("ATTACH_PROOF_REQUIRED","Результат не подтверждён");},
+      execute:async(client)=>{
+        const row=await authorize(client);await this.freshAttach(client,actor);
+        const valid=(await client.query<{valid:boolean}>("SELECT proof_expires_at>clock_timestamp() AS valid FROM native_auth_transactions WHERE id_hash=$1",[row.id_hash])).rows[0]?.valid;
+        if(row.cancelled_at || row.proof_consumed_at || !valid || !row.attach_identity_ciphertext) throw conflict("ATTACH_PROOF_EXPIRED","Начните подключение заново");
+        const minimal:unknown=JSON.parse(openSecret(this.env.AUTH_PEPPER,row.attach_identity_ciphertext));
+        const data=nativeReauthBody(minimal,["provider","issuerNamespace","subject"]);
+        if(data.provider!==row.target_provider || this.native.hash(JSON.stringify(data))!==row.attach_identity_hash) throw conflict("ATTACH_PROOF_REQUIRED","Подтверждение изменилось");
+        const identity:VerifiedIdentity={provider:row.target_provider!,issuerNamespace:nativeString(data,"issuerNamespace",/^\S{1,512}$/),subject:nativeString(data,"subject",/^\S{1,512}$/)};
+        await this.identities.linkNativeIdentityInTransaction(client,{authority:"native_attach",userId:actor.userId,sessionId:actor.sessionId,identity,proofExpiresAt:row.proof_expires_at!});
+        const consumed=await client.query<{proof_consumed_at:Date}>("UPDATE native_auth_transactions SET proof_consumed_at=clock_timestamp(),retain_until=clock_timestamp()+interval '24 hours 1 minute',attach_identity_ciphertext=NULL WHERE id_hash=$1 RETURNING proof_consumed_at",[row.id_hash]);
+        return {statusCode:200,body:{transactionId:id,operation:"oauth_attach" as const,provider:row.target_provider!,status:"linked" as const,linkedAt:consumed.rows[0]!.proof_consumed_at.toISOString()}};
+      }});return result.body;
+  }
+  async cancelAttach(raw:unknown,request:FastifyRequest) {
+    const body=nativeReauthBody(raw,["transactionId"]),actor=await this.nativeActor(request),id=nativeString(body,"transactionId",opaquePattern);
+    await this.native.transaction(async client=>{await this.lockNativeActor(client,actor);const row=this.ownedAttach((await client.query<Transaction>("SELECT * FROM native_auth_transactions WHERE id_hash=$1 FOR UPDATE",[this.native.hash(id)])).rows[0],actor);
+      if(row.proof_consumed_at)throw conflict("ATTACH_ALREADY_APPLIED","Операция уже выполнена");
+      await client.query("UPDATE native_auth_transactions SET cancelled_at=COALESCE(cancelled_at,clock_timestamp()),attach_identity_ciphertext=NULL WHERE id_hash=$1",[row.id_hash]);});return {ok:true};
   }
   async refresh(raw:unknown) { const body=nativeBody(raw),client=this.client(body);return this.native.refresh(nativeString(body,"refreshToken",opaquePattern),client.clientId); }
   async logout(raw:unknown,accessToken:string|null) {

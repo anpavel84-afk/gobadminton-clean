@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { explicitBearer, nativeBody, parseNativeClients, s256, nativeReauthBody, NATIVE_REAUTH_TTL_SECONDS } from "../../src/auth/native-auth-security";
+import { explicitBearer, nativeBody, parseNativeClients, s256, nativeReauthBody, NATIVE_REAUTH_TTL_SECONDS, NATIVE_ATTACH_RECENT_SECONDS } from "../../src/auth/native-auth-security";
 import { loadEnv } from "../../src/config/env";
 import { NATIVE_POLICY, SESSION_COOKIE } from "../../src/auth/constants";
 const registry=JSON.stringify([{clientId:"android.dev",redirectUris:["https://app.example.test/auth/callback"]}]);
@@ -34,4 +34,13 @@ it("#522 native detach proof policy is ten minutes and rejects caller-selected a
   expect(NATIVE_REAUTH_TTL_SECONDS).toBe(600);
   expect(nativeReauthBody({transactionId:"t",proof:"p"},["transactionId","proof"])).toEqual({transactionId:"t",proof:"p"});
   for(const field of ["userId","sessionId","authenticatedAt","providerSubject","returnPath"]) expect(()=>nativeReauthBody({transactionId:"t",proof:"p",[field]:"forged"},["transactionId","proof"])).toThrow();
+});
+
+it("#522 native attach keeps a separate original-session recency and rejects asserted identity/age",()=>{
+  expect(NATIVE_ATTACH_RECENT_SECONDS).toBe(900);
+  const keys=["transactionId","clientId","proof"];
+  for(const field of ["userId","sessionId","authenticatedAt","auth_time","subject","email","identity","proofExpiresAt"]) {
+    expect(()=>nativeReauthBody({transactionId:"t",clientId:"c",proof:"p",[field]:"forged"},keys)).toThrow();
+  }
+  for(const body of [null,[],"proof",{proof:"x".repeat(4097)}]) expect(()=>nativeReauthBody(body,keys)).toThrow();
 });

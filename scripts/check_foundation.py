@@ -191,6 +191,7 @@ NATIVE_PROOF_COMMANDS = {
     "/auth/native/transactions/{transactionId}/complete": ("nativeAuthComplete", None),
     "/auth/native/transactions/{transactionId}/cancel": ("nativeAuthCancel", None),
     "/auth/native/transactions/{transactionId}/reauth-start": ("nativeReauthBrowserStart", None),
+    "/auth/native/transactions/{transactionId}/attach-start": ("nativeAttachStart", None),
 }
 # Device reauth is a separate closed bearer protocol. Detach is a business
 # MutationRunner receipt and must NEVER inherit the proof-command key exemption.
@@ -199,6 +200,13 @@ NATIVE_REAUTH_COMMANDS = {
     "/auth/native/reauth/exchange": ("nativeReauthExchange", "NativeReauthExchangeRequest"),
     "/auth/native/reauth/detach": ("nativeReauthDetach", "NativeDetachRequest"),
     "/auth/native/reauth/cancel": ("nativeReauthCancel", None),
+}
+# Only these exact attach declarations share the bounded bearer proof transport.
+NATIVE_ATTACH_COMMANDS = {
+    "/auth/native/attach/transactions": ("nativeAttachCreate", "NativeAttachTransactionRequest"),
+    "/auth/native/attach/exchange": ("nativeAttachExchange", "NativeAttachExchangeRequest"),
+    "/auth/native/attach/commit": ("nativeAttachCommit", "NativeAttachRequest"),
+    "/auth/native/attach/cancel": ("nativeAttachCancel", None),
 }
 NATIVE_OPAQUE = {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"}
 NATIVE_CLIENT = {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,80}$"}
@@ -237,12 +245,21 @@ NATIVE_REQUEST_FIELDS.update({
 })
 
 
+NATIVE_REQUEST_FIELDS.update({
+    "NativeAttachTransactionRequest": ({**NATIVE_REQUEST_FIELDS["NativeReauthTransactionRequest"][0],
+        "operation": {"type": "string", "const": "oauth_attach"}},
+        NATIVE_REQUEST_FIELDS["NativeReauthTransactionRequest"][1]),
+    "NativeAttachExchangeRequest": NATIVE_REQUEST_FIELDS["NativeReauthExchangeRequest"],
+    "NativeAttachRequest": NATIVE_REQUEST_FIELDS["NativeDetachRequest"],
+})
+
+
 def native_reauth_protocol(document: dict, route: str, method: str,
                            operation: dict, parameters: list[dict]) -> bool:
-    command = NATIVE_REAUTH_COMMANDS.get(route)
+    command = NATIVE_REAUTH_COMMANDS.get(route) or NATIVE_ATTACH_COMMANDS.get(route)
     if (method != "post" or command is None
             or operation.get("operationId") != command[0]
-            or operation.get("x-native-auth-protocol") != "native-operation-bound-reauth-v1"
+            or operation.get("x-native-auth-protocol") != ("native-operation-bound-attach-v1" if route in NATIVE_ATTACH_COMMANDS else "native-operation-bound-reauth-v1")
             or operation.get("x-native-credentials") != "native-bearer-only; reject-consumer-cookie"
             or operation.get("security") != [{"NativeBearer": []}]
             or "x-native-browser-binding" in operation):
@@ -273,7 +290,7 @@ def native_reauth_protocol(document: dict, route: str, method: str,
             or set(schema) != {"type", "additionalProperties", "properties", "required"}):
         return False
     expected_parameters = {}
-    if command[0] == "nativeReauthDetach":
+    if command[0] in {"nativeReauthDetach", "nativeAttachCommit"}:
         expected_parameters[("header", "Idempotency-Key")] = (True, {
             "type": "string", "minLength": 16, "maxLength": 128,
         })
@@ -460,9 +477,9 @@ def contract_errors(document: dict) -> tuple[list[str], int]:
                 )
                 native_proof = native_proof_exemption(document, route, method, operation, parameters)
                 native_reauth = native_reauth_protocol(document, route, method, operation, parameters)
-                native_candidate = (route in NATIVE_PROOF_COMMANDS or route in NATIVE_REAUTH_COMMANDS
+                native_candidate = (route in NATIVE_PROOF_COMMANDS or route in NATIVE_REAUTH_COMMANDS or route in NATIVE_ATTACH_COMMANDS
                                     or "x-native-auth-protocol" in operation
-                                    or oid in {entry[0] for entry in [*NATIVE_PROOF_COMMANDS.values(), *NATIVE_REAUTH_COMMANDS.values()]})
+                                    or oid in {entry[0] for entry in [*NATIVE_PROOF_COMMANDS.values(), *NATIVE_REAUTH_COMMANDS.values(), *NATIVE_ATTACH_COMMANDS.values()]})
                 if native_candidate and not (native_proof or native_reauth):
                     errors.append(f"{label}: invalid closed native proof protocol declaration")
                 if method in MUTATIONS:
@@ -480,7 +497,7 @@ def contract_errors(document: dict) -> tuple[list[str], int]:
                     if read_post and "idempotency-key" in headers:
                         errors.append(f"{label}: private read must not require a durable command receipt")
                     if (not read_post and not email_proof and not native_proof
-                            and not (native_reauth and oid != "nativeReauthDetach")
+                            and not (native_reauth and oid not in {"nativeReauthDetach", "nativeAttachCommit"})
                             and not admin_proof_exemption(document, route, method, operation, headers)
                             and not consumer_oauth_link_exemption(document, route, method, operation, headers)
                             and not headers.get("idempotency-key", {}).get("required")):
@@ -497,7 +514,7 @@ def contract_errors(document: dict) -> tuple[list[str], int]:
                             errors.append(f"{label}: unknown security scheme {scheme}")
             except (KeyError, ValueError, TypeError, IndexError, AttributeError) as exc:
                 errors.append(f"{label}: malformed parameter/security structure: {exc}")
-    for route in [*NATIVE_PROOF_COMMANDS, *NATIVE_REAUTH_COMMANDS]:
+    for route in [*NATIVE_PROOF_COMMANDS, *NATIVE_REAUTH_COMMANDS, *NATIVE_ATTACH_COMMANDS]:
         if "post" not in document.get("paths", {}).get(route, {}):
             errors.append(f"POST {route}: missing closed native proof protocol command")
     if not ids:
