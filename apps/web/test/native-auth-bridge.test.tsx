@@ -34,3 +34,22 @@ describe("native browser bridge interactions",()=>{
     expect(wire.command.mock.calls.every(c=>c[1]==="bind")).toBe(true);
   });
 });
+
+it('native reauth binding never reads browser identity or enters ordinary login; start needs explicit confirmation',async()=>{
+  wire.command.mockResolvedValue({ok:true,data:{ok:true,purpose:'native_reauth',provider:'vk'}});
+  const view=render(<NativeAuthBridge transactionId={transactionId}/>);
+  await screen.findByText('Подтвердить учётную запись');expect(wire.me).not.toHaveBeenCalled();expect(screen.queryByText('Войти')).toBeNull();
+  expect(wire.command.mock.calls.map(c=>c[1])).toEqual(['bind']);
+  view.unmount();render(<NativeAuthBridge transactionId={transactionId}/>);await screen.findByText('Подтвердить учётную запись');
+  wire.command.mockImplementation(()=>new Promise(()=>{}));fireEvent.click(screen.getByText('Подтвердить учётную запись'));fireEvent.click(screen.getByText('Подтвердить учётную запись'));
+  expect(wire.command.mock.calls.filter(c=>c[1]==='reauth-start')).toEqual([[transactionId,'reauth-start']]);
+  expect(wire.command.mock.calls.some(c=>c[1]==='complete')).toBe(false);expect(wire.me).not.toHaveBeenCalled();
+});
+it('unknown purpose/provider fails closed and management start refuses an untrusted authorization URL',async()=>{
+  for(const data of [{purpose:'future'},{purpose:'native_reauth',provider:'apple'}]) {
+    wire.command.mockResolvedValue({ok:true,data});const view=render(<NativeAuthBridge transactionId={transactionId}/>);await screen.findByRole('alert');expect(wire.me).not.toHaveBeenCalled();view.unmount();
+  }
+  wire.command.mockResolvedValueOnce({ok:true,data:{purpose:'native_reauth',provider:'yandex'}}).mockResolvedValue({ok:true,data:{authorizationUrl:'https://evil.test/private'}});
+  render(<NativeAuthBridge transactionId={transactionId}/>);fireEvent.click(await screen.findByText('Подтвердить учётную запись'));await screen.findByRole('alert');
+  expect(screen.queryByText('Проверить снова')).toBeNull();expect(wire.me).not.toHaveBeenCalled();
+});

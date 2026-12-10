@@ -231,6 +231,7 @@ describeIntegration("PostgreSQL/PostGIS migration smoke", () => {
         "0070_venue_comment_photo_publications",
         "0071_venue_photo_candidates",
         "0072_native_auth_sessions",
+      "0073_native_identity_detach_reauth",
       ]);
       expect(
         (await pool.query("SELECT to_regclass('public.venue_community_votes')::text AS name")).rows[0]

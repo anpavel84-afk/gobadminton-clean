@@ -3724,3 +3724,136 @@ test('#522 own methods: real Profile focus callback loads only open settings and
     assert.deepEqual(s.auth.getSnapshot().authMethods, { status: 'idle', items: [] });
   }
 });
+
+const detachProof = { transactionId: token('t'), operation: 'oauth_detach', provider: 'vk', proof: token('p'), expiresAt: new Date(now + 600000).toISOString() };
+async function detachReady(options?: { exchange?: Promise<unknown> }) {
+  const s=setup(sessionEnvelope()); await s.auth.hydrate();
+  let state='';
+  s.setHandler(async (path,init)=>{
+    if(path==='/me/auth-methods')return ownMethods;
+    if(path==='/auth/native/reauth/transactions') {state=JSON.parse(String(init.body)).state;return {transactionId:token('t'),expiresAt:detachProof.expiresAt,browserStartUrl:`https://dev.gobadminton.ru/auth/native?transactionId=${token('t')}`};}
+    if(path==='/auth/native/reauth/exchange')return options?.exchange ?? detachProof;
+    if(path==='/auth/native/reauth/detach')return {transactionId:token('t'),operation:'oauth_detach',provider:'vk',status:'detached',detachedAt:new Date(now).toISOString()};
+    if(path==='/auth/native/reauth/cancel')return {ok:true};
+    return path==='/me'?me:credentials;
+  });
+  await s.auth.loadAuthMethods();s.auth.chooseDetach('vk');assert.equal(s.auth.getSnapshot().detach.status,'confirm');
+  assert.ok(await s.auth.beginDetach());
+  return {...s,callback:`${NATIVE_REDIRECT}?code=${token('c')}&state=${state}`};
+}
+test('#522 detach requires fresh proof and separate confirmation; callback is singleflight and preserves the installed session',async()=>{
+  const gate=deferred<unknown>(),s=await detachReady({exchange:gate.promise});
+  const a=s.auth.callback(s.callback),b=s.auth.callback(s.callback);await new Promise(done=>setImmediate(done));
+  gate.resolve({...detachProof,accessToken:'must-not-escape'});await Promise.all([a,b]);
+  assert.equal(s.calls.filter(c=>c.path.endsWith('/reauth/exchange')).length,1);
+  assert.equal(s.calls.filter(c=>c.path.endsWith('/reauth/detach')).length,0);
+  assert.equal(s.auth.getSnapshot().detach.status,'ready');assert.equal(s.auth.getSnapshot().me?.session.id,me.session.id);
+  assert.equal(JSON.stringify(s.auth.getSnapshot()).includes(token('p')),false);
+  await s.auth.confirmDetach();assert.equal(s.auth.getSnapshot().detach.status,'done');
+  const command=s.calls.find(c=>c.path.endsWith('/reauth/detach'))!;
+  const headers=new Headers(command.init.headers);assert.equal(headers.get('Authorization'),`Bearer ${credentials.accessToken}`);
+  assert.equal(headers.get('Cookie'),null);assert.equal(headers.get('Origin'),null);assert.equal(command.init.credentials,'omit');
+  assert.equal(JSON.parse(s.stored()!).nativeDetach,undefined);
+});
+test('#522 detach lost reply persists only exact operation; restart/refresh never automatically dispatch and explicit retry reuses key',async()=>{
+  const s=await detachReady();await s.auth.callback(s.callback);
+  s.setHandler(async path=>{if(path.endsWith('/reauth/detach'))throw new Error('lost reply');return ownMethods;});
+  await s.auth.confirmDetach();assert.equal(s.auth.getSnapshot().detach.status,'unknown');
+  const packet=JSON.parse(s.stored()!).nativeDetach;assert.ok(packet.key);assert.equal(packet.proof,token('p'));
+  const restarted=setup(JSON.parse(s.stored()!));await restarted.auth.hydrate();
+  assert.equal(restarted.auth.getSnapshot().detach.status,'unknown');
+  assert.equal(restarted.calls.some(c=>c.path.endsWith('/reauth/detach')),false);
+  restarted.setHandler(async path=>path.endsWith('/reauth/detach')?{transactionId:token('t'),operation:'oauth_detach',provider:'vk',status:'detached',detachedAt:new Date(now).toISOString()}:ownMethods);
+  await restarted.auth.confirmDetach();assert.equal(restarted.auth.getSnapshot().detach.status,'done');
+  const sent=restarted.calls.find(c=>c.path.endsWith('/reauth/detach'))!;
+  assert.equal(new Headers(sent.init.headers).get('Idempotency-Key'),packet.key);
+  assert.deepEqual(JSON.parse(String(sent.init.body)),{transactionId:packet.transactionId,proof:packet.proof});
+});
+test('#522 detach blur/logout cancel late proof; secure storage failure prevents dispatch; definitive refusal retires proof',async()=>{
+  const gate=deferred<unknown>(),s=await detachReady({exchange:gate.promise});const work=s.auth.callback(s.callback);
+  await new Promise(done=>setImmediate(done));await s.auth.cancelDetach();gate.resolve(detachProof);await work;
+  assert.equal(s.auth.getSnapshot().detach.status,'idle');await s.auth.confirmDetach();assert.equal(s.calls.some(c=>c.path.endsWith('/reauth/detach')),false);
+  const locked=await detachReady();await locked.auth.callback(locked.callback);locked.store.setItem=async()=>{throw new Error('locked');};
+  await locked.auth.confirmDetach();assert.equal(locked.calls.some(c=>c.path.endsWith('/reauth/detach')),false);
+  const refused=await detachReady();await refused.auth.callback(refused.callback);
+  refused.setHandler(async path=>path.endsWith('/reauth/detach')?new Response(JSON.stringify({code:'LAST_AUTH_METHOD'}),{status:409}):{ok:true});
+  await refused.auth.confirmDetach();assert.equal(refused.auth.getSnapshot().detach.status,'error');assert.equal(refused.auth.getSnapshot().detach.code,'LAST_AUTH_METHOD');
+  assert.equal(JSON.parse(refused.stored()!).nativeDetach,undefined);
+});
+test('#522 detach rejects expired or mismatched proof without write, and corrupt durable authority stays untouched',async()=>{
+  for(const proof of [{...detachProof,provider:'yandex'},{...detachProof,transactionId:token('x')},{...detachProof,expiresAt:new Date(now).toISOString()}]) {
+    const s=await detachReady({exchange:Promise.resolve(proof)});await s.auth.callback(s.callback);await s.auth.confirmDetach();
+    assert.equal(s.auth.getSnapshot().detach.status,'error');assert.equal(s.calls.some(c=>c.path.endsWith('/reauth/detach')),false);
+  }
+  const corrupt={...sessionEnvelope(),nativeDetach:{actorId:'other',sessionId:me.session.id,provider:'vk',transactionId:token('t'),proof:token('p'),expiresAt:detachProof.expiresAt,key:token('k')}};
+  const s=setup(corrupt);await s.auth.hydrate();assert.equal(s.auth.getSnapshot().notice,'storage');assert.equal(s.calls.length,0);assert.equal(s.stored(),JSON.stringify(corrupt));
+});
+test('#522 detach cleanup expiry preserves UNKNOWN session and exact packet; actual auth loss still clears authority',async()=>{
+  const packet={actorId:me.id,sessionId:me.session.id,provider:'vk',transactionId:token('t'),proof:token('p'),expiresAt:new Date(now-1).toISOString(),key:token('k')};
+  for(const status of [409,401]) {
+    const s=setup({...sessionEnvelope(),nativeDetach:packet});await s.auth.hydrate();
+    assert.equal(s.auth.getSnapshot().detach.status,'unknown');assert.equal(s.calls.some(c=>c.path.endsWith('/reauth/detach')),false);
+    s.calls.length=0;
+    s.setHandler(async path=>path.endsWith('/reauth/detach')?new Response(JSON.stringify({code:status===409?'REAUTH_PROOF_EXPIRED':'REAUTH_SESSION_MISMATCH'}),{status}):path==='/me'?me:credentials);
+    await s.auth.confirmDetach();
+    assert.deepEqual(s.calls.map(c=>c.path),['/auth/native/reauth/detach']);
+    const sent=s.calls[0]!;assert.equal(new Headers(sent.init.headers).get('Idempotency-Key'),packet.key);assert.deepEqual(JSON.parse(String(sent.init.body)),{transactionId:packet.transactionId,proof:packet.proof});
+    if(status===409) {
+      assert.equal(s.auth.getSnapshot().status,'authenticated');assert.equal(s.auth.getSnapshot().me?.session.id,packet.sessionId);assert.equal(s.auth.getSnapshot().detach.status,'unknown');assert.deepEqual(JSON.parse(s.stored()!).nativeDetach,packet);
+      await s.auth.validate();assert.equal(s.calls.filter(c=>c.path.endsWith('/reauth/detach')).length,1);assert.deepEqual(JSON.parse(s.stored()!).nativeDetach,packet);
+    } else {assert.equal(s.auth.getSnapshot().status,'guest');assert.equal(JSON.parse(s.stored()!).session,undefined);assert.equal(JSON.parse(s.stored()!).nativeDetach,undefined);}
+  }
+});
+
+test('#522 handoff expiry: t71 exchange refusal preserves the original valid session and requires an explicit new attempt',async()=>{
+  let clock=now,state='';const s=setup(sessionEnvelope(),{now:()=>clock});await s.auth.hydrate();
+  const original=JSON.parse(s.stored()!).session;
+  const providerCompletedAt=now+10000,handoffExpiresAt=providerCompletedAt+60000,outerExpiresAt=now+600000;
+  s.setHandler(async(path,init)=>{
+    if(path==='/me/auth-methods')return ownMethods;
+    if(path==='/auth/native/reauth/transactions') {
+      state=JSON.parse(String(init.body)).state;
+      return {transactionId:token('t'),expiresAt:new Date(outerExpiresAt).toISOString(),browserStartUrl:`https://dev.gobadminton.ru/auth/native?transactionId=${token('t')}`};
+    }
+    if(path==='/auth/native/reauth/exchange') {
+      assert.equal(clock,now+71000);assert.ok(clock>handoffExpiresAt && clock<outerExpiresAt);
+      const headers=new Headers(init.headers);assert.equal(headers.get('Authorization'),`Bearer ${credentials.accessToken}`);
+      assert.equal(headers.get('Cookie'),null);assert.equal(headers.get('Origin'),null);assert.equal(init.credentials,'omit');
+      assert.equal(JSON.parse(String(init.body)).transactionId,token('t'));
+      return new Response(JSON.stringify({code:'INVALID_NATIVE_GRANT',detail:'response-private-marker'}),{status:401});
+    }
+    return path==='/me'?me:credentials;
+  });
+  await s.auth.loadAuthMethods();s.auth.chooseDetach('vk');assert.ok(await s.auth.beginDetach());
+  clock=providerCompletedAt; // Provider completion and the60-second code lifetime are simulated, without provider/DB calls.
+  clock=now+71000;const raw=`${NATIVE_REDIRECT}?code=${token('c')}&state=${state}`;
+  await Promise.all([s.auth.callback(raw),s.auth.callback(raw)]);
+  assert.equal(s.auth.getSnapshot().status,'authenticated');assert.equal(s.auth.getSnapshot().me?.id,me.id);
+  assert.equal(s.auth.getSnapshot().me?.session.id,me.session.id);assert.deepEqual(JSON.parse(s.stored()!).session,original);
+  assert.deepEqual(s.auth.getSnapshot().detach,{status:'error',provider:'vk',code:'INVALID_NATIVE_GRANT'});
+  assert.equal(JSON.parse(s.stored()!).nativeDetach,undefined);assert.equal(JSON.stringify(s.auth.getSnapshot()).includes('response-private-marker'),false);
+  await s.auth.callback(raw);await s.auth.confirmDetach();assert.equal(await s.auth.beginDetach(),null);
+  assert.equal(s.calls.filter(c=>c.path.endsWith('/reauth/exchange')).length,1);
+  assert.equal(s.calls.filter(c=>c.path.endsWith('/reauth/transactions')).length,1);
+  assert.equal(s.calls.filter(c=>c.path.endsWith('/reauth/detach')).length,0);
+  assert.deepEqual(JSON.parse(s.stored()!).session,original);
+});
+test('#522 handoff expiry: unknown malformed and genuine authority401 remain failclosed; other routes cannot claim the exception',async()=>{
+  const bodies=[{code:'REAUTH_SESSION_MISMATCH'},{code:'INVALID_NATIVE_TOKEN'},{code:'NATIVE_SESSION_REVOKED'},{code:'UNKNOWN_CODE'},{code:'INVALID_NATIVE_GRANT'.repeat(10)},{code:{value:'INVALID_NATIVE_GRANT'}},{detail:'response-private-marker'}];
+  for(const body of [...bodies,'not-json response-private-marker']) {
+    const reply=typeof body==='string'?body:JSON.stringify(body);
+    const s=await detachReady({exchange:Promise.resolve(new Response(reply,{status:401}))});await s.auth.callback(s.callback);
+    assert.equal(s.auth.getSnapshot().status,'guest');assert.equal(s.auth.getSnapshot().me,null);
+    assert.equal(JSON.parse(s.stored()!).session,undefined);assert.equal(JSON.parse(s.stored()!).nativeDetach,undefined);
+    assert.equal(s.calls.filter(c=>c.path.endsWith('/reauth/exchange')).length,1);assert.equal(s.calls.some(c=>c.path.endsWith('/reauth/detach')),false);
+    assert.equal(JSON.stringify(s.auth.getSnapshot()).includes('response-private-marker'),false);
+  }
+  const api=createNativeApi(async()=>new Response(JSON.stringify({code:'INVALID_NATIVE_GRANT'}),{status:401}));
+  const requests=[
+    ()=>api.reauthTransaction(credentials.accessToken,{clientId:NATIVE_CLIENT_ID,redirectUri:NATIVE_REDIRECT,codeChallenge:token('v'),codeChallengeMethod:'S256',state:token('s'),operation:'oauth_detach',provider:'vk'}),
+    ()=>api.detachAuthMethod(credentials.accessToken,{transactionId:token('t'),proof:token('p')},token('k')),
+    ()=>api.cancelReauth(credentials.accessToken,token('t')),
+    ()=>api.me(credentials.accessToken),
+  ];
+  for(const request of requests)await assert.rejects(request,error=>error instanceof NativeAuthError && error.kind==='authority');
+});

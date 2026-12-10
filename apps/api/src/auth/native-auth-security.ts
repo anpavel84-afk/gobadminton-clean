@@ -49,3 +49,11 @@ export function explicitBearer(request: FastifyRequest): string | null {
   if (typeof header !== "string" || !/^Bearer [A-Za-z0-9_-]{43}$/.test(header)) throw unauthorized("INVALID_AUTHORIZATION");
   return header.slice(7);
 }
+
+/** Operation-bound proof age is independent of session refresh/recent browser login. */
+export const NATIVE_REAUTH_TTL_SECONDS = 600;
+export function nativeReauthBody(raw: unknown, keys: readonly string[]) {
+  const body = nativeBody(raw);
+  if (Object.keys(body).some(key => !keys.includes(key))) throw badRequest("INVALID_NATIVE_REQUEST", "Некорректный запрос подтверждения");
+  return body;
+}

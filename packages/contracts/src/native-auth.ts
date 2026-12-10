@@ -4,3 +4,17 @@ export type NativeTransactionResponse = { transactionId:string; expiresAt:string
 export type NativeExchangeRequest = { clientId:string; redirectUri:string; code:string; verifier:string };
 export type NativeCredentials = { accessToken:string;refreshToken:string;tokenType:"Bearer";expiresIn:600;refreshExpiresAt:string;refreshAbsoluteExpiresAt:string;sessionId:string };
 export type NativeMe = { id:string;displayName:string;locale:string;linkedProviders:string[];session:{id:string;audience:"consumer_native";transport:"bearer"} };
+
+/** Management reauth never returns login credentials or accepts caller-selected actor IDs. */
+export type NativeReauthTransactionRequest = Omit<NativeTransactionRequest, "returnPath"> & {
+  operation: "oauth_detach"; provider: "vk" | "yandex";
+};
+export type NativeReauthExchangeRequest = NativeExchangeRequest & { transactionId: string };
+export type NativeReauthProof = {
+  transactionId: string; operation: "oauth_detach"; provider: "vk" | "yandex"; proof: string; expiresAt: string;
+};
+export type NativeDetachRequest = { transactionId: string; proof: string };
+export type NativeDetachReceipt = {
+  transactionId: string; operation: "oauth_detach"; provider: "vk" | "yandex"; status: "detached"; detachedAt: string;
+};
+export type NativeBridgeBinding = { ok: true } & ({ purpose: "login" } | { purpose: "native_reauth"; provider: "vk" | "yandex" });

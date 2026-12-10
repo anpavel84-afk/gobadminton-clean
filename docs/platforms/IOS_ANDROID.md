@@ -1,5 +1,42 @@
 # iOS и Android
 
+## Текущий #522 · native99 source и границы приёмки · 2026-12-10
+
+Эта краткая запись дополняет сохранённые ниже checkpoints. Старые pending, FAIL, counter и release-статусы описывают свой этап; они не заменяются и не становятся текущей приёмкой автоматически.
+
+База — принятый [web DEV PR751](https://github.com/anpavel84-afk/gobadminton-clean/issues/458#issuecomment-7589017316), `8643612aaab5e8b1c80091b63893077217ebb362`. Последний [опубликованный Android APK98](https://github.com/anpavel84-afk/gobadminton-clean/issues/522#issuecomment-7588159130) связан с native source `6a73d850e77242f0bbc8a6c9935e1977b304d3db`; его [независимая ограниченная runtime-проверка](https://github.com/anpavel84-afk/gobadminton-clean/issues/522#issuecomment-7588872740) PASS не означает полный authenticated journey/Owner UAT. Core source99 — `b236df5fbeeb3359eb9aa0f63578d167593c77b1`; counter99 не является APK99 или приёмкой CI/DEV99.
+
+### Решение: отключение VK/Яндекс через native reauth
+
+Используются существующие PKCE/browser bridge, native bearer session, actor fence и idempotent transaction, без нового auth framework. Игрок сначала выбирает способ и подтверждает переход в системный браузер; новый OAuth code exchange доказывает контроль **той же** provider/issuer/subject identity. После возврата требуется отдельное явное «отключить». Callback не удаляет identity, не создаёт/привязывает аккаунт, не синхронизирует профиль и не выдаёт новую login session; неизвестный purpose не переходит в login.
+
+Это новое OAuth-подтверждение контроля учётной записи, **не доказательство свежего ввода provider password или auth_time**: текущие adapters этого не предоставляют. Proof привязан к исходным native user/session/client, операции и точному поколению credential; живёт 10 минут от DB verification независимо от refresh. Handoff одноразовый, 60 секунд. Под User fence повторно проверяются session, target и другой usable auth method. Удаление, consume proof и собственный receipt коммитятся атомарно.
+
+Повтор с тем же key/proof/session получает только исторический собственный receipt и не удаляет заново подключённую identity; иной key/session не наследует authority. При UNKNOWN exact packet остаётся только в существующем SecureStore owner; hydrate/refresh/resume/callback не повторяют команду. Повтор исходной операции — отдельное явное действие игрока; inventory не служит подтверждением результата. Blur/cancel/смена actor отсекают поздние ответы до dispatch.
+
+| Сценарий | Native/API boundary | Статус и недостающая приёмка |
+|---|---|---|
+| Свои способы входа | Существующий bearer `GET /v1/me/auth-methods`, masked inventory | Existing source; не authority для удаления или settlement |
+| Выбрать VK/Яндекс | `POST /v1/auth/native/reauth/transactions`; bound browser `bind` → `reauth-start` | Source99; исходная native session, exact target, Origin/browser nonce/PKCE; cookie-complete shortcut запрещён |
+| Вернуться после OAuth | Provider callback с явным management purpose → bearer `POST /v1/auth/native/reauth/exchange` | Source99; только proof, без login credentials или автоматического detach |
+| Финальное отключение / отмена | Bearer `POST /v1/auth/native/reauth/detach` с Idempotency-Key / `reauth/cancel` | Source99; last-method, race/CAS/replay/expiry guards; native runtime ещё NOT_TESTED |
+| Старый APK98 → новый backend | Старые login/create/bind/exchange остаются; API `0.44.0`, additive DTO/routes, migration `0073` | Frozen98 parser/coordinator приняли фактические новые in-process login packets; это offline compatibility, не installed-device/provider UAT |
+| Attach/collision и email add/remove/two-step change | В этом slice не реализованы | Обязательный остаток #522; full native parity не завершена |
+
+### Реальные проверки и классы обновлений
+
+Core99 author validation: **187 focused cases PASS** (23 DB integration, 23 API security, 119 mobile/iOS auth, 5 web bridge, 17 owning numeric assertions), три no-emit types, changed lint и OpenAPI check. Отдельно PASS frozen98 compatibility execution. Fresh migration0073 forward → guarded rollback на пустом management state → re-forward прошли; rollback при management state отказан. Это отличается от business atomic rollback: детерминированная ошибка DELETE сохранила target и unconsumed proof, последующий same-key retry прошёл. Author checks не являются независимой QA; финальный source, CI, DEV, owned build/sign/publication и новый runtime остаются отдельными gates.
+
+[iOS source readiness](../../apps/mobile/IOS.md): прежние 179 checks/typecheck и фактические [CNG/autolinking 11/11](https://github.com/anpavel84-afk/gobadminton-clean/issues/522#issuecomment-7589191550) на source98 переиспользуются при неизменных iOS config/deps/modules. Это не iOS binary/sign/device acceptance. Нужны owned Apple/build/signing inputs и verified Application Identifier Prefix; AASA readback 2026-12-10 — 404, документ и JSON-response ещё требуют реализации/доставки. Native reauth также сохраняет iOS17.4 guard и существующий Android transport.
+
+| Класс изменения | Что действительно доставляется / остаётся обязательным |
+|---|---|
+| Runtime API/data/config | Данные и уже поддержанные клиентом capabilities приходят через существующий API; remote config не доставляет произвольный код и не добавляет экран/метод в старый APK |
+| Source JS/UI/text | Сейчас связаны с binary. Signed compatible OTA **NOT_IMPLEMENTED**: нужны owned project/service/trust inputs, реализация и реальный signed A→B proof с offline/interruption/tamper/recovery; source/export этого не доказывают |
+| Native module/SDK/permissions/fonts/config/runtime/signing | Требуют нового совместимого owned binary и соответствующих build/sign/device gates; упаковка библиотек не исправляется OTA |
+
+Source99 не закрывает iOS, OTA или всю native parity. По native push и остальному объёму сохраняются существующие фактические статусы: этот slice не подтверждает их завершение и не объявляет новые отсутствующие функции. Исторические device FAIL/UNKNOWN и checkpoints ниже остаются без изменений; PROD/stores не разрешены.
+
 ## #522: Android native-library packaging · source preparation 2026-12-09
 
 Локальный Expo config plugin `apps/mobile/plugins/with-native-library-packaging.cjs`

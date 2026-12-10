@@ -6,9 +6,11 @@ import {
 import { Test } from "@nestjs/testing";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildTestCoreModule } from "./test-core.module";
 import { uniqueSuffix } from "./unique";
+import { AuthTransactionService } from "../../src/auth/auth-transaction.service";
+import { IdentityService } from "../../src/auth/identity.service";
 import { AuthModule } from "../../src/auth/auth.module";
 import { AUTH_BINDING_COOKIE, SESSION_COOKIE } from "../../src/auth/constants";
 import { AUTH_PROVIDER_OVERRIDES } from "../../src/auth/providers/registry";
@@ -136,6 +138,16 @@ describeIntegration("F-02 identity/session integration", () => {
   afterAll(async () => {
     await app?.close();
     await pool?.end();
+  });
+
+  it("unknown callback purpose cannot fall through to ordinary login or account creation", async () => {
+    const consumed=vi.spyOn(app.get(AuthTransactionService),"consume").mockResolvedValueOnce({purpose:"future-purpose",providerKey:"vk",returnPath:"/profile"} as never);
+    const resolved=vi.spyOn(app.get(IdentityService),"resolveOrCreateUser");
+    try {
+      const response=await app.inject({url:"/v1/auth/vk/callback?state=unknown&code=fake&device_id=fake",headers:{cookie:`${AUTH_BINDING_COOKIE}=fake`}});
+      expect(response.statusCode).toBe(302);expect(resolved).not.toHaveBeenCalled();
+      expect(String(response.headers["set-cookie"]??"")).not.toContain(`${SESSION_COOKIE}=`);
+    } finally {consumed.mockRestore();resolved.mockRestore();}
   });
 
   async function login(provider: "vk" | "yandex") {

@@ -65,7 +65,8 @@ export default function Profile() {
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const settingsY = useRef(0);
   const scrollSettingsOnLayout = useRef(false);
-  const { loadAuthMethods, retireAuthMethods } = auth;
+  const { loadAuthMethods, retireAuthMethods, cancelDetach } = auth;
+  useFocusEffect(useCallback(() => () => { void cancelDetach(); }, [cancelDetach]));
   useFocusEffect(useCallback(() => {
     if (!settingsOpen || auth.status !== 'authenticated') { retireAuthMethods(); return; }
     void loadAuthMethods();
@@ -80,6 +81,7 @@ export default function Profile() {
     setSettingsOpen(open => {
       const next = !open;
       if (next) scrollSettingsOnLayout.current = true;
+      else void cancelDetach();
       return next;
     });
   }
@@ -157,9 +159,19 @@ export default function Profile() {
               <Label>{item.type === 'email_code' ? 'Email' : providerLabel(item.method)}</Label>
               {item.type === 'email_code' && <Label>{item.maskedEmail}</Label>}
               <Label style={{ color: colors.secondary }}>Подключён</Label>
+              {item.type==='oauth' && (item.method==='vk' || item.method==='yandex') && auth.authMethods.items.length>=2 && ['idle','done','error'].includes(auth.detach.status) && <TextButton title={`Отключить ${providerLabel(item.method)}`} onPress={() => auth.chooseDetach(item.method as 'vk'|'yandex')} />}
             </View>)}
             {auth.authMethods.status !== 'loading' && auth.authMethods.status !== 'idle' && <TextButton title={auth.authMethods.status === 'error' ? 'Повторить загрузку способов входа' : 'Обновить способы входа'} onPress={() => void loadAuthMethods()} />}
-            <Label style={{ color: colors.secondary }}>Изменить способы входа можно в веб-версии.</Label>
+            {auth.detach.status==='confirm' && <View style={{gap:8}}><Label>Отключить {providerLabel(auth.detach.provider!)}? Должен остаться другой способ входа.</Label><Label>Сначала подтвердите выбранную учётную запись в браузере.</Label><TextButton title={`Подтвердить через ${providerLabel(auth.detach.provider!)}`} onPress={() => void auth.startDetachBrowser()} /></View>}
+            {auth.detach.status==='browser' && <Label accessibilityLiveRegion="polite">Завершите подтверждение в браузере.</Label>}
+            {auth.detach.status==='ready' && <View style={{gap:8}}><Label>Учётная запись подтверждена. Отключить {providerLabel(auth.detach.provider!)} сейчас?</Label><TextButton title="Да, отключить способ входа" onPress={() => void auth.confirmDetach()} /></View>}
+            {auth.detach.status==='sending' && <Label accessibilityLiveRegion="polite">Проверяем результат отключения…</Label>}
+            {auth.detach.status==='unknown' && <View style={{gap:8}}><Label accessibilityRole="alert">Результат не подтверждён. Список способов входа не подтверждает результат этой операции.</Label><TextButton title="Повторить ту же операцию" onPress={() => void auth.confirmDetach()} /></View>}
+            {auth.detach.status==='error' && <Label accessibilityRole="alert">{auth.detach.code==='LAST_AUTH_METHOD'?'Нельзя отключить последний способ входа.':'Подтверждение не удалось. Начните заново.'}</Label>}
+            {auth.detach.status==='done' && <Label accessibilityLiveRegion="polite">Операция отключения выполнена.</Label>}
+            {['confirm','browser','ready','error'].includes(auth.detach.status) && <TextButton title="Отменить отключение" onPress={() => void auth.cancelDetach()} />}
+            {auth.authMethods.status==='ready' && auth.authMethods.items.length<2 && <Label style={{color:colors.secondary}}>Нельзя отключить последний способ входа.</Label>}
+            <Label style={{ color: colors.secondary }}>Подключить способ входа или изменить email можно в веб-версии.</Label>
           </View>
           <View style={styles.card}>
             <Label accessibilityRole="header" style={styles.subtitle}>Сессии</Label>

@@ -2,7 +2,7 @@ import { Body, Controller, Header, HttpCode, Param, Post, Req, Res } from "@nest
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { NativeAuthService } from "./native-auth.service";
 import { explicitBearer, nativeBody, opaquePattern } from "./native-auth-security";
-import { badRequest, forbidden } from "./problem";
+import { badRequest, forbidden, unauthorized } from "./problem";
 import { readCookie } from "./cookies";
 import { SESSION_COOKIE } from "./constants";
 
@@ -31,6 +31,17 @@ export class NativeAuthController {
   async cancel(@Param("id") id:string,@Req() request:FastifyRequest) { await this.check(request,"cancel",id);return this.auth.cancel(id,request); }
   @Post("exchange") @HttpCode(200) @Header("Cache-Control", "no-store") @Header("Referrer-Policy", "no-referrer")
   async exchange(@Body() body:unknown,@Req() request:FastifyRequest) { await this.check(request,"exchange");this.device(request);return this.auth.exchange(body); }
+  private reauthDevice(request:FastifyRequest) { if (!this.device(request,true)) throw unauthorized(); }
+  @Post("reauth/transactions") @HttpCode(200) @Header("Cache-Control", "no-store") @Header("Referrer-Policy", "no-referrer")
+  async createReauth(@Body() body:unknown,@Req() request:FastifyRequest) { await this.check(request,"reauth-create");this.reauthDevice(request);return this.auth.createReauth(body,request); }
+  @Post("transactions/:id/reauth-start") @HttpCode(200) @Header("Cache-Control", "no-store") @Header("Referrer-Policy", "no-referrer")
+  async startReauth(@Param("id") id:string,@Req() request:FastifyRequest,@Res({passthrough:true}) reply:FastifyReply) { await this.check(request,"reauth-start",id);return this.auth.startReauth(id,request,reply); }
+  @Post("reauth/exchange") @HttpCode(200) @Header("Cache-Control", "no-store") @Header("Referrer-Policy", "no-referrer")
+  async exchangeReauth(@Body() body:unknown,@Req() request:FastifyRequest) { await this.check(request,"reauth-exchange");this.reauthDevice(request);return this.auth.exchangeReauth(body,request); }
+  @Post("reauth/detach") @HttpCode(200) @Header("Cache-Control", "no-store") @Header("Referrer-Policy", "no-referrer")
+  async detach(@Body() body:unknown,@Req() request:FastifyRequest) { await this.check(request,"reauth-detach");this.reauthDevice(request);return this.auth.detach(body,request); }
+  @Post("reauth/cancel") @HttpCode(200) @Header("Cache-Control", "no-store") @Header("Referrer-Policy", "no-referrer")
+  async cancelReauth(@Body() body:unknown,@Req() request:FastifyRequest) { await this.check(request,"reauth-cancel");this.reauthDevice(request);return this.auth.cancelReauth(body,request); }
   @Post("refresh") @HttpCode(200) @Header("Cache-Control", "no-store") @Header("Referrer-Policy", "no-referrer")
   async refresh(@Body() body:unknown,@Req() request:FastifyRequest) { await this.check(request,"refresh");this.device(request);return this.auth.refresh(body); }
   @Post("logout") @HttpCode(200) @Header("Cache-Control", "no-store") @Header("Referrer-Policy", "no-referrer")

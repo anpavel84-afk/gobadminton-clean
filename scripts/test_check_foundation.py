@@ -4,7 +4,7 @@ import copy
 import json
 import unittest
 
-from check_foundation import ROOT, NATIVE_PROOF_COMMANDS, contract_errors, markdown_errors, repository_files
+from check_foundation import ROOT, NATIVE_PROOF_COMMANDS, NATIVE_REAUTH_COMMANDS, contract_errors, markdown_errors, repository_files
 
 
 class FoundationExceptionsTest(unittest.TestCase):
@@ -27,7 +27,7 @@ class FoundationExceptionsTest(unittest.TestCase):
         self.assertEqual(self.findings(), [])
         self.assertEqual(sum(len(markdown_errors(p)) for p in repository_files() if p.suffix == '.md'), 0)
 
-    def test_native_protocol_exact_seven_fail_closed(self):
+    def test_native_protocol_exact_routes_fail_closed(self):
         # Mutate real declarations, including non-mutating moved methods: a protocol
         # marker must never provide a generic /auth/native/ policy escape.
         for route in NATIVE_PROOF_COMMANDS:
@@ -68,6 +68,83 @@ class FoundationExceptionsTest(unittest.TestCase):
                 self.document = copy.deepcopy(self.contract)
                 self.document['paths'].pop(route)
                 self.assertIn(f'POST {route}: missing closed native proof protocol command', self.findings())
+
+    def test_native_reauth_exact_routes_and_bearer_fail_closed(self):
+        for route in NATIVE_REAUTH_COMMANDS:
+            for change in ('moved route', 'unknown native route', 'method put', 'method get',
+                           'missing marker', 'wrong marker', 'missing operation', 'wrong operation',
+                           'inherited security', 'wrong security', 'anonymous alternative',
+                           'missing body', 'optional body', 'missing json', 'extra content',
+                           'wrong schema', 'credentials', 'extra cookie parameter', 'browser binding'):
+                with self.subTest(route=route, change=change):
+                    self.document = copy.deepcopy(self.contract)
+                    item = self.document['paths'][route]; op = item['post']; target, method = route, 'POST'
+                    if change in ('moved route', 'unknown native route'):
+                        target = '/unrelated/reauth' if change == 'moved route' else route + '/unknown'
+                        self.document['paths'][target] = self.document['paths'].pop(route)
+                    elif change.startswith('method '):
+                        method = change.split()[1].upper(); item[method.lower()] = item.pop('post')
+                    elif change == 'missing marker': op.pop('x-native-auth-protocol')
+                    elif change == 'wrong marker': op['x-native-auth-protocol'] = 'native-pkce-bound-single-use-v1'
+                    elif change == 'missing operation': op.pop('operationId')
+                    elif change == 'wrong operation': op['operationId'] = 'inventedReauth'
+                    elif change == 'inherited security': op.pop('security')
+                    elif change == 'wrong security': op['security'] = [{'cookieSession': []}]
+                    elif change == 'anonymous alternative': op['security'].append({})
+                    elif change == 'missing body': op.pop('requestBody')
+                    elif change == 'optional body': op['requestBody']['required'] = False
+                    elif change == 'missing json': op['requestBody']['content'] = {}
+                    elif change == 'extra content': op['requestBody']['content']['text/plain'] = {}
+                    elif change == 'wrong schema': op['requestBody']['content']['application/json']['schema'] = {'type': 'string'}
+                    elif change == 'credentials': op['x-native-credentials'] = 'native-bearer-or-body-refresh'
+                    elif change == 'browser binding': op['x-native-browser-binding'] = 'require-match'
+                    elif change == 'extra cookie parameter':
+                        op.setdefault('parameters', []).append({'in': 'cookie', 'name': '__Host-gb_session', 'required': False, 'schema': {'type': 'string'}})
+                    self.assertIn(f'{method} {target}: invalid closed native proof protocol declaration', self.findings())
+            self.document = copy.deepcopy(self.contract); self.document['paths'].pop(route)
+            self.assertIn(f'POST {route}: missing closed native proof protocol command', self.findings())
+        for change in ('missing', 'type', 'scheme', 'cookie'):
+            with self.subTest(bearer=change):
+                self.document = copy.deepcopy(self.contract)
+                schemes = self.document['components']['securitySchemes']
+                if change == 'missing': schemes.pop('NativeBearer')
+                elif change == 'cookie': schemes['NativeBearer']['in'] = 'cookie'
+                else: schemes['NativeBearer'][change] = 'wrong'
+                for route in NATIVE_REAUTH_COMMANDS:
+                    self.assertIn(f'POST {route}: invalid closed native proof protocol declaration', self.findings())
+
+    def test_native_reauth_closed_body_authority_and_detach_receipt(self):
+        for route, (_, schema_name) in NATIVE_REAUTH_COMMANDS.items():
+            for change in ('type', 'required', 'extra user', 'extra credential', 'constraint', 'additional properties'):
+                with self.subTest(route=route, change=change):
+                    self.document = copy.deepcopy(self.contract); op = self.document['paths'][route]['post']
+                    schema = (self.document['components']['schemas'][schema_name] if schema_name
+                              else op['requestBody']['content']['application/json']['schema'])
+                    if change == 'type': schema['type'] = 'string'
+                    elif change == 'required': schema['required'] = []
+                    elif change in ('extra user', 'extra credential'):
+                        schema['properties']['userId' if change == 'extra user' else 'accessToken'] = {'type': 'string'}
+                    elif change == 'constraint':
+                        field = next(iter(schema['properties'])); schema['properties'][field] = {'type': 'string'}
+                    else: schema['additionalProperties'] = True
+                    self.assertIn(f'POST {route}: invalid closed native proof protocol declaration', self.findings())
+        route = '/auth/native/reauth/detach'
+        for change in ('missing', 'optional', 'schema', 'duplicate'):
+            with self.subTest(idempotency=change):
+                self.document = copy.deepcopy(self.contract); op = self.document['paths'][route]['post']
+                if change == 'missing': op.pop('parameters')
+                elif change == 'optional': op['parameters'][0]['required'] = False
+                elif change == 'schema': op['parameters'][0]['schema'] = {'type': 'string'}
+                else: op['parameters'].append(copy.deepcopy(op['parameters'][0]))
+                self.assertIn(f'POST {route}: invalid closed native proof protocol declaration', self.findings())
+                if change in ('missing', 'optional'): self.assert_idempotency(route)
+        # Neither the new marker nor an operationId can waive another business command's receipt/CSRF.
+        self.document = copy.deepcopy(self.contract); route = '/me/role-reviews'; op = self.document['paths'][route]['post']
+        op['operationId'] = 'nativeReauthCreate'; op['x-native-auth-protocol'] = 'native-operation-bound-reauth-v1'
+        op['parameters'] = [p for p in op['parameters'] if p.get('name') not in ('Idempotency-Key', 'X-CSRF-Token')
+                            and p.get('$ref') not in ('#/components/parameters/IdempotencyKey', '#/components/parameters/CsrfToken')]
+        self.assert_idempotency(route)
+        self.assertIn(f'POST {route}: cookie mutation needs declared CSRF behavior', self.findings())
 
     def test_native_proof_body_field_constraints(self):
         for route, (_, schema_name) in NATIVE_PROOF_COMMANDS.items():
