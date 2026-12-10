@@ -17,15 +17,17 @@ test('iOS hero/title lineHeights leave room under RN NSParagraphStyle min=max lo
   assert.equal((match.match(/lineHeight:\(compact\?44:52\)\+\(Platform\.OS==='ios'\?8:2\)/g) ?? []).length, 2);
 });
 
-test('floating map/swipe CTAs sit at content bottom 16; tab bar owns the bottom safe area', () => {
+test('Games floating CTA and Players action dock keep 16dp bottom gap; tab bar owns safe area', () => {
   const nav = read('../src/components/main-navigation.tsx');
   assert.match(nav, /paddingBottom: insets\.bottom \+ 5/);
   const games = read('../app/games/index.tsx');
   assert.match(games, /bottom:16/);
   assert.match(games, /paddingBottom: city \? mapEntryHeight \+ 32 : 16/);
   const players = read('../app/players/index.tsx');
-  assert.match(players, /bottom:16/);
-  assert.match(players, /paddingBottom: floatingEntryHeight\+32/);
+  const dock = players.slice(players.indexOf('<View pointerEvents="box-none"', players.indexOf('<FlatList data=')));
+  assert.match(dock, /paddingBottom:16/);
+  assert.match(dock, /flexShrink:0/);
+  assert.doesNotMatch(dock, /position:'absolute'|insets\.bottom/);
 });
 
 test('players city/area search chrome is iOS-only; name field I4 wiring unchanged', () => {
@@ -45,13 +47,15 @@ test('players city/area search chrome is iOS-only; name field I4 wiring unchange
   assert.match(area, /autoCapitalize=\{Platform\.OS === 'ios' \? 'words' : undefined\}/);
 });
 
-test('Android typography stays unchanged while floating padding follows the measured zone', () => {
+test('Android typography stays unchanged while Players actions occupy natural layout height', () => {
   const games = read('../app/games/index.tsx');
   assert.match(games, /lineHeight: Platform\.OS === 'ios' \? 44 : 39/);
   assert.match(games, /mapEntryHeight \+ 32/);
   const players = read('../app/players/index.tsx');
   assert.match(players, /lineHeight: Platform\.OS === 'ios' \? 39 : 35/);
-  assert.match(players, /floatingEntryHeight\+32/);
+  assert.match(players, /style=\{\{flex:1\}\}/);
+  assert.match(players, /flexShrink:0,alignItems:'center'/);
+  assert.doesNotMatch(players, /floatingEntryHeight/);
   const match = read('../src/components/friendly-match.tsx');
   assert.match(match, /Platform\.OS==='ios'\?8:2/);
   for (const file of ['../app/games/index.tsx', '../app/players/index.tsx', '../src/components/friendly-match.tsx'] as const) {
