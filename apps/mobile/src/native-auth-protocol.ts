@@ -1,4 +1,4 @@
-import type { NativeCredentials, NativeMe, NativeTransactionResponse, NativeReauthProof, NativeDetachReceipt, NativeAttachProof, NativeAttachReceipt } from '@gobadminton/contracts/native-auth';
+import type { NativeCredentials, NativeMe, NativeTransactionResponse, NativeReauthProof, NativeDetachReceipt, NativeAttachProof, NativeAttachReceipt, NativeEmailChallenge, NativeEmailReceipt, NativeEmailTerminalReceipt } from '@gobadminton/contracts/native-auth';
 
 export const NATIVE_CLIENT_ID = 'gobadminton-native-dev';
 export const NATIVE_REDIRECT = 'https://dev.gobadminton.ru/auth/native/callback';
@@ -162,6 +162,7 @@ export type SecureEnvelope = {
   session?: SecureSession; pending?: PendingLogin; unclaimedPublicRoleGoal?: UnclaimedPublicRoleGoal;
   nativeDetach?: NativeDetachPacket;
   nativeAttach?: NativeAttachPacket;
+  nativeEmailLink?: NativeEmailCommand;
 };
 function parseUnclaimedPublicRoleGoal(
   value: unknown, returnPath: string | null, generation: string, session: SecureSession, now: number,
@@ -201,7 +202,8 @@ export function parseSecureEnvelope(raw: string | null, now: number): SecureEnve
         if (unclaimed) envelope.unclaimedPublicRoleGoal = unclaimed;
         if (row.nativeDetach!==undefined) envelope.nativeDetach=parseNativeDetachPacket(row.nativeDetach,envelope.session);
         if (row.nativeAttach!==undefined) envelope.nativeAttach=parseNativeAttachPacket(row.nativeAttach,envelope.session);
-        if (envelope.nativeAttach && envelope.nativeDetach) throw new NativeAuthError('storage');
+        if (row.nativeEmailLink!==undefined) envelope.nativeEmailLink=parseNativeEmailCommand(row.nativeEmailLink,envelope.session);
+        if ([envelope.nativeAttach,envelope.nativeDetach,envelope.nativeEmailLink].filter(Boolean).length>1) throw new NativeAuthError('storage');
       }
     }
     if (row.pending !== undefined) {
@@ -336,4 +338,42 @@ export function parseAttachReceipt(value:unknown,packet:NativeAttachPacket):Nati
   const row=record(value);
   if(row.transactionId!==packet.transactionId || row.provider!==packet.provider || row.operation!=='oauth_attach' || row.status!=='linked' || !timestamp(row.linkedAt)) throw new NativeAuthError('invalid');
   return {transactionId:packet.transactionId,provider:packet.provider,operation:'oauth_attach',status:'linked',linkedAt:row.linkedAt};
+}
+
+export type NativeEmailCommand = {actorId:string;sessionId:string;key:string;operation:'issue'|'resend'|'verify';challengeId?:string;expectedGeneration?:number};
+const emailChallengeId = (value:unknown):value is string => typeof value==='string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
+const emailGeneration = (value:unknown):value is number => Number.isInteger(value) && Number(value)>0 && Number(value)<=2147483647;
+export function parseNativeEmailCommand(value:unknown,session:SecureSession):NativeEmailCommand {
+  const row=record(value),keys=['actorId','sessionId','key','operation','challengeId','expectedGeneration'];
+  if(Object.keys(row).some(key=>!keys.includes(key)) || row.actorId!==session.actorId || row.sessionId!==session.sessionId || typeof row.key!=='string' || !opaque.test(row.key) || !['issue','resend','verify'].includes(String(row.operation))
+    || (row.operation==='issue' ? row.challengeId!==undefined || row.expectedGeneration!==undefined : !emailChallengeId(row.challengeId) || !emailGeneration(row.expectedGeneration))) throw new NativeAuthError('storage');
+  return {actorId:session.actorId,sessionId:session.sessionId,key:row.key,operation:row.operation as NativeEmailCommand['operation'],...(row.operation==='issue'?{}:{challengeId:row.challengeId as string,expectedGeneration:row.expectedGeneration as number})};
+}
+export function parseNativeEmailChallenge(value:unknown,command?:NativeEmailCommand):NativeEmailChallenge {
+  const row=record(value);
+  if(row.operation!=='email_link' || !emailChallengeId(row.challengeId) || !emailGeneration(row.generation) || !timestamp(row.expiresAt) || !timestamp(row.resendAvailableAt) || !['queued','sent','delivery_failed','consumed','expired'].includes(String(row.deliveryState))
+    || (command?.challengeId!==undefined && row.challengeId!==command.challengeId) || (command?.operation==='resend' && row.generation!==command.expectedGeneration!+1)) throw new NativeAuthError('invalid');
+  return {operation:'email_link',challengeId:row.challengeId,generation:row.generation,expiresAt:row.expiresAt,resendAvailableAt:row.resendAvailableAt,deliveryState:row.deliveryState as NativeEmailChallenge['deliveryState']};
+}
+export function parseNativeEmailReceipt(value:unknown,command:NativeEmailCommand):NativeEmailReceipt {
+  const row=record(value);
+  if(command.operation!=='verify' || row.operation!=='email_link' || row.status!=='linked' || row.challengeId!==command.challengeId || row.generation!==command.expectedGeneration) throw new NativeAuthError('invalid');
+  return {operation:'email_link',status:'linked',challengeId:command.challengeId!,generation:command.expectedGeneration!};
+}
+
+/** Closed safe metadata only; unknown fields/raw problem content are never retained. */
+export function parseNativeEmailTerminalReceipt(value:unknown,code:string,status:number,command?:NativeEmailCommand):NativeEmailTerminalReceipt|undefined {
+  const statuses:Record<string,number>={EMAIL_CODE_INVALID_OR_EXPIRED:422,EMAIL_RATE_LIMITED:429,EMAIL_ALREADY_LINKED:409,EMAIL_METHOD_ALREADY_LINKED:409};
+  if(statuses[code]!==status || !value || typeof value!=='object' || Array.isArray(value))return;
+  const row=value as Record<string,unknown>,keys=['operation','command','outcome','actorId','sessionId','key','challengeId','generation','recovery'];
+  if(Object.keys(row).length!==keys.length || Object.keys(row).some(key=>!keys.includes(key)) || row.operation!=='email_link' || row.command!=='verify' || row.outcome!=='refused'
+    || typeof row.actorId!=='string' || !/^[A-Za-z0-9_-]{1,128}$/.test(row.actorId) || typeof row.sessionId!=='string' || !/^[A-Za-z0-9_-]{1,128}$/.test(row.sessionId)
+    || typeof row.key!=='string' || !/^[A-Za-z0-9_-]{16,128}$/.test(row.key) || !emailChallengeId(row.challengeId) || !emailGeneration(row.generation)
+    || !['code','restart'].includes(String(row.recovery)) || (row.recovery==='code' && code!=='EMAIL_CODE_INVALID_OR_EXPIRED'))return;
+  if(command && (command.operation!=='verify' || row.actorId!==command.actorId || row.sessionId!==command.sessionId || row.key!==command.key || row.challengeId!==command.challengeId || row.generation!==command.expectedGeneration))return;
+  return {operation:'email_link',command:'verify',outcome:'refused',actorId:row.actorId,sessionId:row.sessionId,key:row.key,challengeId:row.challengeId,generation:row.generation,recovery:row.recovery as 'code'|'restart'};
+}
+export class NativeEmailTerminalError extends NativeReauthError {
+  readonly status:number;readonly receipt:NativeEmailTerminalReceipt;
+  constructor(code:string,status:number,receipt:NativeEmailTerminalReceipt) {super('refused',code);this.name='NativeEmailTerminalError';this.status=status;this.receipt=receipt;}
 }

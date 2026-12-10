@@ -58,3 +58,18 @@ test('#602 non-compact RadarControls is a directory row with in-list Switch matc
   assert.match(controls, /\{compact \?/);
   assert.match(controls, /width:48,height:48/);
 });
+
+test('P99 only guest noncompact Radar CTA is intrinsic; real enter handler retains sign-in and consent ownership',async()=>{
+ const ts=await import('typescript'),{runInNewContext}=await import('node:vm'),source=read('../src/components/radar-controls.tsx');
+ const start=source.indexOf('  return <>',source.indexOf('export function RadarControls')),end=source.indexOf('    <Modal',start),jsx=source.slice(start+9,end)+'</>';
+ const enterSource=source.slice(source.indexOf('  const enter ='),source.indexOf('  const onDirectorySwitch ='));
+ type Element={type:string;props:Record<string,unknown>;children:Element[]};const createElement=(type:string,props:Record<string,unknown>|null,...children:Element[]):Element=>({type,props:props??{},children:children.flat().filter(Boolean)});
+ for(const compact of [false,true])for(const status of ['guest','authenticated']){
+  const calls:string[]=[];const render=runInNewContext(ts.transpileModule('function render(){'+enterSource+'return ('+jsx+');}render;',{compilerOptions:{jsx:ts.JsxEmit.React}}).outputText,{React:{createElement,Fragment:'Fragment'},compact,auth:{status,signIn:(path:string)=>calls.push(path)},state:{command:null},active:false,presentation:{caption:'Выключен'},owner:{consent:()=>calls.push('consent')},setAccepted:()=>{},setOpen:()=>{},View:'View',Pressable:'Pressable',PrimaryButton:'PrimaryButton',Switch:'Switch',Label:'Label',glyph:null,onDirectorySwitch:()=>{},open:false,colors:{},DIRECTORY_RADAR_BG:'#eff6e5',DIRECTORY_RADAR_BORDER:'#dce8ca',directorySwitchDisabled:false,directorySubtitle:'Игроки поблизости'}) as ()=>Element;
+  const node=render().children[0]!;assert.deepEqual(calls,[]);
+  if(compact){assert.equal((node.props.style as {width:number}).width,48);(node.props.onPress as ()=>void)();}
+  else if(status==='guest'){assert.deepEqual(JSON.parse(JSON.stringify(node.props.style)),{alignSelf:'flex-start',maxWidth:'100%'});(node.children[0]!.props.onPress as ()=>void)();}
+  else{assert.equal((node.props.style as {maxWidth:number}).maxWidth,220);const pressable=node.children[0]!.children.find(child=>child.type==='Pressable')!;assert.equal(typeof pressable.props.onPress,'function');(pressable.props.onPress as ()=>void)();}
+  assert.deepEqual(calls,[status==='guest'?'/players':'consent']);
+ }
+});

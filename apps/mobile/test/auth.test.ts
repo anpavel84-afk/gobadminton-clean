@@ -978,7 +978,7 @@ test('permanent Header profile action preserves only typed venue intent through 
   const returned: string[] = [];
   const render = runInNewContext(`(${stripTypeScriptTypes(profileBody)})`, {
     useAuth:() => ({...s.auth.getSnapshot(),gameManagement:s.auth.gameManagement,loadAuthMethods:s.auth.loadAuthMethods,retireAuthMethods:s.auth.retireAuthMethods}),
-    useCallback: (callback: unknown) => callback, useFocusEffect: (effect: () => unknown) => effect(),
+    useEffect: () => {}, useCallback: (callback: unknown) => callback, useFocusEffect: (effect: () => unknown) => effect(),
     useRouter:() => ({replace:(path: string) => returned.push(path)}),
     usePreferences:() => ({preferences:{cityId:'search-city'}}),useLocalSearchParams:() => destination.params,
     useState:() => [false,() => {}],useRef:() => ({current:false}),canonicalReturnPath,
@@ -3711,7 +3711,7 @@ test('#522 own methods: real Profile focus callback loads only open settings and
     useAuth: () => ({ ...s.auth.getSnapshot(), loadAuthMethods: s.auth.loadAuthMethods, retireAuthMethods: s.auth.retireAuthMethods }),
     useRouter: () => ({}), usePreferences: () => ({ preferences: {} }), useLocalSearchParams: () => ({}), canonicalReturnPath,
     useState: () => [++state === 3 ? open : false, () => {}], useRef: () => ({ current: null }),
-    useCallback: (callback: unknown) => callback, useFocusEffect: (effect: typeof focus) => { focus = effect; },
+    useEffect: () => {}, useCallback: (callback: unknown) => callback, useFocusEffect: (effect: typeof focus) => { focus = effect; },
   }) as () => void;
   const before = s.calls.length; render(); focus(); assert.equal(s.calls.length, before);
   for (const lifecycle of ['blur', 'unmount', 'close']) {
@@ -3898,4 +3898,107 @@ test('#522 attach handoff t71 and stale recency preserve original login; unknown
     assert.equal(s.auth.getSnapshot().status,kept?'authenticated':'guest',code);assert.equal(s.calls.filter(c=>c.path.endsWith('/attach/exchange')).length,1);assert.equal(s.calls.some(c=>c.path.endsWith('/attach/commit')),false);assert.equal(s.calls.filter(c=>c.path.endsWith('/attach/transactions')).length,1);assert.equal(JSON.parse(s.stored()!).nativeAttach,undefined);assert.equal(JSON.stringify(s.auth.getSnapshot()).includes('never-retained'),false);
     if(kept){assert.equal(s.auth.getSnapshot().me?.session.id,me.session.id);assert.equal(s.auth.getSnapshot().attach.status,'error');}
   }
+});
+
+const emailChallenge={operation:'email_link',challengeId:'11111111-1111-4111-8111-111111111111',generation:1,expiresAt:new Date(now+600000).toISOString(),resendAvailableAt:new Date(now+60000).toISOString(),deliveryState:'sent'};
+const emailBase='/me/auth-methods/email/link/challenges';
+async function emailReady() {
+ const s=setup(sessionEnvelope());await s.auth.hydrate();
+ s.setHandler(async(path)=>path==='/me/auth-methods'?{items:[ownMethods.items[0],{...ownMethods.items[0],method:'future_provider'}]}:path==='/auth/methods'?{items:[{method:'vk',type:'oauth',available:true},{method:'email',type:'email_code',available:true},{method:'yandex',type:'oauth',available:true}]}:path==='/me'?me:credentials);
+ await s.auth.loadAuthMethods();await s.auth.loadAttachMethods();s.auth.chooseEmailLink();assert.equal(s.auth.getSnapshot().emailLink.status,'address');return s;
+}
+test('native email explicit request and verify preserve account with exact closed transport, no automatic code command',async()=>{
+ const s=await emailReady();let linked=false;
+ s.setHandler(async(path,init)=>{
+  if(path===emailBase){assert.deepEqual(JSON.parse(String(init.body)),{email:'one@example.test'});return emailChallenge;}
+  if(path===emailBase+'/'+emailChallenge.challengeId+'/verify'){assert.deepEqual(JSON.parse(String(init.body)),{code:'12345678',expectedGeneration:1});linked=true;return {operation:'email_link',challengeId:emailChallenge.challengeId,generation:1,status:'linked'};}
+  if(path==='/me/auth-methods')return linked?{items:[...ownMethods.items,{type:'email_code',method:'email',maskedEmail:'o***@example.test'}]}:ownMethods;
+  if(path==='/auth/methods')return {items:[]};return me;
+ });
+ await s.auth.issueEmailLink('one@example.test');assert.equal(s.auth.getSnapshot().emailLink.status,'code');assert.equal(s.calls.filter(c=>c.path.endsWith('/verify')).length,0);
+ await s.auth.verifyEmailLink('123');assert.equal(s.calls.filter(c=>c.path.endsWith('/verify')).length,0);
+ await s.auth.verifyEmailLink('12345678');assert.equal(s.auth.getSnapshot().emailLink.status,'done');assert.equal(s.auth.getSnapshot().status,'authenticated');assert.equal(s.auth.getSnapshot().me?.id,me.id);
+ const calls=s.calls.filter(c=>c.path.startsWith(emailBase));assert.equal(calls.length,2);for(const {init} of calls){const h=new Headers(init.headers);assert.equal(init.method,'POST');assert.equal(init.credentials,'omit');assert.equal(init.cache,'no-store');assert.equal(h.get('X-GB-Email-Auth'),'1');assert.equal(h.get('Origin'),null);assert.equal(h.get('X-CSRF-Token'),null);assert.equal(h.get('Cookie'),null);assert.match(h.get('Idempotency-Key')!,/^[A-Za-z0-9_-]{43}$/);}
+ assert.equal(JSON.parse(s.stored()!).nativeEmailLink,undefined);assert.ok(!s.stored()!.includes('12345678'));assert.ok(!s.stored()!.includes('one@example.test'));
+});
+test('native email UNKNOWN stores metadata only, blocks OAuth operations and explicit same-key retry settles own receipt',async()=>{
+ const s=await emailReady();let lost=true;
+ s.setHandler(async(path)=>{if(path===emailBase){if(lost)throw Error('private one@example.test 12345678');return emailChallenge;}if(path==='/me/auth-methods')return ownMethods;return me;});
+ await s.auth.issueEmailLink('one@example.test');assert.equal(s.auth.getSnapshot().emailLink.status,'unknown');const packet=JSON.parse(s.stored()!).nativeEmailLink;
+ assert.deepEqual(Object.keys(packet).sort(),['actorId','sessionId','key','operation'].sort());assert.equal(packet.operation,'issue');assert.ok(!s.stored()!.includes('one@example.test'));assert.ok(!s.stored()!.includes('12345678'));
+ s.auth.chooseAttach('yandex');s.auth.chooseDetach('vk');assert.equal(s.auth.getSnapshot().attach.status,'idle');assert.equal(s.auth.getSnapshot().detach.status,'idle');
+ const count=s.calls.length;await s.auth.loadAuthMethods();await s.auth.resendEmailLink();assert.equal(s.calls.filter(c=>c.path===emailBase).length,1);assert.equal(s.calls.length,count+1);
+ lost=false;await s.auth.issueEmailLink('one@example.test');assert.equal(s.auth.getSnapshot().emailLink.status,'code');const writes=s.calls.filter(c=>c.path===emailBase);assert.equal(new Headers(writes[0]!.init.headers).get('Idempotency-Key'),new Headers(writes[1]!.init.headers).get('Idempotency-Key'));
+});
+test('native email restart never replays; immutable verify metadata survives KEY_REUSED and status consumed is not success',async()=>{
+ const s=await emailReady();s.setHandler(async(path)=>{if(path===emailBase)return emailChallenge;if(path.endsWith('/verify'))throw Error('lost');return me;});await s.auth.issueEmailLink('one@example.test');await s.auth.verifyEmailLink('12345678');const packet=JSON.parse(s.stored()!).nativeEmailLink;assert.equal(packet.operation,'verify');assert.equal(packet.expectedGeneration,1);assert.ok(!s.stored()!.includes('12345678'));
+ const resumed=setup(JSON.parse(s.stored()!));await resumed.auth.hydrate();assert.equal(resumed.calls.filter(c=>c.path.includes('/email/')).length,0);
+ resumed.setHandler(async(path)=>{if(path==='/me/auth-methods')return ownMethods;if(path.endsWith('/verify'))return new Response(JSON.stringify({code:'IDEMPOTENCY_KEY_REUSED'}),{status:409});if(path===emailBase+'/'+emailChallenge.challengeId)return {...emailChallenge,deliveryState:'consumed',generation:2};return me;});
+ await resumed.auth.loadAuthMethods();await resumed.auth.refreshEmailLink();assert.equal(resumed.auth.getSnapshot().emailLink.status,'unknown');assert.deepEqual(JSON.parse(resumed.stored()!).nativeEmailLink,packet);
+ await resumed.auth.verifyEmailLink('87654321');assert.equal(resumed.auth.getSnapshot().emailLink.status,'unknown');assert.equal(resumed.auth.getSnapshot().emailLink.code,'IDEMPOTENCY_KEY_REUSED');assert.deepEqual(JSON.parse(resumed.stored()!).nativeEmailLink,packet);
+ const call=resumed.calls.find(c=>c.path.endsWith('/verify'))!;assert.equal(new Headers(call.init.headers).get('Idempotency-Key'),packet.key);assert.equal(JSON.parse(String(call.init.body)).expectedGeneration,1);
+});
+test('native email stale/collision/wrong-code refusals retain valid login; true bearer authority loss retires it',async()=>{
+ for(const [status,code] of [[403,'RECENT_AUTH_REQUIRED'],[409,'EMAIL_ALREADY_LINKED'],[422,'EMAIL_CODE_INVALID_OR_EXPIRED'],[429,'EMAIL_RATE_LIMITED'],[401,'UNAUTHENTICATED']] as const){
+  const s=await emailReady();s.setHandler(async()=>new Response(JSON.stringify({code,private:'never retain'}),{status}));await s.auth.issueEmailLink('one@example.test');
+  if(status===401){assert.equal(s.auth.getSnapshot().status,'guest');assert.equal(JSON.parse(s.stored()!).session,undefined);}else{assert.equal(s.auth.getSnapshot().status,'authenticated');assert.equal(s.auth.getSnapshot().emailLink.status,'address');assert.equal(s.auth.getSnapshot().emailLink.code,code);assert.ok(JSON.parse(s.stored()!).session);}
+  assert.ok(!JSON.stringify(s.auth.getSnapshot()).includes('never retain'));
+ }
+});
+test('native email blur fences late reply, keeps original unresolved packet and does not create another key',async()=>{
+ const s=await emailReady(),gate=deferred<unknown>();s.setHandler(async()=>gate.promise);const request=s.auth.issueEmailLink('one@example.test');await new Promise(r=>setImmediate(r));const packet=JSON.parse(s.stored()!).nativeEmailLink;
+ await s.auth.cancelEmailLink();s.auth.retireAuthMethods();gate.resolve(emailChallenge);await request;assert.equal(s.auth.getSnapshot().emailLink.status,'unknown');assert.deepEqual(JSON.parse(s.stored()!).nativeEmailLink,packet);assert.equal(s.calls.filter(c=>c.path===emailBase).length,1);assert.equal(s.auth.getSnapshot().status,'authenticated');
+});
+test('native email resend binds original generation, explicit status is GET only and does not verify',async()=>{
+ const s=await emailReady();s.setHandler(async(path)=>path===emailBase?emailChallenge:path.endsWith('/resend')?{...emailChallenge,generation:2}:path===emailBase+'/'+emailChallenge.challengeId?{...emailChallenge,generation:2}:me);
+ await s.auth.issueEmailLink('one@example.test');await s.auth.resendEmailLink();assert.equal(s.auth.getSnapshot().emailLink.challenge?.generation,2);await s.auth.refreshEmailLink();const writes=s.calls.filter(c=>c.path.startsWith(emailBase));assert.deepEqual(writes.map(c=>c.init.method),['POST','POST','GET']);assert.deepEqual(JSON.parse(String(writes[1]!.init.body)),{expectedGeneration:1});assert.equal(new Headers(writes[2]!.init.headers).get('Idempotency-Key'),null);assert.equal(s.auth.getSnapshot().emailLink.status,'code');
+});
+test('native email durable schema rejects OTP/email/hash extras and wrong original owner',async()=>{
+ const good={actorId:me.id,sessionId:me.session.id,key:token('k'),operation:'verify',challengeId:emailChallenge.challengeId,expectedGeneration:1};
+ for(const extra of [{code:'12345678'},{email:'one@example.test'},{codeHash:'abcdef'},{expectedGeneration:0},{actorId:'other'}]){assert.throws(()=>parseSecureEnvelope(JSON.stringify({...sessionEnvelope(),nativeEmailLink:{...good,...extra}}),now),NativeAuthError);}
+ assert.equal(parseSecureEnvelope(JSON.stringify({...sessionEnvelope(),nativeEmailLink:good}),now)?.nativeEmailLink?.key,good.key);
+});
+
+function emailTerminal(packet:Record<string,unknown>,code='EMAIL_CODE_INVALID_OR_EXPIRED',status=422,recovery='code',extra:Record<string,unknown>={}) {
+ return new Response(JSON.stringify({code,nativeEmailReceipt:{operation:'email_link',command:'verify',outcome:'refused',actorId:packet.actorId,sessionId:packet.sessionId,key:packet.key,challengeId:packet.challengeId,generation:packet.expectedGeneration,recovery,...extra}}),{status});
+}
+test('N101-QA01 own terminal wrong-code replay resolves UNKNOWN, including restart; corrected code needs a new explicit command',async()=>{
+ for(const restart of [false,true]){
+  const initial=await emailReady();initial.setHandler(async(path)=>{if(path===emailBase)return emailChallenge;if(path.endsWith('/verify'))throw Error('lost committed refusal');return ownMethods;});await initial.auth.issueEmailLink('one@example.test');await initial.auth.verifyEmailLink('11111111');const packet=JSON.parse(initial.stored()!).nativeEmailLink;
+  const s=restart?setup(JSON.parse(initial.stored()!)):initial;if(restart){await s.auth.hydrate();assert.equal(s.calls.filter(c=>c.path.endsWith('/verify')).length,0);s.setHandler(async()=>ownMethods);await s.auth.loadAuthMethods();}
+  let corrected=false;s.setHandler(async(path)=>path.endsWith('/verify')?corrected?{operation:'email_link',challengeId:emailChallenge.challengeId,generation:1,status:'linked'}:emailTerminal(packet):path==='/me/auth-methods'?ownMethods:path==='/auth/methods'?{items:[]}:me);
+  const before=s.calls.length;await s.auth.verifyEmailLink('11111111');assert.equal(s.calls.length,before+1);assert.equal(s.auth.getSnapshot().status,'authenticated');assert.equal(s.auth.getSnapshot().emailLink.status,'code');assert.equal(s.auth.getSnapshot().emailLink.code,'EMAIL_CODE_INVALID_OR_EXPIRED');assert.equal(JSON.parse(s.stored()!).nativeEmailLink,undefined);
+  const retry=s.calls.at(-1)!;assert.equal(new Headers(retry.init.headers).get('Idempotency-Key'),packet.key);assert.deepEqual(JSON.parse(String(retry.init.body)),{expectedGeneration:1,code:'11111111'});
+  corrected=true;await s.auth.verifyEmailLink('12345678');assert.equal(s.auth.getSnapshot().emailLink.status,'done');const final=s.calls.filter(c=>c.path.endsWith('/verify')).at(-1)!;assert.notEqual(new Headers(final.init.headers).get('Idempotency-Key'),packet.key);assert.deepEqual(JSON.parse(String(final.init.body)),{expectedGeneration:1,code:'12345678'});assert.ok(!s.stored()!.includes('11111111'));assert.ok(!s.stored()!.includes('12345678'));
+ }
+});
+test('N101-QA01 foreign malformed key-reused in-progress and preflight responses never settle original UNKNOWN',async()=>{
+ const bad=[
+  (p:Record<string,unknown>)=>emailTerminal(p,'IDEMPOTENCY_KEY_REUSED',409),
+  (p:Record<string,unknown>)=>emailTerminal(p,'COMMAND_IN_PROGRESS',409),
+  ()=>new Response(JSON.stringify({code:'EMAIL_CODE_INVALID_OR_EXPIRED'}),{status:422}),
+  ()=>new Response('{bad-json',{status:422}),
+  ()=>{throw Error('network');},
+  ...[{actorId:'other'},{sessionId:'other'},{key:token('z')},{challengeId:'22222222-2222-4222-8222-222222222222'},{generation:2},{command:'issue'},{operation:'oauth_attach'},{outcome:'linked'},{rawOtp:'11111111'},{recovery:'invented'}].map(extra=>(p:Record<string,unknown>)=>emailTerminal(p,'EMAIL_CODE_INVALID_OR_EXPIRED',422,'code',extra)),
+ ];
+ for(const reply of bad){
+  const s=await emailReady();s.setHandler(async(path)=>path===emailBase?emailChallenge:path.endsWith('/verify')?Promise.reject(Error('lost')):me);await s.auth.issueEmailLink('one@example.test');await s.auth.verifyEmailLink('11111111');const packet=JSON.parse(s.stored()!).nativeEmailLink;
+  s.setHandler(async()=>reply(packet));await s.auth.verifyEmailLink('11111111');assert.equal(s.auth.getSnapshot().emailLink.status,'unknown');assert.deepEqual(JSON.parse(s.stored()!).nativeEmailLink,packet);assert.equal(s.auth.getSnapshot().status,'authenticated');assert.equal(s.calls.filter(c=>c.path.endsWith('/verify')).length,2);
+ }
+});
+test('N101-QA01 own fifth-lock and collision receipts expose explicit restart without resend link or automatic new key',async()=>{
+ for(const [code,status] of [['EMAIL_RATE_LIMITED',429],['EMAIL_ALREADY_LINKED',409],['EMAIL_METHOD_ALREADY_LINKED',409]] as const){
+  const s=await emailReady();s.setHandler(async(path)=>path===emailBase?emailChallenge:path.endsWith('/verify')?Promise.reject(Error('lost')):me);await s.auth.issueEmailLink('one@example.test');await s.auth.verifyEmailLink('11111111');const packet=JSON.parse(s.stored()!).nativeEmailLink;
+  s.setHandler(async()=>emailTerminal(packet,code,status,'restart'));const before=s.calls.length;await s.auth.verifyEmailLink('11111111');assert.equal(s.calls.length,before+1);assert.equal(s.auth.getSnapshot().status,'authenticated');assert.equal(s.auth.getSnapshot().emailLink.status,'address');assert.equal(s.auth.getSnapshot().emailLink.challenge,null);assert.equal(s.auth.getSnapshot().emailLink.code,code);assert.equal(JSON.parse(s.stored()!).nativeEmailLink,undefined);
+  await s.auth.resendEmailLink();await s.auth.verifyEmailLink('12345678');assert.equal(s.calls.length,before+1);s.setHandler(async()=>emailChallenge);await s.auth.issueEmailLink('different@example.test');assert.equal(s.calls.length,before+2);assert.notEqual(new Headers(s.calls.at(-1)!.init.headers).get('Idempotency-Key'),packet.key);
+ }
+});
+test('N101-QA01 receipt settlement is failclosed on durable-clear failure or a retired Profile view',async()=>{
+ for(const phase of ['storage','blur']){
+  const s=await emailReady();s.setHandler(async(path)=>path===emailBase?emailChallenge:path.endsWith('/verify')?Promise.reject(Error('lost')):me);await s.auth.issueEmailLink('one@example.test');await s.auth.verifyEmailLink('11111111');const packet=JSON.parse(s.stored()!).nativeEmailLink;
+  const gate=deferred<unknown>();s.setHandler(async()=>gate.promise);
+  if(phase==='storage'){const original=s.store.setItem;s.store.setItem=async(k,v)=>{if(!JSON.parse(v).nativeEmailLink)throw Error('secure clear failed');return original(k,v);};}
+  const retry=s.auth.verifyEmailLink('11111111');await new Promise(r=>setImmediate(r));if(phase==='blur'){await s.auth.cancelEmailLink();s.auth.retireAuthMethods();}
+  gate.resolve(emailTerminal(packet));await retry;assert.equal(s.auth.getSnapshot().emailLink.status,'unknown');assert.deepEqual(JSON.parse(s.stored()!).nativeEmailLink,packet);assert.equal(s.auth.getSnapshot().status,'authenticated');assert.equal(s.calls.filter(c=>c.path.endsWith('/verify')).length,2);
+ }
 });

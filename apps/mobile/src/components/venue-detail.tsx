@@ -26,6 +26,7 @@ import { GameCard } from './game-card.tsx';
 import { VenueCover } from './venue-cover.tsx';
 import { BackLink, Header, Label, Loading, PrimaryButton, ScreenFrame, TextButton, styles } from './ui.tsx';
 import { colors } from '../theme.ts';
+import Svg, { Circle, Ellipse, Path } from 'react-native-svg';
 
 export function VenueFailure({ error, retry }: { error: unknown; retry: () => void }) {
   const kind = error instanceof PublicApiError ? error.kind : 'network';
@@ -35,15 +36,19 @@ export function VenueFailure({ error, retry }: { error: unknown; retry: () => vo
   return <View style={styles.card} accessibilityLiveRegion="polite"><Label>{message}</Label><TextButton title="Повторить" onPress={retry} /></View>;
 }
 /** Safe links are projected before reaching this component; only a press opens one. */
-function PublicLink({ label, url, onControlTouch, onControlTouchEnd }: {
-  label: string; url: string; onControlTouch?: () => void; onControlTouchEnd?: () => void;
+function PublicLink({ label, url, contactRow = false, onControlTouch, onControlTouchEnd }: {
+  label: string; url: string; contactRow?: boolean; onControlTouch?: () => void; onControlTouchEnd?: () => void;
 }) {
   const [failed, setFailed] = useState(false);
   return <View>
     <Pressable accessibilityRole="button" onPressIn={onControlTouch} onPressOut={onControlTouchEnd}
       onPress={() => { onControlTouchEnd?.(); setFailed(false); void Linking.openURL(url).catch(() => setFailed(true)); }}
-      style={({ pressed }) => [styles.textButton, pressed && { backgroundColor: colors.paper }]}>
-      <Label style={{ color: colors.ink, textAlign: 'center' }}>{label}</Label>
+      style={({ pressed }) => [contactRow ? {minHeight:44,minWidth:0,paddingVertical:10,paddingHorizontal:12,borderWidth:1,borderColor:colors.line,borderRadius:12,flexDirection:'row',alignItems:'center',gap:8} : styles.textButton, pressed && { backgroundColor: colors.paper }]}>
+      {contactRow && <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={colors.ink} strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" accessible={false} style={{flexShrink:0}}>
+        {url.startsWith('tel:') ? <Path d="M7 3H4a1 1 0 0 0-1 1c0 9.4 7.6 17 17 17a1 1 0 0 0 1-1v-3l-5-2-2 2a15 15 0 0 1-7-7l2-2-2-5Z" /> : <><Circle cx={12} cy={12} r={9} /><Ellipse cx={12} cy={12} rx={4} ry={9} /><Path d="M3 12h18" /></>}
+      </Svg>}
+      <Label style={contactRow ? {color:colors.ink,textAlign:'left',flex:1,minWidth:0} : { color: colors.ink, textAlign: 'center' }}>{label}</Label>
+      {contactRow && !url.startsWith('tel:') && <Label accessible={false}>↗</Label>}
     </Pressable>
     {failed && <Label accessibilityRole="alert">Не удалось открыть ссылку. Попробуйте ещё раз.</Label>}
   </View>;
@@ -96,8 +101,8 @@ function VenueImageCredits({ item, onControlTouch, onControlTouchEnd }: {
 }
 
 /** Controlled gallery: parent owns selected media across compact/expanded and info/schedule. */
-export function VenueGallery({ venue, mapSheet = false, selected, onSelect, onControlTouch, onControlTouchEnd }: {
-  venue: PublicVenue; mapSheet?: boolean; selected: GallerySelection | null; onSelect: (next: GallerySelection | null) => void;
+export function VenueGallery({ venue, mapSheet = false, selected, onSelect, closeControl, onControlTouch, onControlTouchEnd }: {
+  venue: PublicVenue; mapSheet?: boolean; selected: GallerySelection | null; onSelect: (next: GallerySelection | null) => void; closeControl?: ReactNode;
   onControlTouch?: () => void; onControlTouchEnd?: () => void;
 }) {
   const item = resolveGallerySelection(venue.gallery, venue.mainImage, selected);
@@ -156,6 +161,7 @@ export function VenueGallery({ venue, mapSheet = false, selected, onSelect, onCo
   return <View style={mapSheet ? {gap:8} : styles.card}>
     {!mapSheet && <Label accessibilityRole="header" style={styles.subtitle}>Галерея</Label>}
     {item ? <>
+      <View style={{position:'relative'}}>
       <View {...responder.panHandlers} onTouchStart={() => { suppress.current = suppressAfterFreshTouch(false, suppress.current); }}>
         <Pressable accessibilityRole="image" accessibilityLabel={`Изображение ${index + 1} из ${venue.gallery.length}`}
           accessibilityActions={venue.gallery.length > 1 ? [{ name: 'increment', label: 'Следующее изображение' }, { name: 'decrement', label: 'Предыдущее изображение' }] : undefined}
@@ -168,6 +174,8 @@ export function VenueGallery({ venue, mapSheet = false, selected, onSelect, onCo
           accessible>
           <VenueMediaSurface item={item} name={venue.name} mapSheet={mapSheet} onControlTouch={onControlTouch} onControlTouchEnd={onControlTouchEnd} />
         </Pressable>
+      </View>
+        {closeControl}
       </View>
       <VenueImageCredits item={item} onControlTouch={onControlTouch} onControlTouchEnd={onControlTouchEnd} />
       {(!mapSheet || venue.gallery.length > 1) && <Label accessibilityLiveRegion="polite">Изображение {index + 1} из {venue.gallery.length}</Label>}
@@ -225,21 +233,21 @@ function VenueFacts({ venue }: { venue: PublicVenue }) {
     {venue.updatedAt && <Label>Содержимое обновлено: {new Date(venue.updatedAt).toLocaleDateString('ru-RU', { timeZone: 'UTC' })}</Label>}
   </>;
 }
-export function VenueContent({ venue, schedule, mapSheet = false, selected = null, onSelectMedia, onControlTouch, onControlTouchEnd }: {
+export function VenueContent({ venue, schedule, mapSheet = false, selected = null, onSelectMedia, closeControl, onControlTouch, onControlTouchEnd }: {
   venue: PublicVenue; schedule?: ReactNode; mapSheet?: boolean;
-  selected?: GallerySelection | null; onSelectMedia?: (next: GallerySelection | null) => void;
+  selected?: GallerySelection | null; onSelectMedia?: (next: GallerySelection | null) => void; closeControl?: ReactNode;
   onControlTouch?: () => void; onControlTouchEnd?: () => void;
 }) {
   const owned = useVenueMedia(onSelectMedia ? undefined : venue);
   const media = onSelectMedia ? selected : owned.selected;
   const setMedia = onSelectMedia ?? owned.setSelected;
   if (mapSheet) return <>
-    <VenueGallery venue={venue} mapSheet selected={media} onSelect={setMedia} onControlTouch={onControlTouch} onControlTouchEnd={onControlTouchEnd} />
+    <VenueGallery venue={venue} mapSheet selected={media} onSelect={setMedia} closeControl={closeControl} onControlTouch={onControlTouch} onControlTouchEnd={onControlTouchEnd} />
     {venue.description && <Label>{venue.description}</Label>}
     <Label accessibilityRole="header" style={{fontSize:24,lineHeight:32,fontWeight:'800'}}>{venue.name}</Label><Label>{venue.address}</Label>
     <View style={{gap:8}}><VenueFacts venue={venue} /></View>
     <View style={{gap:8}}><Label accessibilityRole="header" style={styles.subtitle}>Контакты площадки</Label>
-      {venue.contacts.length ? venue.contacts.map(link => <PublicLink key={link.url} {...link} onControlTouch={onControlTouch} onControlTouchEnd={onControlTouchEnd} />) : <Label>Контакты пока не добавлены</Label>}
+      {venue.contacts.length ? venue.contacts.map(link => <PublicLink key={link.url} {...link} contactRow onControlTouch={onControlTouch} onControlTouchEnd={onControlTouchEnd} />) : <Label>Контакты пока не добавлены</Label>}
     </View>
     {schedule}
     <NativeVenueCommunity venueId={venue.id} name={venue.name} />
@@ -329,7 +337,7 @@ export function VenuePreview({ venue, games, onOpen, selected = null, onSelectMe
     : 'Иллюстрация';
   return <View style={{gap:8}}>
     <Pressable accessibilityRole="button" accessibilityLabel={`Открыть площадку ${venue.name}`} onPress={open}
-      style={{flexDirection:'row',alignItems:'center',gap:12,minHeight:84}}>
+      style={{flexDirection:'row',alignItems:'center',gap:12,minHeight:112}}>
       <View {...imageSwipe.panHandlers} style={{width:64,minHeight:Math.max(64,badgeHeight),backgroundColor:colors.paper,borderRadius:12,overflow:'hidden'}}
         accessible accessibilityRole="image" accessibilityLabel={thumbLabel}
         accessibilityActions={onSelectMedia && venue.gallery.length > 1 ? [
@@ -351,7 +359,7 @@ export function VenuePreview({ venue, games, onOpen, selected = null, onSelectMe
           style={{position:'absolute',bottom:0,left:0,right:0,fontSize:10,lineHeight:14,backgroundColor:colors.card,textAlign:'center'}}>Иллюстрация</Label>}
       </View>
       <View style={{flex:1,minWidth:0,gap:0}}>
-        <Label accessibilityRole="header" style={{fontSize:17,lineHeight:23,fontWeight:'700'}}>{venue.name}</Label><Label style={{fontSize:14,lineHeight:20}}>{venue.address}</Label>
+        <Label accessibilityRole="header" style={{fontSize:17,lineHeight:23,fontWeight:'700'}}>{venue.name}</Label><Label accessibilityLabel={venue.address} numberOfLines={1} ellipsizeMode="tail" style={{fontSize:14,lineHeight:20}}>{venue.address}</Label>
         <Label style={{fontSize:13,lineHeight:18,color:colors.secondary}}>{summaryText}</Label>
         <Label style={{fontSize:13,lineHeight:18,color:colors.secondary}}>{games === null ? 'Расписание временно недоступно' : games[0] ? new Date(games[0].startsAt).toLocaleString('ru-RU',{timeZone:venue.timezone}) : 'Пока нет игр'}</Label>
         {games !== null && games.length > 0 && <Label style={{fontSize:13,lineHeight:18,color:colors.limeDeep}}>{games.length} доступных игр</Label>}

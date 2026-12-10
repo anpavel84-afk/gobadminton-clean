@@ -7703,10 +7703,13 @@
         "tags": [
           "Auth"
         ],
-        "description": "E1 internal fake transport only. Exact issuing Origin and browser binding (anonymous) or consumer session + CSRF (link) required. No account existence disclosed.",
+        "description": "Email ADD only. Explicit transport conditions: native active original session/client with15min new-write recency and immutable own receipts; cookie transport retains exact Origin/CSRF. OTP/refresh never renew session age. Native challenge generation/receipt fields do not change legacy cookie responses.",
         "security": [
           {
             "cookieSession": []
+          },
+          {
+            "NativeBearer": []
           }
         ],
         "responses": {
@@ -7723,7 +7726,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EmailChallenge"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EmailChallenge"
+                    },
+                    {
+                      "$ref": "#/components/schemas/NativeEmailChallenge"
+                    }
+                  ]
                 }
               }
             }
@@ -7782,7 +7792,7 @@
           {
             "name": "Origin",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -7799,10 +7809,21 @@
           {
             "name": "X-CSRF-Token",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            },
+            "description": "Required for NativeBearer; optional for legacy cookie transport."
           }
         ],
         "requestBody": {
@@ -7810,12 +7831,59 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/EmailChallengeRequest"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/EmailChallengeRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/NativeEmailIssueRequest"
+                  }
+                ]
               }
             }
           }
         },
-        "x-auth-challenge-protocol": "bound-single-use-v1"
+        "x-auth-challenge-protocol": "bound-single-use-v1",
+        "x-email-link-transports": {
+          "protocol": "native-email-link-v1",
+          "browser": {
+            "security": [
+              {
+                "cookieSession": []
+              }
+            ],
+            "requiredHeaders": [
+              "Origin",
+              "X-GB-Email-Auth",
+              "X-CSRF-Token"
+            ],
+            "idempotencyKey": "optional",
+            "requestSchema": {
+              "$ref": "#/components/schemas/EmailChallengeRequest"
+            }
+          },
+          "native": {
+            "security": [
+              {
+                "NativeBearer": []
+              }
+            ],
+            "rejectConsumerCookie": true,
+            "requiredHeaders": [
+              "Authorization",
+              "X-GB-Email-Auth",
+              "Idempotency-Key"
+            ],
+            "idempotencyKey": {
+              "required": true,
+              "minLength": 16,
+              "maxLength": 128
+            },
+            "requestSchema": {
+              "$ref": "#/components/schemas/NativeEmailIssueRequest"
+            }
+          }
+        }
       }
     },
     "/me/auth-methods/email/link/challenges/{challengeId}": {
@@ -7824,10 +7892,13 @@
         "tags": [
           "Auth"
         ],
-        "description": "E1 internal fake transport only. Exact issuing Origin and browser binding (anonymous) or consumer session + CSRF (link) required. No account existence disclosed.",
+        "description": "Email ADD only. Explicit transport conditions: native active original session/client with15min new-write recency and immutable own receipts; cookie transport retains exact Origin/CSRF. OTP/refresh never renew session age. Native challenge generation/receipt fields do not change legacy cookie responses.",
         "security": [
           {
             "cookieSession": []
+          },
+          {
+            "NativeBearer": []
           }
         ],
         "responses": {
@@ -7844,7 +7915,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EmailChallenge"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EmailChallenge"
+                    },
+                    {
+                      "$ref": "#/components/schemas/NativeEmailChallenge"
+                    }
+                  ]
                 }
               }
             }
@@ -7903,7 +7981,7 @@
           {
             "name": "Origin",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -7917,7 +7995,35 @@
               "format": "uuid"
             }
           }
-        ]
+        ],
+        "x-email-link-transports": {
+          "protocol": "native-email-link-v1",
+          "browser": {
+            "security": [
+              {
+                "cookieSession": []
+              }
+            ],
+            "requiredHeaders": [
+              "Origin"
+            ],
+            "idempotencyKey": "optional",
+            "requestSchema": null
+          },
+          "native": {
+            "security": [
+              {
+                "NativeBearer": []
+              }
+            ],
+            "rejectConsumerCookie": true,
+            "requiredHeaders": [
+              "Authorization"
+            ],
+            "idempotencyKey": null,
+            "requestSchema": null
+          }
+        }
       }
     },
     "/me/auth-methods/email/link/challenges/{challengeId}/resend": {
@@ -7926,10 +8032,13 @@
         "tags": [
           "Auth"
         ],
-        "description": "E1 internal fake transport only. Exact issuing Origin and browser binding (anonymous) or consumer session + CSRF (link) required. No account existence disclosed.",
+        "description": "Email ADD only. Explicit transport conditions: native active original session/client with15min new-write recency and immutable own receipts; cookie transport retains exact Origin/CSRF. OTP/refresh never renew session age. Native challenge generation/receipt fields do not change legacy cookie responses.",
         "security": [
           {
             "cookieSession": []
+          },
+          {
+            "NativeBearer": []
           }
         ],
         "responses": {
@@ -7946,7 +8055,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EmailChallenge"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EmailChallenge"
+                    },
+                    {
+                      "$ref": "#/components/schemas/NativeEmailChallenge"
+                    }
+                  ]
                 }
               }
             }
@@ -8005,7 +8121,7 @@
           {
             "name": "Origin",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -8022,7 +8138,7 @@
           {
             "name": "X-CSRF-Token",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -8035,6 +8151,17 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            },
+            "description": "Required for NativeBearer; optional for legacy cookie transport."
           }
         ],
         "requestBody": {
@@ -8042,15 +8169,65 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {},
-                "required": []
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {},
+                    "required": []
+                  },
+                  {
+                    "$ref": "#/components/schemas/NativeEmailResendRequest"
+                  }
+                ]
               }
             }
           }
         },
-        "x-auth-challenge-protocol": "bound-single-use-v1"
+        "x-auth-challenge-protocol": "bound-single-use-v1",
+        "x-email-link-transports": {
+          "protocol": "native-email-link-v1",
+          "browser": {
+            "security": [
+              {
+                "cookieSession": []
+              }
+            ],
+            "requiredHeaders": [
+              "Origin",
+              "X-GB-Email-Auth",
+              "X-CSRF-Token"
+            ],
+            "idempotencyKey": "optional",
+            "requestSchema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {},
+              "required": []
+            }
+          },
+          "native": {
+            "security": [
+              {
+                "NativeBearer": []
+              }
+            ],
+            "rejectConsumerCookie": true,
+            "requiredHeaders": [
+              "Authorization",
+              "X-GB-Email-Auth",
+              "Idempotency-Key"
+            ],
+            "idempotencyKey": {
+              "required": true,
+              "minLength": 16,
+              "maxLength": 128
+            },
+            "requestSchema": {
+              "$ref": "#/components/schemas/NativeEmailResendRequest"
+            }
+          }
+        }
       }
     },
     "/me/auth-methods/email/link/challenges/{challengeId}/verify": {
@@ -8059,10 +8236,13 @@
         "tags": [
           "Auth"
         ],
-        "description": "E1 internal fake transport only. Exact issuing Origin and browser binding (anonymous) or consumer session + CSRF (link) required. No account existence disclosed.",
+        "description": "Email ADD only. Explicit transport conditions: native active original session/client with15min new-write recency and immutable own receipts; cookie transport retains exact Origin/CSRF. OTP/refresh never renew session age. Native challenge generation/receipt fields do not change legacy cookie responses.",
         "security": [
           {
             "cookieSession": []
+          },
+          {
+            "NativeBearer": []
           }
         ],
         "responses": {
@@ -8079,7 +8259,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EmailLinkResult"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EmailLinkResult"
+                    },
+                    {
+                      "$ref": "#/components/schemas/NativeEmailReceipt"
+                    }
+                  ]
                 }
               }
             }
@@ -8094,14 +8281,45 @@
             "$ref": "#/components/responses/Problem"
           },
           "409": {
-            "$ref": "#/components/responses/Problem"
+            "description": "Problem details with safe code and requestId; no internals/PII",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
           },
           "422": {
             "description": "Invalid email/code/returnPath",
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Problem"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -8118,7 +8336,19 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Problem"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -8138,7 +8368,7 @@
           {
             "name": "Origin",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -8155,7 +8385,7 @@
           {
             "name": "X-CSRF-Token",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -8168,6 +8398,17 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            },
+            "description": "Required for NativeBearer; optional for legacy cookie transport."
           }
         ],
         "requestBody": {
@@ -8175,12 +8416,81 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/EmailCodeRequest"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/EmailCodeRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/NativeEmailVerifyRequest"
+                  }
+                ]
               }
             }
           }
         },
-        "x-auth-challenge-protocol": "bound-single-use-v1"
+        "x-auth-challenge-protocol": "bound-single-use-v1",
+        "x-email-link-transports": {
+          "protocol": "native-email-link-v1",
+          "browser": {
+            "security": [
+              {
+                "cookieSession": []
+              }
+            ],
+            "requiredHeaders": [
+              "Origin",
+              "X-GB-Email-Auth",
+              "X-CSRF-Token"
+            ],
+            "idempotencyKey": "optional",
+            "requestSchema": {
+              "$ref": "#/components/schemas/EmailCodeRequest"
+            }
+          },
+          "native": {
+            "security": [
+              {
+                "NativeBearer": []
+              }
+            ],
+            "rejectConsumerCookie": true,
+            "requiredHeaders": [
+              "Authorization",
+              "X-GB-Email-Auth",
+              "Idempotency-Key"
+            ],
+            "idempotencyKey": {
+              "required": true,
+              "minLength": 16,
+              "maxLength": 128
+            },
+            "requestSchema": {
+              "$ref": "#/components/schemas/NativeEmailVerifyRequest"
+            }
+          }
+        },
+        "x-email-link-terminal-receipt": {
+          "schema": {
+            "$ref": "#/components/schemas/NativeEmailTerminalReceipt"
+          },
+          "codes": {
+            "EMAIL_CODE_INVALID_OR_EXPIRED": 422,
+            "EMAIL_RATE_LIMITED": 429,
+            "EMAIL_ALREADY_LINKED": 409,
+            "EMAIL_METHOD_ALREADY_LINKED": 409
+          },
+          "binding": [
+            "operation",
+            "command",
+            "outcome",
+            "actorId",
+            "sessionId",
+            "key",
+            "challengeId",
+            "generation"
+          ],
+          "source": "completed-idempotency-receipt-only"
+        }
       }
     },
     "/me/auth-methods/email/change/current/challenges": {
@@ -46174,6 +46484,183 @@
           "provider",
           "status",
           "linkedAt"
+        ]
+      },
+      "NativeEmailIssueRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254
+          }
+        },
+        "required": [
+          "email"
+        ]
+      },
+      "NativeEmailResendRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "expectedGeneration": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "expectedGeneration"
+        ]
+      },
+      "NativeEmailVerifyRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "expectedGeneration": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^[0-9]{8}$"
+          }
+        },
+        "required": [
+          "expectedGeneration",
+          "code"
+        ]
+      },
+      "NativeEmailChallenge": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operation": {
+            "type": "string",
+            "const": "email_link"
+          },
+          "challengeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "resendAvailableAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deliveryState": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "sent",
+              "delivery_failed",
+              "consumed",
+              "expired"
+            ]
+          }
+        },
+        "required": [
+          "operation",
+          "challengeId",
+          "generation",
+          "expiresAt",
+          "resendAvailableAt",
+          "deliveryState"
+        ]
+      },
+      "NativeEmailReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operation": {
+            "type": "string",
+            "const": "email_link"
+          },
+          "challengeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "status": {
+            "type": "string",
+            "const": "linked"
+          }
+        },
+        "required": [
+          "operation",
+          "challengeId",
+          "generation",
+          "status"
+        ]
+      },
+      "NativeEmailTerminalReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operation": {
+            "type": "string",
+            "const": "email_link"
+          },
+          "command": {
+            "type": "string",
+            "const": "verify"
+          },
+          "outcome": {
+            "type": "string",
+            "const": "refused"
+          },
+          "actorId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "sessionId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "key": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{16,128}$"
+          },
+          "challengeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "recovery": {
+            "type": "string",
+            "enum": [
+              "code",
+              "restart"
+            ]
+          }
+        },
+        "required": [
+          "operation",
+          "command",
+          "outcome",
+          "actorId",
+          "sessionId",
+          "key",
+          "challengeId",
+          "generation",
+          "recovery"
         ]
       }
     }

@@ -1,6 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { Pool } from "pg";
+import { Pool, type PoolClient } from "pg";
 import { describe, expect, it } from "vitest";
 const run=process.env.RUN_DB_INTEGRATION==="1"?describe:describe.skip;
 run("E1/E3 additive upgrade from current 0024",()=>{
@@ -29,5 +30,52 @@ run("E1/E3 additive upgrade from current 0024",()=>{
       await client.query("INSERT INTO email_auth_methods(user_id,email_canonical,email_display) VALUES($1,'one@example.test','one@example.test')",[other]);
       expect((await client.query("SELECT email FROM external_identities WHERE user_id=$1",[user])).rows[0]!.email).toBe('same@example.test');
     } finally {await client.query("RESET search_path");await client.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);client.release();await pool.end();}
+  });
+});
+
+
+run("0075 native email ADD transport upgrade and guarded rollback",()=>{
+  it("backfills real pre0075 browser rows, rejects cross-transport authority, preserves methods through rollback/reforward",async()=>{
+    const assigned=new URL(process.env.DATABASE_URL!);
+    if(!['127.0.0.1','localhost','[::1]'].includes(assigned.hostname)) throw Error('0075 upgrade requires assigned loopback disposable database');
+    const admin=new Pool({connectionString:assigned.href}),databaseName=`native_email_upgrade_${randomUUID().replaceAll('-','')}`;
+    let created=false,pool:Pool|undefined,client:PoolClient|undefined;
+    async function dropOwnedDatabase() {
+      if(!created) return;
+      if(!/^native_email_upgrade_[a-f0-9]{32}$/.test(databaseName)) throw Error('Refusing cleanup of unowned fixture database');
+      await admin.query(`DROP DATABASE "${databaseName}" WITH (FORCE)`);
+      console.info('0075 fixture dropped own database',databaseName);
+    }
+    const root=path.resolve(__dirname,"../../migrations");
+    try {
+      if(!/^native_email_upgrade_[a-f0-9]{32}$/.test(databaseName)) throw Error('Invalid owned fixture database name');
+      await admin.query(`CREATE DATABASE "${databaseName}"`);created=true;
+      console.info('0075 fixture created own database',databaseName,'from assigned database',assigned.pathname.slice(1));
+      const target=new URL(assigned.href);target.pathname=`/${databaseName}`;
+      pool=new Pool({connectionString:target.href});client=await pool.connect();
+      // Replay real pre0075 history in our own empty DB: historical0054 requires public catalog lookups.
+      await client.query("CREATE EXTENSION IF NOT EXISTS postgis SCHEMA public");
+      for(const file of readdirSync(root).filter(file=>file.endsWith('.sql')&&file<'0075').sort()) await client.query(readFileSync(path.join(root,file),'utf8'));
+      const old=(await client.query("INSERT INTO email_auth_challenges(purpose,email_canonical,email_display,origin,browser_binding_hash,return_path,code_hash,expires_at,resend_after) VALUES('login_signup','old@example.test','Old@example.test','http://127.0.0.1:3001','synthetic-binding','/','synthetic-code-hash',now()+interval '10 minutes',now()) RETURNING id")).rows[0].id;
+      const user=(await client.query<{id:string}>("INSERT INTO users(display_name) VALUES('Synthetic0075 upgrade') RETURNING id")).rows[0]!.id;
+      const session=(await client.query<{id:string}>("INSERT INTO app_sessions(user_id,audience,expires_at) VALUES($1,'consumer_native',now()+interval '1 day') RETURNING id",[user])).rows[0]!.id;
+      await expect(client.query("INSERT INTO email_auth_methods(user_id,email_canonical,email_display) VALUES('11111111-1111-4111-8111-111111111111','orphan@example.test','orphan@example.test')")).rejects.toMatchObject({code:'23503'});
+      await client.query("INSERT INTO email_auth_methods(user_id,email_canonical,email_display) VALUES($1,'existing@example.test','Existing@example.test')",[user]);
+      const forward=readFileSync(path.join(root,'0075_native_email_link.sql'),'utf8'),rollback=readFileSync(path.join(root,'rollback/0075_native_email_link.sql'),'utf8');await client.query(forward);
+      expect((await client.query("SELECT transport,native_client_id,origin,browser_binding_hash FROM email_auth_challenges WHERE id=$1",[old])).rows[0]).toEqual({transport:'browser',native_client_id:null,origin:'http://127.0.0.1:3001',browser_binding_hash:'synthetic-binding'});
+      for(const [purpose,origin,binding,clientId] of [['login_signup',null,'binding','native.test'],['link','http://127.0.0.1',null,'native.test'],['link',null,null,'bad client']] ){
+        await expect(client.query("INSERT INTO email_auth_challenges(purpose,email_canonical,email_display,origin,browser_binding_hash,bound_user_id,bound_session_id,return_path,code_hash,expires_at,resend_after,transport,native_client_id) VALUES($1,'new@example.test','new@example.test',$2,$3,$4,$5,'/','hash',now()+interval '10 minutes',now(),'native',$6)",[purpose,origin,binding,purpose==='link'?user:null,purpose==='link'?session:null,clientId])).rejects.toMatchObject({code:'23514'});
+      }
+      await expect(client.query("INSERT INTO email_auth_challenges(purpose,email_canonical,email_display,origin,bound_user_id,bound_session_id,return_path,code_hash,expires_at,resend_after,transport,native_client_id) VALUES('link','orphan-session@example.test','orphan-session@example.test',NULL,$1,'22222222-2222-4222-8222-222222222222','/','hash',now()+interval '10 minutes',now(),'native','native.test')",[user])).rejects.toMatchObject({code:'23503'});
+      const native=(await client.query("INSERT INTO email_auth_challenges(purpose,email_canonical,email_display,origin,bound_user_id,bound_session_id,return_path,code_hash,expires_at,resend_after,transport,native_client_id) VALUES('link','new@example.test','new@example.test',NULL,$1,$2,'/','hash',now()+interval '10 minutes',now(),'native','native.test') RETURNING id",[user,session])).rows[0].id;
+      await expect(client.query(rollback)).rejects.toThrow('native email link state prevents rollback0075');await client.query("DELETE FROM email_auth_challenges WHERE id=$1",[native]);
+      await client.query("INSERT INTO idempotency_records(actor_id,operation,key_hash,request_hash,status_code,response_body,expires_at,reservation_state) VALUES($1,'identity.email.native.verify','key-hash','request-hash',200,'{}',now()+interval '1 day','completed')",[user]);await expect(client.query(rollback)).rejects.toThrow('native email link state prevents rollback0075');await client.query("DELETE FROM idempotency_records");
+      await client.query(rollback);expect((await client.query("SELECT origin FROM email_auth_challenges WHERE id=$1",[old])).rows[0].origin).toBe('http://127.0.0.1:3001');await client.query(forward);expect((await client.query("SELECT transport FROM email_auth_challenges WHERE id=$1",[old])).rows[0].transport).toBe('browser');expect((await client.query("SELECT email_canonical FROM email_auth_methods")).rows).toEqual([{email_canonical:'existing@example.test'}]);
+    } finally {
+      try {client?.release();await pool?.end();}
+      finally {
+        try {await dropOwnedDatabase();} finally {await admin.end();}
+      }
+    }
   });
 });

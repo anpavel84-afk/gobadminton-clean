@@ -1,3 +1,11 @@
+## #522 · native101 email ADD + approved web composition · SOURCE ONLY / PARTIAL
+
+Следующий общий source counter101 включает explicit email ADD к текущему аккаунту и восстановление четырёх согласованных UI-композиций: одинаковый bounded map CTA Games/Players, intrinsic guest Radar CTA, компактный адрес/доступность/рост и expanded venue safe-area/photo-close/contact/sticky-create layout. Backend email правила общие с web; callback/последняя цифра OTP не подтверждают команду автоматически. Change/current-mailbox proof/remove остаются обязательным последующим объёмом.
+
+Canonical source закрыт обычным merge на фактически принятый DEV100 `c02e0dcb68911774fbf5e0d164b69bab4be8f003`; email ADD и UI source проверены независимо. Android `versionCode: 101` — SOURCE ONLY: final QA, CI/DEV101, APK101 и новый runtime ещё не заявлены. SDK/dependencies/native config/intent filters/iOS counter не меняются; безопасные gesture/URL/credits и command ownership сохранены.
+
+Полная native parity, реальная mailbox/provider/Owner UAT, проверка393dp/font1.0/1.3 и iOS binary/signing/device остаются отдельными обязательными gates. Далее сохранены исторические checkpoints и FAIL; их номера, ограничения и pending относятся к своим этапам.
+
 # iOS и Android
 
 ## #522 · native100: подключение OAuth к текущему аккаунту · SOURCE ONLY

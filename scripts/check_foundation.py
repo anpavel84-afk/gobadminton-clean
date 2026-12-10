@@ -406,6 +406,60 @@ def markdown_errors(path: Path) -> list[str]:
     return errors
 
 
+# Closed transport opt-in; purpose=link is also used by cookie-only unlink/status flows.
+EMAIL_LINK_TRANSPORTS = {
+    ("/me/auth-methods/email/link/challenges", "post"): ("requestEmailLink", "NativeEmailIssueRequest", {"$ref": "#/components/schemas/EmailChallengeRequest"}),
+    ("/me/auth-methods/email/link/challenges/{challengeId}", "get"): ("statusEmailLink", None, None),
+    ("/me/auth-methods/email/link/challenges/{challengeId}/resend", "post"): ("resendEmailLink", "NativeEmailResendRequest", {"type": "object", "additionalProperties": False, "properties": {}, "required": []}),
+    ("/me/auth-methods/email/link/challenges/{challengeId}/verify", "post"): ("verifyEmailLink", "NativeEmailVerifyRequest", {"$ref": "#/components/schemas/EmailCodeRequest"}),
+}
+
+
+def email_link_transport(document, route, method, operation, headers):
+    entry = EMAIL_LINK_TRANSPORTS.get((route, method))
+    if entry is None:
+        return False
+    oid, native_name, browser_schema = entry
+    write = method == "post"
+    native_schema = {"$ref": "#/components/schemas/" + native_name} if native_name else None
+    key_schema = {"type": "string", "minLength": 16, "maxLength": 128}
+    metadata = {
+        "protocol": "native-email-link-v1",
+        "browser": {"security": [{"cookieSession": []}], "requiredHeaders": ["Origin", "X-GB-Email-Auth", "X-CSRF-Token"] if write else ["Origin"], "idempotencyKey": "optional", "requestSchema": browser_schema},
+        "native": {"security": [{"NativeBearer": []}], "rejectConsumerCookie": True, "requiredHeaders": ["Authorization", "X-GB-Email-Auth", "Idempotency-Key"] if write else ["Authorization"], "idempotencyKey": {"required": True, "minLength": 16, "maxLength": 128} if write else None, "requestSchema": native_schema},
+    }
+    if (operation.get("operationId") != oid or operation.get("security") != [{"cookieSession": []}, {"NativeBearer": []}]
+            or operation.get("x-email-link-transports") != metadata
+            or headers.get("origin", {}).get("required") is not False):
+        return False
+    terminal = operation.get("x-email-link-terminal-receipt")
+    if oid == "verifyEmailLink":
+        expected_terminal = {'schema': {'$ref': '#/components/schemas/NativeEmailTerminalReceipt'}, 'codes': {'EMAIL_CODE_INVALID_OR_EXPIRED': 422, 'EMAIL_RATE_LIMITED': 429, 'EMAIL_ALREADY_LINKED': 409, 'EMAIL_METHOD_ALREADY_LINKED': 409}, 'binding': ['operation', 'command', 'outcome', 'actorId', 'sessionId', 'key', 'challengeId', 'generation'], 'source': 'completed-idempotency-receipt-only'}
+        expected_schema = {'type': 'object', 'additionalProperties': False, 'properties': {'operation': {'type': 'string', 'const': 'email_link'}, 'command': {'type': 'string', 'const': 'verify'}, 'outcome': {'type': 'string', 'const': 'refused'}, 'actorId': {'type': 'string', 'pattern': '^[A-Za-z0-9_-]{1,128}$'}, 'sessionId': {'type': 'string', 'pattern': '^[A-Za-z0-9_-]{1,128}$'}, 'key': {'type': 'string', 'pattern': '^[A-Za-z0-9_-]{16,128}$'}, 'challengeId': {'type': 'string', 'format': 'uuid'}, 'generation': {'type': 'integer', 'minimum': 1, 'maximum': 2147483647}, 'recovery': {'type': 'string', 'enum': ['code', 'restart']}}, 'required': ['operation', 'command', 'outcome', 'actorId', 'sessionId', 'key', 'challengeId', 'generation', 'recovery']}
+        if terminal != expected_terminal or document.get("components", {}).get("schemas", {}).get("NativeEmailTerminalReceipt") != expected_schema:
+            return False
+        response_schema = {"allOf": [{"$ref": "#/components/schemas/Problem"}, {"type": "object", "properties": {"nativeEmailReceipt": {"$ref": "#/components/schemas/NativeEmailTerminalReceipt"}}}]}
+        if any(operation.get("responses", {}).get(status, {}).get("content", {}).get("application/problem+json", {}).get("schema") != response_schema for status in ["409", "422", "429"]):
+            return False
+    elif terminal is not None:
+        return False
+    if not write:
+        return "requestBody" not in operation and "idempotency-key" not in headers
+    if (operation.get("x-auth-challenge-protocol") != "bound-single-use-v1"
+            or headers.get("x-gb-email-auth", {}).get("required") is not True
+            or headers.get("x-gb-email-auth", {}).get("schema") != {"type": "string", "const": "1"}
+            or headers.get("x-csrf-token", {}).get("required") is not False
+            or headers.get("idempotency-key", {}).get("required") is not False
+            or headers.get("idempotency-key", {}).get("schema") != key_schema
+            or operation.get("requestBody") != {"required": True, "content": {"application/json": {"schema": {"anyOf": [browser_schema, native_schema]}}}}):
+        return False
+    generation = {"type": "integer", "minimum": 1, "maximum": 2147483647}
+    fields = {"email": {"type": "string", "maxLength": 254}} if native_name == "NativeEmailIssueRequest" else {"expectedGeneration": generation}
+    if native_name == "NativeEmailVerifyRequest":
+        fields["code"] = {"type": "string", "pattern": "^[0-9]{8}$"}
+    return document.get("components", {}).get("schemas", {}).get(native_name) == {"type": "object", "additionalProperties": False, "properties": fields, "required": list(fields)}
+
+
 def contract_errors(document: dict) -> tuple[list[str], int]:
     errors: list[str] = []
     if document.get("openapi") != "3.1.1":
@@ -454,9 +508,6 @@ def contract_errors(document: dict) -> tuple[list[str], int]:
                 email_proof_commands = {
                     "/auth/email/challenges", "/auth/email/challenges/{challengeId}/resend",
                     "/auth/email/challenges/{challengeId}/verify",
-                    "/me/auth-methods/email/link/challenges",
-                    "/me/auth-methods/email/link/challenges/{challengeId}/resend",
-                    "/me/auth-methods/email/link/challenges/{challengeId}/verify",
                     '/me/auth-methods/email/change/current/challenges',
                     '/me/auth-methods/email/change/current/challenges/{challengeId}/resend',
                     '/me/auth-methods/email/change/current/challenges/{challengeId}/verify',
@@ -475,6 +526,11 @@ def contract_errors(document: dict) -> tuple[list[str], int]:
                     and headers.get("origin", {}).get("required") is True
                     and headers.get("x-gb-email-auth", {}).get("required") is True
                 )
+                native_email_link = email_link_transport(document, route, method, operation, headers)
+                email_link_candidate = ((route, method) in EMAIL_LINK_TRANSPORTS or "x-email-link-transports" in operation
+                                        or oid in {entry[0] for entry in EMAIL_LINK_TRANSPORTS.values()})
+                if email_link_candidate and not native_email_link:
+                    errors.append(f"{label}: invalid closed email link transport declaration")
                 native_proof = native_proof_exemption(document, route, method, operation, parameters)
                 native_reauth = native_reauth_protocol(document, route, method, operation, parameters)
                 native_candidate = (route in NATIVE_PROOF_COMMANDS or route in NATIVE_REAUTH_COMMANDS or route in NATIVE_ATTACH_COMMANDS
@@ -496,7 +552,7 @@ def contract_errors(document: dict) -> tuple[list[str], int]:
                     )
                     if read_post and "idempotency-key" in headers:
                         errors.append(f"{label}: private read must not require a durable command receipt")
-                    if (not read_post and not email_proof and not native_proof
+                    if (not read_post and not email_proof and not native_email_link and not native_proof
                             and not (native_reauth and oid not in {"nativeReauthDetach", "nativeAttachCommit"})
                             and not admin_proof_exemption(document, route, method, operation, headers)
                             and not consumer_oauth_link_exemption(document, route, method, operation, headers)
@@ -517,6 +573,9 @@ def contract_errors(document: dict) -> tuple[list[str], int]:
     for route in [*NATIVE_PROOF_COMMANDS, *NATIVE_REAUTH_COMMANDS, *NATIVE_ATTACH_COMMANDS]:
         if "post" not in document.get("paths", {}).get(route, {}):
             errors.append(f"POST {route}: missing closed native proof protocol command")
+    for route, method in EMAIL_LINK_TRANSPORTS:
+        if method not in document.get("paths", {}).get(route, {}):
+            errors.append(f"{method.upper()} {route}: missing closed email link transport")
     if not ids:
         errors.append("contract: no operations")
     schemas = document.get("components", {}).get("schemas", {})

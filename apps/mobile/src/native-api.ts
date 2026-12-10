@@ -78,28 +78,32 @@ import type { InboxFilter, MessageResource, MessageAction, MessageBody } from '.
 import { PlayersError, parsePlayer, parsePlayerPage, playerQuery } from './players.ts';
 import type { PlayerFilters } from './players.ts';
 import { ParticipationError, parseCursorPage, parseAuthenticatedGame, parseManagedGame, parseParticipation } from './participation.ts';
-import { NATIVE_CLIENT_ID, NATIVE_ORIGIN, NativeAuthError, NativeReauthError, parseMethods } from './native-auth-protocol.ts';
+import { NATIVE_CLIENT_ID, NATIVE_ORIGIN, NativeAuthError, NativeReauthError, NativeEmailTerminalError, parseNativeEmailTerminalReceipt, parseMethods } from './native-auth-protocol.ts';
 import type { NativeExchangeRequest, NativeTransactionRequest, NativeReauthTransactionRequest, NativeReauthExchangeRequest, NativeDetachRequest, NativeAttachTransactionRequest, NativeAttachExchangeRequest, NativeAttachRequest } from '@gobadminton/contracts/native-auth';
 
 export function createNativeApi(fetcher: typeof fetch = fetch) {
   // Deliberately closed route surface: never forward caller URLs, cookies, Origin or browser bridge commands.
-  async function request(path: string, method: 'GET' | 'POST' | 'DELETE' | 'PATCH' | 'PUT', body?: unknown, access?: string, key?: string, participation = false, players = false, messages = false, profile = false, safety = false, radarActivation?: string, reauth = false): Promise<unknown> {
+  async function request(path: string, method: 'GET' | 'POST' | 'DELETE' | 'PATCH' | 'PUT', body?: unknown, access?: string, key?: string, participation = false, players = false, messages = false, profile = false, safety = false, radarActivation?: string, reauth = false, emailLink = false): Promise<unknown> {
     const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 15_000);
     try {
       const response = await fetcher(`${NATIVE_ORIGIN}/v1${path}`, {
         method, credentials: 'omit', redirect: 'error', signal: controller.signal,
         ...(path === '/me/auth-methods' || reauth ? { cache: 'no-store' as const } : {}),
-        headers: { Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        headers: { Accept: 'application/json', ...(emailLink ? { 'X-GB-Email-Auth': '1' } : {}), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
           ...(access ? { Authorization: `Bearer ${access}` } : {}), ...(key ? { 'Idempotency-Key': key } : {}), ...(radarActivation ? { 'X-Radar-Activation-Id': radarActivation } : {}) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
       if (reauth && !response.ok) {
-        let code='';try {const row=await response.json();if(typeof row?.code==='string' && /^[A-Z_]{1,80}$/.test(row.code)) code=row.code;}catch { /* No private errors retained. */ }
+        let code='',terminal;
+        try {const row=await response.json();if(typeof row?.code==='string' && /^[A-Z_]{1,80}$/.test(row.code)) code=row.code;
+          if(emailLink && method==='POST' && /^\/me\/auth-methods\/email\/link\/challenges\/[0-9a-f-]{36}\/verify$/i.test(path)) terminal=parseNativeEmailTerminalReceipt(row?.nativeEmailReceipt,code,response.status);
+        }catch { /* No private errors retained. */ }
         if (response.status===401) {
           // This exact exchange refusal expires the handoff, not the original native session.
           if (method==='POST' && (path==='/auth/native/reauth/exchange' || path==='/auth/native/attach/exchange') && code==='INVALID_NATIVE_GRANT') throw new NativeReauthError('refused',code);
           throw new NativeAuthError('authority');
         }
+        if(terminal)throw new NativeEmailTerminalError(code,response.status,terminal);
         throw new NativeReauthError([400,403,404,409,422,429].includes(response.status) && code!=='COMMAND_IN_PROGRESS'?'refused':'network',code);
       }
       if (safety && !response.ok) {
@@ -146,6 +150,11 @@ export function createNativeApi(fetcher: typeof fetch = fetch) {
       throw new NativeAuthError(error instanceof SyntaxError ? 'invalid' : 'network');
     } finally { clearTimeout(timeout); }
   }
+  const emailLinkPath = (id:string,suffix='') => {
+    if(!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)) throw new NativeAuthError('invalid');
+    return `/me/auth-methods/email/link/challenges/${id}${suffix}`;
+  };
+  const emailLinkRequest = (path:string,access:string,body?:unknown,key?:string) => request(path,body===undefined?'GET':'POST',body,access,key,false,false,false,false,false,undefined,true,true);
   const reauthRequest = (path:string,access:string,body:unknown,key?:string) => request(path,'POST',body,access,key,false,false,false,false,false,undefined,true);
   const privateMessage = (path: string, access: string, body?: MessageBody, key?: string) => request(path, body === undefined ? 'GET' : 'POST', body, access, key, false, false, true);
   const radarRequest = async (path: string, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', access: string, body?: unknown, key?: string, activationId?: string) => {
@@ -1144,6 +1153,10 @@ export function createNativeApi(fetcher: typeof fetch = fetch) {
     me: (access: string) => request('/me', 'GET', undefined, access),
     sessions: (access: string) => request('/me/sessions', 'GET', undefined, access),
     ownAuthMethods: (access: string) => request('/me/auth-methods', 'GET', undefined, access),
+    emailLinkIssue: (access:string,body:{email:string},key:string) => emailLinkRequest('/me/auth-methods/email/link/challenges',access,body,key),
+    emailLinkStatus: (access:string,id:string) => emailLinkRequest(emailLinkPath(id),access),
+    emailLinkResend: (access:string,id:string,body:{expectedGeneration:number},key:string) => emailLinkRequest(emailLinkPath(id,'/resend'),access,body,key),
+    emailLinkVerify: (access:string,id:string,body:{expectedGeneration:number;code:string},key:string) => emailLinkRequest(emailLinkPath(id,'/verify'),access,body,key),
     attachTransaction: (access:string,body:NativeAttachTransactionRequest) => reauthRequest('/auth/native/attach/transactions',access,body),
     attachExchange: (access:string,body:NativeAttachExchangeRequest) => reauthRequest('/auth/native/attach/exchange',access,body),
     attachAuthMethod: (access:string,body:NativeAttachRequest,key:string) => reauthRequest('/auth/native/attach/commit',access,body,key),
