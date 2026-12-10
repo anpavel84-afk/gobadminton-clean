@@ -334,9 +334,12 @@ export class NativeAuthService {
       if(!row.reauth_started_at || row.completed_at || identity.provider!==row.target_provider || transaction.providerKey!==row.target_provider) throw conflict("ATTACH_IDENTITY_MISMATCH","Подтвердите выбранную учётную запись");
       const minimal={provider:identity.provider,issuerNamespace:nativeString(identity as unknown as Record<string,unknown>,"issuerNamespace",/^\S{1,512}$/),subject:nativeString(identity as unknown as Record<string,unknown>,"subject",/^\S{1,512}$/)};
       const sealed=sealSecret(this.env.AUTH_PEPPER,JSON.stringify(minimal)),binding=this.native.hash(JSON.stringify(minimal)),code=randomToken(32);
-      await client.query(`UPDATE native_auth_transactions SET completed_at=clock_timestamp(),proof_verified_at=clock_timestamp(),
-        proof_expires_at=LEAST(clock_timestamp()+interval '10 minutes',(SELECT authenticated_at+interval '15 minutes' FROM app_sessions WHERE id=$2)),
-        code_hash=$3,code_expires_at=clock_timestamp()+interval '60 seconds',attach_identity_ciphertext=$4,attach_identity_hash=$5 WHERE id_hash=$1`,[row.id_hash,actor.sessionId,this.native.hash(code),sealed,binding]);
+      // One DB instant owns verification and its derived deadlines, including microseconds.
+      await client.query(`WITH verification AS MATERIALIZED (SELECT clock_timestamp() AS at)
+        UPDATE native_auth_transactions SET completed_at=verification.at,proof_verified_at=verification.at,
+        proof_expires_at=LEAST(verification.at+interval '10 minutes',(SELECT authenticated_at+interval '15 minutes' FROM app_sessions WHERE id=$2)),
+        code_hash=$3,code_expires_at=verification.at+interval '60 seconds',attach_identity_ciphertext=$4,attach_identity_hash=$5
+        FROM verification WHERE id_hash=$1`,[row.id_hash,actor.sessionId,this.native.hash(code),sealed,binding]);
       const callback=new URL(row.redirect_uri);callback.searchParams.set("code",code);callback.searchParams.set("state",row.callback_state);return {redirectTo:callback.toString()};
     });
   }

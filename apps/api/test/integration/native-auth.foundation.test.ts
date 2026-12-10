@@ -506,6 +506,42 @@ run("native auth atomic handoff and refresh foundation",()=>{
   function attachCommit(grant:Awaited<ReturnType<typeof attachProof>>,key=randomUUID()) {
     return app.inject({method:"POST",url:"/v1/auth/native/attach/commit",headers:{...grant.headers,"idempotency-key":key},payload:{transactionId:grant.tx.transactionId,proof:grant.proof.proof}});
   }
+  it("#522 native attach staging uses one DB timestamp for the exact600s and original-recency caps",async()=>{
+    // Execute the actual service UPDATE with the exact migration CHECK. A local stepped
+    // clock makes the original microsecond race deterministic, without changing production SQL.
+    const source=readFileSync(path.resolve(__dirname,"../../src/auth/native-auth.service.ts"),"utf8");
+    const stage=source.slice(source.indexOf("  async finishAttach("),source.indexOf("  async exchangeAttach("));
+    const sql=stage.match(/await client\.query\(`([\s\S]*?)`,\[row\.id_hash,actor\.sessionId,this\.native\.hash\(code\),sealed,binding\]\)/)?.[1];
+    const migration=readFileSync(path.resolve(__dirname,"../../migrations/0074_native_identity_attach.sql"),"utf8");
+    const constraint=migration.match(/ADD CONSTRAINT native_reauth_proof_lifetime CHECK \(([\s\S]*?)\),\s*ADD CONSTRAINT native_reauth_proof_state/)?.[1];
+    expect(sql).toBeTypeOf("string");expect(constraint).toBeTypeOf("string");
+    const client=await pool.connect(),schema=`native100_clock_${randomUUID().replaceAll("-","")}`,sessionId=randomUUID();
+    try {
+      await client.query("BEGIN");
+      await client.query(`CREATE SCHEMA ${schema}; CREATE SEQUENCE ${schema}.ticks;
+        CREATE FUNCTION ${schema}.clock_timestamp() RETURNS timestamptz LANGUAGE sql VOLATILE AS $$
+          SELECT TIMESTAMPTZ '2026-12-10 00:00:00+00'+nextval('${schema}.ticks')*interval '1 microsecond' $$;
+        SET LOCAL search_path TO ${schema},pg_catalog,public;
+        CREATE TEMP TABLE app_sessions(id uuid PRIMARY KEY,authenticated_at timestamptz) ON COMMIT DROP;
+        CREATE TEMP TABLE native_auth_transactions(id_hash text PRIMARY KEY,purpose text,reauth_started_at timestamptz,
+          completed_at timestamptz,proof_verified_at timestamptz,proof_expires_at timestamptz,code_hash text,
+          code_expires_at timestamptz,attach_identity_ciphertext text,attach_identity_hash text,
+          CONSTRAINT native_reauth_proof_lifetime CHECK (${constraint})) ON COMMIT DROP;`);
+      expect((await client.query("SELECT clock_timestamp()<>clock_timestamp() AS advances")).rows[0].advances).toBe(true);
+      for(const age of [2,10]) {
+        await client.query("TRUNCATE pg_temp.app_sessions,pg_temp.native_auth_transactions");
+        await client.query("INSERT INTO pg_temp.app_sessions VALUES($1,TIMESTAMPTZ '2026-12-10 00:00:00+00'-$2::int*interval '1 minute')",[sessionId,age]);
+        await client.query("INSERT INTO pg_temp.native_auth_transactions(id_hash,purpose,reauth_started_at) VALUES('clock-proof','native_attach',TIMESTAMPTZ '2026-12-09 23:59:59+00')");
+        await client.query(sql!,["clock-proof",sessionId,"code","sealed-minimum-tuple","binding"]);
+        const row=(await client.query(`SELECT proof_expires_at=proof_verified_at+interval '10 minutes' AS ten_cap,
+          proof_expires_at=authenticated_at+interval '15 minutes' AS recent_cap,
+          code_expires_at=proof_verified_at+interval '60 seconds' AS handoff,
+          completed_at=proof_verified_at AND proof_expires_at>proof_verified_at AS valid
+          FROM pg_temp.native_auth_transactions CROSS JOIN pg_temp.app_sessions`)).rows[0];
+        expect(row).toEqual({ten_cap:age===2,recent_cap:age===10,handoff:true,valid:true});
+      }
+    } finally {await client.query("ROLLBACK");client.release();}
+  });
   it("#522 native attach provider callback stages only and explicit confirmation links minimum identity to original account",async()=>{
     for(const provider of ["vk","yandex"] as const) {
       const fixture=await attachActor(provider),before=(await pool.query("SELECT count(*)::int AS n FROM app_sessions WHERE user_id=$1",[fixture.actor.id])).rows[0].n,grant=await attachProof(fixture,provider);
