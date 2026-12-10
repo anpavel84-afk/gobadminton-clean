@@ -113,7 +113,7 @@ test('conditions use server counts, timezone and external price terms without im
 });
 
 test('native navigation/version source binds canonical WEB order and paths while owners stay above Stack', () => {
-  assert.equal(JSON.parse(read('../app.json')).expo.android.versionCode, 103);
+  assert.equal(JSON.parse(read('../app.json')).expo.android.versionCode, 104);
   const nav = read('../src/components/main-navigation.tsx');
   const paths = read('../../web/src/components/consumer/nav-icon-paths.tsx');
   for (const section of ['games', 'players', 'mine', 'messages']) {
@@ -186,7 +186,7 @@ test('native email ADD remains explicit beside REMOVE and two-proof CHANGE',()=>
   const api=read('../src/native-api.ts');
   for(const name of ['emailLinkIssue','emailLinkStatus','emailLinkResend','emailLinkVerify'])assert.ok(api.includes(name));
   assert.doesNotMatch(api,/emailLink(?:Remove|Change|Unlink)/);
-  assert.equal(JSON.parse(read('../app.json')).expo.android.versionCode,103);
+  assert.equal(JSON.parse(read('../app.json')).expo.android.versionCode,104);
 });
 
 test('public HTTPS detail filters are exactly fixed DEV prefixes beside unchanged callback', () => {

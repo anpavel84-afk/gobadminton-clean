@@ -1,3 +1,11 @@
+## #522 · native104 email CHANGE release metadata · SOURCE ONLY / PARTIAL · 2026-12-10
+
+Android counter104 packages the existing explicit two-mailbox CHANGE source prepared on merged M103; it does not add another authentication rule or renew the original login window. The same original User/session/method owns current proof, new proof and final replacement.
+
+ADD, REMOVE, OAuth attach/detach, callback-first public entry, guarded0076 rollback and durable command/terminal receipt fences remain at their reviewed source boundaries. Numeric fixtures change their current counter expectation only; configuration, three HTTPS filters, iOS identity/dependencies and all feature logic remain unchanged.
+
+Source readiness is separate from required Product CI, DEV104, owned APK/device and actual mailbox/Owner UAT acceptance. Full native parity and iOS AASA/build/signing/device work remain mandatory; historical records and failed attempts below are not relabeled.
+
 ## Native email CHANGE — SOURCE_ONLY / PARTIAL · 2026-12-10
 
 Source preparation adds explicit current-mailbox proof, then a separate new-mailbox request and final native confirmation for the same original User/session/client/method. Existing web normalization, code/attempt/budget/queue and atomic replacement rules are shared; current proof and refresh never renew the original15-minute authentication window. Exact native opt-in covers only eight CHANGE operations, while browser/ADD/REMOVE keep their own contracts. Durable UNKNOWN contains safe command metadata only; replay/terminal receipts cannot switch accounts or cause automatic writes. Migration0076 extends the existing transport CHECK with guarded rollback; no new credential store or provider. Counter103/config/dependencies are unchanged. Independent QA, Product CI, DEV/binary/device/mail delivery/Owner UAT and full native parity remain unclaimed; history and prior FAILs below stay scoped to their original source.
