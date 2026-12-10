@@ -27,6 +27,27 @@ class FoundationExceptionsTest(unittest.TestCase):
         self.assertEqual(self.findings(), [])
         self.assertEqual(sum(len(markdown_errors(p)) for p in repository_files() if p.suffix == '.md'), 0)
 
+    def test_push_preference_exact_two_transports_fail_closed(self):
+        for route, method in [("/me/push", "get"), ("/me/push/preference", "put")]:
+            for change in ["marker", "anonymous", "mixed", "request", "response", "wrongmethod", "wrongroute", "group", "nativebearer"] + (["csrf", "origin", "key"] if method == "put" else []):
+                with self.subTest(route=route, change=change):
+                    self.document = copy.deepcopy(self.contract)
+                    op = self.document["paths"][route][method]
+                    if change == "marker": op["x-push-preference-transports"]["protocol"] = "other"
+                    elif change == "anonymous": op["security"].append({})
+                    elif change == "mixed": op["x-push-preference-transports"]["native"]["rejectConsumerCookie"] = False
+                    elif change == "request": self.document["components"]["schemas"]["NativePushPreferenceRequest"]["required"] = ["enabled"]
+                    elif change == "response": self.document["components"]["schemas"]["NativePushPreferenceState"]["properties"]["devices"] = {"type": "array"}
+                    elif change == "wrongmethod": self.document["paths"][route] = {"post": op}
+                    elif change == "wrongroute": self.document["paths"][route + "/unapproved"] = self.document["paths"].pop(route)
+                    elif change == "group": self.document["components"]["schemas"]["PushEventPreferencesPatch"]["additionalProperties"] = True
+                    elif change == "nativebearer": self.document["components"]["securitySchemes"]["NativeBearer"]["scheme"] = "basic"
+                    else:
+                        name = {"csrf": "X-CSRF-Token", "origin": "Origin", "key": "Idempotency-Key"}[change]
+                        op["parameters"] = [p for p in op["parameters"] if p.get("name") != name]
+                    self.assertTrue(any("push preference" in message for message in self.findings()))
+                    if change == "key": self.assert_idempotency(route, "PUT")
+
     def test_native_protocol_exact_routes_fail_closed(self):
         # Mutate real declarations, including non-mutating moved methods: a protocol
         # marker must never provide a generic /auth/native/ policy escape.

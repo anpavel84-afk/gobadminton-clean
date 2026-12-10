@@ -1,11 +1,14 @@
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import type { Pool, PoolClient } from "pg";
+import { ActorFenceService } from "../common/actor-fence.service";
+import type { AuthenticatedConsumer } from "../auth/consumer-auth.service";
 import { sealSecret } from "../auth/crypto";
 import {
   badRequest,
   conflict,
   notFound,
   unprocessable,
+  unauthorized,
 } from "../auth/problem";
 import { IdempotencyService } from "../common/idempotency.service";
 import { MutationRunner } from "../common/mutation-runner.service";
@@ -18,6 +21,7 @@ import type {
   PushRegisterBody,
   PushRegisterResultDto,
   PushStateDto,
+  NativePushStateDto,
 } from "./push.dto";
 import {
   WEB_PUSH_MAX_DEVICES,
@@ -33,6 +37,8 @@ const EVENT_PREF_OFF: PushEventPreferencesDto = {
   gameChanges: false,
   outcomeReminders: false,
 };
+
+type NativePushContext = AuthenticatedConsumer & { clientId: string };
 
 type PrefRow = {
   enabled: boolean;
@@ -95,6 +101,7 @@ export class PushService {
     @Inject(APP_ENV) private readonly env: AppEnv,
     private readonly idempotency: IdempotencyService,
     private readonly mutations: MutationRunner,
+    private readonly actorFence: ActorFenceService,
     @Optional()
     @Inject(WEB_PUSH_TRANSPORT)
     _transport?: unknown,
@@ -111,6 +118,65 @@ export class PushService {
     if (!this.featureEnabled()) {
       throw notFound("RESOURCE_UNAVAILABLE", "Ресурс недоступен");
     }
+  }
+
+  private async nativeContext(actor: AuthenticatedConsumer): Promise<NativePushContext> {
+    const family = await this.pool.query<{ client_id: string }>(
+      "SELECT client_id FROM native_refresh_families WHERE session_id=$1", [actor.sessionId]);
+    const clientId = family.rows[0]?.client_id;
+    if (!clientId || !this.env.NATIVE_AUTH_ENABLED || !this.env.NATIVE_AUTH_CLIENTS.some(item => item.clientId === clientId)) throw unauthorized();
+    return { ...actor, clientId };
+  }
+
+  /** Original User/session/family/client authority, under the same transaction through COMMIT. */
+  private async nativeFence(client: PoolClient, ctx: NativePushContext): Promise<void> {
+    await this.actorFence.assertActiveConsumerInTransaction(client, { actorId: ctx.userId, sessionId: ctx.sessionId });
+    // Lock first, then evaluate expiry in a separate fresh statement AFTER any family-row wait.
+    await client.query("SELECT session_id FROM native_refresh_families WHERE session_id=$1 FOR SHARE", [ctx.sessionId]);
+    const family = await client.query(`SELECT f.session_id FROM app_sessions s
+      JOIN native_refresh_families f ON f.session_id=s.id
+      WHERE s.id=$1 AND s.user_id=$2 AND s.audience='consumer_native'
+        AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()
+        AND f.client_id=$3 AND f.revoked_at IS NULL
+        AND f.idle_expires_at>clock_timestamp() AND f.absolute_expires_at>clock_timestamp()
+      `, [ctx.sessionId, ctx.userId, ctx.clientId]);
+    if (!family.rows[0] || !this.env.NATIVE_AUTH_ENABLED || !this.env.NATIVE_AUTH_CLIENTS.some(item => item.clientId === ctx.clientId)) throw unauthorized();
+  }
+
+  private readPreference(client: PoolClient, userId: string) {
+    return client.query<PrefRow>(`SELECT enabled, version,
+      notify_invites, notify_application_decisions, notify_new_applications,
+      notify_game_changes, notify_outcome_reminders
+      FROM web_push_preferences WHERE user_id=$1`, [userId]);
+  }
+
+  async getNativeState(actor: AuthenticatedConsumer): Promise<NativePushStateDto> {
+    const ctx = await this.nativeContext(actor), client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await this.nativeFence(client, ctx);
+      const pref = this.featureEnabled() ? (await this.readPreference(client, actor.userId)).rows[0] : undefined;
+      await this.nativeFence(client, ctx);
+      const result = { featureAvailable: this.featureEnabled(), preferenceEnabled: pref?.enabled === true,
+        preferenceVersion: pref?.version ?? 0, eventPreferences: mapEventPrefs(pref) };
+      await client.query("COMMIT");
+      return result;
+    } catch (error) { await client.query("ROLLBACK"); throw error; }
+    finally { client.release(); }
+  }
+
+  async setNativePreference(actor: AuthenticatedConsumer, key: string, raw: unknown) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw unprocessable("PUSH_PREFERENCE_INVALID", "Некорректная настройка");
+    const body = raw as Record<string, unknown>;
+    if (Object.keys(body).some(k => !["enabled", "expectedVersion", "eventPreferences"].includes(k))
+      || typeof body.enabled !== "boolean" || typeof body.expectedVersion !== "number"
+      || !Number.isSafeInteger(body.expectedVersion) || body.expectedVersion < 0
+      || (Object.hasOwn(body, "eventPreferences") && (!body.eventPreferences || typeof body.eventPreferences !== "object" || Array.isArray(body.eventPreferences)))) {
+      throw unprocessable("PUSH_PREFERENCE_INVALID", "Некорректная настройка");
+    }
+    // Shared parser owns the exact five groups, defaults, booleans and business policy.
+    parseEventPreferences(body.eventPreferences);
+    return this.setPreference(actor.userId, actor.sessionId, key, body, await this.nativeContext(actor));
   }
 
   async getState(
@@ -133,14 +199,7 @@ export class PushService {
     }
     const client = await this.pool.connect();
     try {
-      const pref = await client.query<PrefRow>(
-        `SELECT enabled, version,
-                notify_invites, notify_application_decisions,
-                notify_new_applications, notify_game_changes,
-                notify_outcome_reminders
-         FROM web_push_preferences WHERE user_id = $1`,
-        [userId],
-      );
+      const pref = await this.readPreference(client, userId);
       const devices = await client.query<{
         id: string;
         session_id: string;
@@ -180,6 +239,7 @@ export class PushService {
     sessionId: string,
     idempotencyKey: string,
     body: PushPreferenceBody,
+    native?: NativePushContext,
   ): Promise<{ statusCode: number; body: PushPreferenceResultDto }> {
     this.assertFeature();
     if (typeof body.enabled !== "boolean") {
@@ -205,8 +265,9 @@ export class PushService {
       operation,
       key: idempotencyKey,
       requestHash,
-      authorizeReplay: async () => undefined,
+      authorizeReplay: async (client) => { if (native) await this.nativeFence(client, native); },
       execute: async (client) => {
+        if (native) await this.nativeFence(client, native);
         await client.query(`SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE`, [
           actorId,
         ]);
@@ -218,6 +279,8 @@ export class PushService {
            FROM web_push_preferences WHERE user_id = $1 FOR UPDATE`,
           [actorId],
         );
+        // Preference-row waits must not retain an expired original native family.
+        if (native) await this.nativeFence(client, native);
         const currentVersion = existing.rows[0]?.version ?? 0;
         if (currentVersion !== expectedVersion) {
           throw conflict(

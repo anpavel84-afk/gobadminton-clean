@@ -1,3 +1,4 @@
+import { parseNotificationPreferences, parseNotificationReceipt, notificationWire, type NotificationPacket } from './notification-preferences.ts';
 import { parseNativeEmailChangeTerminalReceipt, NativeEmailChangeTerminalError } from './native-auth-protocol.ts';
 import type { NativeEmailChangePhase, NativeEmailChangeIssueRequest } from '@gobadminton/contracts/native-auth';
 import { CommunityError, communityWire, commentsPath, id as communityId } from './venue-community.ts';
@@ -90,7 +91,7 @@ export function createNativeApi(fetcher: typeof fetch = fetch) {
     try {
       const response = await fetcher(`${NATIVE_ORIGIN}/v1${path}`, {
         method, credentials: 'omit', redirect: 'error', signal: controller.signal,
-        ...(path === '/me/auth-methods' || reauth ? { cache: 'no-store' as const } : {}),
+        ...(path === '/me/auth-methods' || path === '/me/push' || reauth ? { cache: 'no-store' as const } : {}),
         headers: { Accept: 'application/json', ...(emailLink ? { 'X-GB-Email-Auth': '1' } : {}), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
           ...(access ? { Authorization: `Bearer ${access}` } : {}), ...(key ? { 'Idempotency-Key': key } : {}), ...(radarActivation ? { 'X-Radar-Activation-Id': radarActivation } : {}) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -1155,6 +1156,8 @@ export function createNativeApi(fetcher: typeof fetch = fetch) {
       parseParticipation(await request(`/games/${encodeURIComponent(gameId)}/participations`, 'POST', body, access, key, true)),
     withdrawParticipation: async (access: string, id: string, body: Readonly<{ expectedVersion: number }>, key: string) =>
       parseParticipation(await request(`/participations/${encodeURIComponent(id)}/withdraw`, 'POST', body, access, key, true)),
+    notificationPreferences: async (access: string) => parseNotificationPreferences(await request('/me/push', 'GET', undefined, access, undefined, false, false, false, true)),
+    saveNotificationPreferences: async (access: string, packet: NotificationPacket) => parseNotificationReceipt(await request('/me/push/preference', 'PUT', notificationWire(packet.body), access, packet.key, false, false, false, true)),
     methods: async () => parseMethods(await request('/auth/methods', 'GET')),
     transaction: (body: NativeTransactionRequest) => request('/auth/native/transactions', 'POST', body),
     exchange: (body: NativeExchangeRequest) => request('/auth/native/exchange', 'POST', body),

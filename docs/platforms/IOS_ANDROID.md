@@ -1,3 +1,11 @@
+## #522 · Native account notification preferences · SOURCE PREP / PARTIAL
+
+Native Profile prepares explicit account-wide notification preferences using the existing shared web preference/CAS/idempotency rules. Native reads expose only preference fields; device/VAPID/account-fence data and browser subscription commands remain outside the native surface.
+
+This controls preferences for already registered account devices. It does not register this phone, request OS permission or deliver native phone push. UNKNOWN is a frozen original packet with explicit retry or acknowledged retirement followed by a fresh read; auth/account/view retirement cannot dispatch or adopt stale commands.
+
+Counter104, SDK, dependencies, permissions and native IDs are unchanged. Independent source QA, current CI/DEV/binary/runtime and actual notification delivery are not claimed. Full native parity remains mandatory; historical checkpoints below retain their own scope.
+
 ## #522 · native104 email CHANGE release metadata · SOURCE ONLY / PARTIAL · 2026-12-10
 
 Android counter104 packages the existing explicit two-mailbox CHANGE source prepared on merged M103; it does not add another authentication rule or renew the original login window. The same original User/session/method owns current proof, new proof and final replacement.

@@ -781,6 +781,54 @@ def email_change_transport(document, route, method, operation, headers):
             and operation.get("requestBody") == {"required": True, "content": {"application/json": {"schema": {"anyOf": [browser, ref(native_name)]}}}}
             and all(operation.get("responses", {}).get(code, {}).get("content", {}).get("application/problem+json", {}).get("schema") == error for code in ["403", "409", "422", "429"]))
 
+PUSH_PREFERENCE_TRANSPORTS = {("/me/push", "get"): "getPushState", ("/me/push/preference", "put"): "setPushPreference"}
+
+def push_preference_transport(document, route, method, operation, headers):
+    oid = PUSH_PREFERENCE_TRANSPORTS.get((route, method))
+    if oid is None:
+        return False
+    ref = lambda name: {"$ref": "#/components/schemas/" + name}
+    write = method == "put"
+    marker = {"protocol": "native-account-notification-preferences-v1",
+        "browser": {"security": [{"cookieSession": []}], "requiredHeaders": ["Origin", "X-CSRF-Token", "Idempotency-Key"] if write else []},
+        "native": {"security": [{"NativeBearer": []}], "rejectConsumerCookie": True,
+            "requiredHeaders": ["Authorization", "Idempotency-Key"] if write else ["Authorization"],
+            "requestSchema": ref("NativePushPreferenceRequest") if write else None,
+            "responseSchema": ref("PushPreferenceResult") if write else ref("NativePushPreferenceState")}}
+    if operation.get("operationId") != oid or operation.get("security") != [{"cookieSession": []}, {"NativeBearer": []}] or operation.get("x-push-preference-transports") != marker:
+        return False
+    schemes = document.get("components", {}).get("securitySchemes", {})
+    if schemes.get("NativeBearer", {}).get("type") != "http" or schemes.get("NativeBearer", {}).get("scheme") != "bearer":
+        return False
+    cookie = schemes.get("cookieSession", {})
+    if cookie.get("type") != "apiKey" or cookie.get("in") != "cookie" or cookie.get("name") != "__Host-gb_session":
+        return False
+    schemas = document.get("components", {}).get("schemas", {})
+    state = {"type": "object", "additionalProperties": False, "required": ["featureAvailable", "preferenceEnabled", "preferenceVersion", "eventPreferences"], "properties": {"featureAvailable": {"type": "boolean"}, "preferenceEnabled": {"type": "boolean"}, "preferenceVersion": {"type": "integer", "minimum": 0}, "eventPreferences": ref("PushEventPreferences")}}
+    body = {"type": "object", "additionalProperties": False, "required": ["enabled", "expectedVersion"], "properties": {"enabled": {"type": "boolean"}, "expectedVersion": {"type": "integer", "minimum": 0}, "eventPreferences": ref("PushEventPreferencesPatch")}}
+    if schemas.get("NativePushPreferenceState") != state or schemas.get("NativePushPreferenceRequest") != body:
+        return False
+    groups = {key: {"type": "boolean"} for key in ["invites", "applicationDecisions", "newApplications", "gameChanges", "outcomeReminders"]}
+    for name in ["PushEventPreferences", "PushEventPreferencesPatch"]:
+        schema = schemas.get(name, {})
+        if schema.get("type") != "object" or schema.get("additionalProperties") is not False or schema.get("properties") != groups:
+            return False
+    response = operation.get("responses", {}).get("200", {}).get("content", {}).get("application/json", {}).get("schema")
+    if response != (ref("PushPreferenceResult") if write else {"oneOf": [ref("PushState"), ref("NativePushPreferenceState")]}):
+        return False
+    if write:
+        for name in ["origin", "x-csrf-token"]:
+            p = headers.get(name, {})
+            if p.get("required") is not False or p.get("schema") != {"type": "string"} or "required and validated for cookie" not in p.get("description", "").lower() or "not required for native bearer" not in p.get("description", "").lower():
+                return False
+        key = headers.get("idempotency-key", {})
+        if key.get("required") is not True or key.get("schema") != {"type": "string", "minLength": 16, "maxLength": 128}:
+            return False
+        declaration = operation.get("requestBody", {}).get("content", {}).get("application/json", {}).get("schema", {})
+        if declaration.get("anyOf", [None, None])[1:] != [ref("NativePushPreferenceRequest")]:
+            return False
+    return True
+
 def contract_errors(document: dict) -> tuple[list[str], int]:
     errors: list[str] = []
     if document.get("openapi") != "3.1.1":
@@ -847,6 +895,9 @@ def contract_errors(document: dict) -> tuple[list[str], int]:
                     and headers.get("origin", {}).get("required") is True
                     and headers.get("x-gb-email-auth", {}).get("required") is True
                 )
+                push_candidate = ((route, method) in PUSH_PREFERENCE_TRANSPORTS or oid in PUSH_PREFERENCE_TRANSPORTS.values() or "x-push-preference-transports" in operation)
+                if push_candidate and not push_preference_transport(document, route, method, operation, headers):
+                    errors.append(f"{label}: invalid closed push preference transport declaration")
                 native_email_change = email_change_transport(document, route, method, operation, headers)
                 change_candidate = ((route, method) in EMAIL_CHANGE_TRANSPORTS or oid in {entry[0] for entry in EMAIL_CHANGE_TRANSPORTS.values()} or "x-email-change-transports" in operation or "x-email-change-terminal-receipt" in operation)
                 if change_candidate and not native_email_change:
@@ -909,6 +960,9 @@ def contract_errors(document: dict) -> tuple[list[str], int]:
             errors.append(f"{method.upper()} {route}: missing closed email link transport")
     if 'delete' not in document.get('paths', {}).get('/me/auth-methods/email', {}):
         errors.append('DELETE /me/auth-methods/email: missing closed email unlink transport')
+    for route, method in PUSH_PREFERENCE_TRANSPORTS:
+        if method not in document.get("paths", {}).get(route, {}):
+            errors.append(f"{method.upper()} {route}: missing closed push preference transport")
     if not ids:
         errors.append("contract: no operations")
     schemas = document.get("components", {}).get("schemas", {})
