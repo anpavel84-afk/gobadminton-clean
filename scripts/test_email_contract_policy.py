@@ -26,6 +26,50 @@ class EmailProofContractPolicy(unittest.TestCase):
             self.assertEqual(len(findings), len(original) + 1)
             self.assertIn("business mutation needs required Idempotency-Key", findings[-1])
 
+    def test_native_link_only_four_explicit_transport_opt_ins(self):
+        original = json.loads((Path(__file__).resolve().parent.parent / "packages/contracts/openapi.json").read_text())
+        self.assertEqual(contract_errors(original)[0], [])
+        root = "/me/auth-methods/email/link/challenges"
+        operations = [(root, "post"), (root + "/{challengeId}", "get"), (root + "/{challengeId}/resend", "post"), (root + "/{challengeId}/verify", "post")]
+        for route, method in operations:
+            for change in ("marker", "anonymous", "mixed_cookie", "origin", "wrong_route", "missing"):
+                with self.subTest(route=route, change=change):
+                    doc = copy.deepcopy(original); op = doc["paths"][route][method]
+                    if change == "marker": op["x-email-link-transports"]["protocol"] = "invented"
+                    elif change == "anonymous": op["security"].append({})
+                    elif change == "mixed_cookie": op["x-email-link-transports"]["native"]["rejectConsumerCookie"] = False
+                    elif change == "origin": op["x-email-link-transports"]["browser"]["requiredHeaders"] = []
+                    elif change == "wrong_route": doc["paths"][route + "/invented"] = doc["paths"].pop(route)
+                    else: del doc["paths"][route][method]
+                    self.assertTrue(any("closed email link transport" in error for error in contract_errors(doc)[0]))
+        for route, method in (operations[0], operations[2], operations[3]):
+            for change in ("key", "flow", "csrf", "native_key", "native_schema", "extra_code_field", "body", "protocol"):
+                with self.subTest(route=route, change=change):
+                    doc = copy.deepcopy(original); op = doc["paths"][route][method]
+                    if change in {"key", "flow", "csrf"}:
+                        name = {"key":"Idempotency-Key", "flow":"X-GB-Email-Auth", "csrf":"X-CSRF-Token"}[change]
+                        op["parameters"] = [p for p in op["parameters"] if p.get("name") != name]
+                    elif change == "native_key": op["x-email-link-transports"]["native"]["idempotencyKey"] = "optional"
+                    elif change == "native_schema": op["x-email-link-transports"]["native"]["requestSchema"] = {"type":"object"}
+                    elif change == "extra_code_field":
+                        name = op["x-email-link-transports"]["native"]["requestSchema"]["$ref"].split("/")[-1]
+                        doc["components"]["schemas"][name]["properties"]["rawProof"] = {"type":"string"}
+                    elif change == "body": op["requestBody"]["content"]["text/plain"] = {}
+                    else: op["x-auth-challenge-protocol"] = "invented"
+                    self.assertTrue(any("invalid closed email link transport" in error for error in contract_errors(doc)[0]))
+
+    def test_other_link_purpose_and_browser_proof_routes_keep_cookie_policy(self):
+        doc = json.loads((Path(__file__).resolve().parent.parent / "packages/contracts/openapi.json").read_text())
+        for route, methods in doc["paths"].items():
+            if "/email/" not in route: continue
+            for method, op in methods.items():
+                if method not in {"get", "post", "delete"} or "x-email-link-transports" in op: continue
+                self.assertNotIn({"NativeBearer": []}, op.get("security", []), route)
+        for route in ["/auth/email/challenges/{challengeId}/verify", "/me/auth-methods/email/link/challenges/{challengeId}/status", "/me/auth-methods/email/change/challenges/{challengeId}/verify"]:
+            candidate = copy.deepcopy(doc); op = candidate["paths"][route]["post"]
+            op["parameters"] = [p for p in op["parameters"] if p.get("name") != "Origin"]
+            self.assertTrue(any("business mutation needs required Idempotency-Key" in error for error in contract_errors(candidate)[0]))
+
 
 if __name__ == "__main__":
     unittest.main()

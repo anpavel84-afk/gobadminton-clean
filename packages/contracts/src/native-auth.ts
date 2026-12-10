@@ -25,3 +25,9 @@ export type NativeAttachExchangeRequest = NativeExchangeRequest & {transactionId
 export type NativeAttachProof = {transactionId:string;operation:"oauth_attach";provider:"vk"|"yandex";proof:string;expiresAt:string};
 export type NativeAttachRequest = {transactionId:string;proof:string};
 export type NativeAttachReceipt = {transactionId:string;operation:"oauth_attach";provider:"vk"|"yandex";status:"linked";linkedAt:string};
+
+export type NativeEmailChallenge = {operation:'email_link';challengeId:string;generation:number;expiresAt:string;resendAvailableAt:string;deliveryState:'queued'|'sent'|'delivery_failed'|'consumed'|'expired'};
+export type NativeEmailIssueRequest = {email:string};
+export type NativeEmailResendRequest = {expectedGeneration:number};
+export type NativeEmailVerifyRequest = {expectedGeneration:number;code:string};
+export type NativeEmailReceipt = {operation:'email_link';challengeId:string;generation:number;status:'linked'};

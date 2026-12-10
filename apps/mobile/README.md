@@ -1,3 +1,11 @@
+## #522 · native email ADD · DEPENDENCY-BOUND SOURCE PREP
+
+Подготовка на frozen native100 `ef5d449ad8643aad1d264a63b3249a33e7c66199`, без заявления DEV100 acceptance. В существующей карточке способов входа добавлены явный запрос8digit кода, статус/повторная отправка и отдельное «Подтвердить и подключить email» к текущему аккаунту. Ввод последней цифры ничего не отправляет. Код только в памяти формы/команды, очищается при закрытии/blur/logout; durable UNKNOWN хранит только owner/key/challenge/generation, без адреса, OTP или дешёвого хеша. Повтор UNKNOWN — только явный с тем же key и повторным вводом тех же данных; статус/inventory не подтверждает receipt.
+
+Существующий backend/mail flow сохраняет mailbox→User locks, исходную15min native session freshness, общие нормализацию/хеширование/лимиты/очередь/5попыток/collision rules. Новый native транспорт включён только на четырёх link маршрутах; browser/change/remove/login wire и cookie guards сохраняются. Собственный точный receipt может повторяться после окна свежести/кода при активной исходной session; новая операция требует недавнего входа, refresh/OTP его не обновляют. Аккаунты не объединяются, новые User/session не создаются.
+
+Email change/current-mailbox proof/remove и полная native parity остаются обязательными незавершёнными этапами. Реальная доставка SMTP/mailbox, native keyboard/large-font/Back/accessibility/Owner UAT — NOT_TESTED. Counter100 и native config/deps не меняются; source101 не означает APK101 или CI/DEV приёмку. До публикации требуется закрытие исходной базы на фактический принятый merge100 и независимая QA/CI/DEV. Ниже сохранена история предыдущих checkpoints/FAIL.
+
 ## #522 · native100 OAuth attach · SOURCE ONLY / PARTIAL
 
 База — принятый DEV99 `1b1c9ce081cf9e06446505a0cbdeb11c41df4186`. Этот исходный slice добавляет подключение VK/Яндекс к **текущему** native аккаунту: отдельный переход в браузер, проверка выбранного провайдера и отдельное подтверждение в приложении. Callback только готовит proof; аккаунт не меняется, совпадение email не объединяет пользователей. Android source counter100 не означает опубликованный APK100, CI/DEV100 или device acceptance.

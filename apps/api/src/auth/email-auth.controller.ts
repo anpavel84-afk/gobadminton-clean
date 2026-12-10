@@ -67,14 +67,14 @@ export class EmailAuthController {
     @Body()
     body: {
         email?: unknown;
-    }) { return this.email.issue(request, reply, "link", body); }
+    }) { return request.headers.authorization!==undefined ? this.email.issueNativeLink(request,body) : this.email.issue(request, reply, "link", body); }
     @Get("me/auth-methods/email/link/challenges/:id")
     @Header("Cache-Control", "no-store")
     linkStatus(
     @Req()
     request: FastifyRequest,
     @Param("id")
-    id: string) { return this.email.status(request, "link", id); }
+    id: string) { return request.headers.authorization!==undefined ? this.email.statusNativeLink(request,id) : this.email.status(request, "link", id); }
     @Post("me/auth-methods/email/link/challenges/:id/resend")
     @HttpCode(202)
     @Header("Cache-Control", "no-store")
@@ -82,7 +82,8 @@ export class EmailAuthController {
     @Req()
     request: FastifyRequest,
     @Param("id")
-    id: string) { return this.email.resend(request, "link", id); }
+    id: string,
+    @Body() body: {expectedGeneration?:unknown}) { return request.headers.authorization!==undefined ? this.email.resendNativeLink(request,id,body) : this.email.resend(request, "link", id); }
     @Post("me/auth-methods/email/link/challenges/:id/verify")
     @HttpCode(200)
     @Header("Cache-Control", "no-store")
@@ -96,7 +97,8 @@ export class EmailAuthController {
     @Body()
     body: {
         code?: unknown;
-    }) { return this.email.verify(request, reply, "link", id, body); }
+        expectedGeneration?: unknown;
+    }) { return request.headers.authorization!==undefined ? this.email.verifyNativeLink(request,id,body) : this.email.verify(request, reply, "link", id, body); }
     @Delete("me/auth-methods/email")
     @HttpCode(200)
     @Header("Cache-Control", "no-store")

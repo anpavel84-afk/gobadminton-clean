@@ -173,3 +173,16 @@ test('cold cover does not measure the Onest wordmark before font registration', 
   assert.match(layout, /wordmarkReady=\{font === 'ready'\}/);
   assert.match(layout, /key=\{font === 'ready' \? 'brand-onest' : 'brand-fallback'\}/);
 });
+
+
+test('native email ADD has explicit confirmation and ephemeral fields with no change/remove claim',()=>{
+  const profile=read('../app/profile.tsx');
+  assert.match(profile,/title="Подтвердить и подключить email" onPress=/);
+  assert.match(profile,/value=\{emailCode\} onChangeText=\{value=>setEmailCode/);
+  assert.match(profile,/setEmailCode\(''\);setEmailAddress\(''\);void auth.cancelEmailLink/);
+  assert.match(profile,/Изменить или отключить email пока можно в веб-версии/);
+  const api=read('../src/native-api.ts');
+  for(const name of ['emailLinkIssue','emailLinkStatus','emailLinkResend','emailLinkVerify'])assert.ok(api.includes(name));
+  assert.doesNotMatch(api,/emailLink(?:Remove|Change|Unlink)/);
+  assert.equal(JSON.parse(read('../app.json')).expo.android.versionCode,100);
+});

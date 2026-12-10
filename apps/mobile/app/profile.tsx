@@ -1,5 +1,5 @@
-import { useCallback, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from 'react';
-import { BackHandler, Platform, Pressable, ScrollView, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from 'react';
+import { BackHandler, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../src/auth.tsx';
@@ -61,11 +61,14 @@ export default function Profile() {
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [emailAddress,setEmailAddress]=useState(''),[emailCode,setEmailCode]=useState('');
   const locked = useRef(false);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const settingsY = useRef(0);
   const scrollSettingsOnLayout = useRef(false);
   const { loadAuthMethods, retireAuthMethods, cancelDetach, cancelAttach, loadAttachMethods } = auth;
+  useEffect(()=>{setEmailCode('');setEmailAddress('');},[auth.status,auth.me?.id,auth.me?.session.id]);
+  useFocusEffect(useCallback(()=>()=>{setEmailCode('');setEmailAddress('');void auth.cancelEmailLink?.();},[auth.cancelEmailLink]));
   useFocusEffect(useCallback(() => () => { void cancelDetach(); void cancelAttach?.(); }, [cancelDetach,cancelAttach]));
   useFocusEffect(useCallback(() => {
     if (!settingsOpen || auth.status !== 'authenticated') { retireAuthMethods(); return; }
@@ -81,7 +84,7 @@ export default function Profile() {
     setSettingsOpen(open => {
       const next = !open;
       if (next) scrollSettingsOnLayout.current = true;
-      else {void cancelDetach();void cancelAttach?.();}
+      else {setEmailCode('');setEmailAddress('');void auth.cancelEmailLink?.();void cancelDetach();void cancelAttach?.();}
       return next;
     });
   }
@@ -180,7 +183,34 @@ export default function Profile() {
             {auth.attach?.status==='error' && <Label accessibilityRole="alert">{auth.attach.code==='RECENT_AUTH_REQUIRED'?'Для подключения нужен недавний вход. Отмените подключение, затем самостоятельно выйдите и войдите в этот аккаунт заново. Текущий вход сохранён.':'Не удалось подключить способ входа. Начните заново; текущий аккаунт сохранён.'}</Label>}
             {auth.attach?.status==='done' && <Label accessibilityLiveRegion="polite">Способ входа подключён.</Label>}
             {auth.attach && ['confirm','browser','ready','error'].includes(auth.attach.status) && <TextButton title="Отменить подключение" onPress={() => void auth.cancelAttach()} />}
-            <Label style={{ color: colors.secondary }}>Добавить, изменить или отключить email пока можно в веб-версии.</Label>
+            {auth.emailLinkAvailable && auth.emailLink?.status==='idle' && ['idle','done'].includes(auth.attach.status) && ['idle','done'].includes(auth.detach.status) && <TextButton title="Добавить email" onPress={()=>auth.chooseEmailLink()} />}
+            {auth.emailLink && !['idle','done'].includes(auth.emailLink.status) && <View style={{gap:8}}>
+              <Label accessibilityRole="header">Подключить email к текущему аккаунту</Label>
+              {(auth.emailLink.status==='address' || (auth.emailLink.status==='unknown' && auth.emailLink.command==='issue')) && <>
+                <Label>Введите email. Аккаунты не объединяются; код подключает адрес только к текущему аккаунту.</Label>
+                <TextInput accessibilityLabel="Email для подключения" style={styles.input} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} maxLength={254} value={emailAddress} onChangeText={setEmailAddress} />
+                {auth.emailLink.status==='address' && <TextButton title="Запросить код" onPress={()=>void auth.issueEmailLink(emailAddress)} />}
+              </>}
+              {auth.emailLink.challenge && <>
+                <Label accessibilityLiveRegion="polite">{auth.emailLink.challenge.deliveryState==='sent'?'Письмо отправлено.':auth.emailLink.challenge.deliveryState==='delivery_failed'?'Письмо пока не доставлено.':auth.emailLink.challenge.deliveryState==='consumed'?'Код использован. Статус не подтверждает результат вашей операции.':auth.emailLink.challenge.deliveryState==='expired'?'Код истёк.':'Письмо в очереди.'}</Label>
+                <Label>Код действует до {new Date(auth.emailLink.challenge.expiresAt).toLocaleTimeString('ru')}. Повторная отправка доступна с {new Date(auth.emailLink.challenge.resendAvailableAt).toLocaleTimeString('ru')}.</Label>
+              </>}
+              {(auth.emailLink.status==='code' || (auth.emailLink.status==='unknown' && auth.emailLink.command==='verify')) && <>
+                <TextInput accessibilityLabel="Код из письма, 8 цифр" style={styles.input} keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="one-time-code" autoCorrect={false} maxLength={8} value={emailCode} onChangeText={value=>setEmailCode(value.replace(/\D/g,'').slice(0,8))} />
+                {auth.emailLink.status==='code' && <TextButton title="Подтвердить и подключить email" onPress={()=>{const code=emailCode;setEmailCode('');void auth.verifyEmailLink(code);}} />}
+              </>}
+              {auth.emailLink.status==='code' && <TextButton title="Отправить новый код" onPress={()=>{setEmailCode('');void auth.resendEmailLink();}} />}
+              {auth.emailLink.status==='sending' && <Label accessibilityLiveRegion="polite">Проверяем результат…</Label>}
+              {auth.emailLink.status==='unknown' && <>
+                <Label accessibilityRole="alert">Результат не подтверждён. Для повтора введите те же данные. Список способов входа и статус кода не подтверждают эту операцию.</Label>
+                <TextButton title="Повторить ту же операцию email" onPress={()=>{const code=emailCode;setEmailCode('');void (auth.emailLink.command==='issue'?auth.issueEmailLink(emailAddress):auth.emailLink.command==='verify'?auth.verifyEmailLink(code):auth.resendEmailLink());}} />
+              </>}
+              {!!auth.emailLink.code && <Label accessibilityRole="alert">{auth.emailLink.code==='RECENT_AUTH_REQUIRED'?'Нужен недавний вход. Отмените операцию, затем самостоятельно выйдите и войдите в этот аккаунт заново. Текущий вход сохранён.':auth.emailLink.code==='IDEMPOTENCY_KEY_REUSED'?'Данные отличаются от исходной операции. Её результат остаётся неподтверждённым.':auth.emailLink.code==='EMAIL_RATE_LIMITED'?'Достигнут лимит попыток или отправок. Подождите перед новой попыткой.':auth.emailLink.code==='EMAIL_CODE_FORMAT'?'Введите 8 цифр из письма.':auth.emailLink.code==='EMAIL_CODE_INVALID_OR_EXPIRED'?'Код неверен или истёк. Проверьте код или запросите новый.':'Не удалось выполнить операцию. Текущий аккаунт сохранён.'}</Label>}
+              {auth.emailLink.challenge && auth.emailLink.status!=='sending' && <TextButton title="Проверить статус доставки" onPress={()=>void auth.refreshEmailLink()} />}
+              <TextButton title={auth.emailLink.status==='unknown'?'Скрыть операцию email':'Отменить подключение email'} onPress={()=>{setEmailCode('');setEmailAddress('');void auth.cancelEmailLink();if(auth.emailLink.status==='unknown')setSettingsOpen(false);}} />
+            </View>}
+            {auth.emailLink?.status==='done' && <Label accessibilityLiveRegion="polite">Email подключён.</Label>}
+            <Label style={{ color: colors.secondary }}>Изменить или отключить email пока можно в веб-версии.</Label>
           </View>
           <View style={styles.card}>
             <Label accessibilityRole="header" style={styles.subtitle}>Сессии</Label>
