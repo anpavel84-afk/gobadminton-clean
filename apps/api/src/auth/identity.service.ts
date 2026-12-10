@@ -363,6 +363,20 @@ export class IdentityService {
     );
   }
 
+  /** Only the native proof owner calls this after its User/session/proof/target checks.
+   * A typed native path never bypasses the browser-only recent-auth helper. */
+  async unlinkNativeIdentityInTransaction(client: PoolClient, input: {
+    authority: "native_reauth"; userId: string; sessionId: string; identityId: string; provider: string; createdAt: string;
+  }): Promise<void> {
+    const session = await client.query(`SELECT id FROM app_sessions WHERE id=$1 AND user_id=$2
+      AND audience='consumer_native' AND revoked_at IS NULL AND expires_at>clock_timestamp()`, [input.sessionId,input.userId]);
+    if (!session.rowCount) throw conflict("REAUTH_SESSION_REQUIRED", "Сессия подтверждения недоступна");
+    if (await usableAuthMethodCount(client,input.userId)<=1) throw conflict("LAST_AUTH_METHOD", "Нельзя отключить последний способ входа");
+    const removed = await client.query(`DELETE FROM external_identities WHERE id=$1 AND user_id=$2
+      AND provider_key=$3 AND created_at=$4::timestamptz RETURNING id`,[input.identityId,input.userId,input.provider,input.createdAt]);
+    if (removed.rowCount!==1) throw conflict("REAUTH_TARGET_CHANGED", "Способ входа изменился; начните заново");
+  }
+
   /** Test helper: attempt to attach an identity that already belongs to another user. */
   async assertIdentityNotOwnedByOther(
     client: PoolClient,

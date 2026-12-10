@@ -33,17 +33,20 @@ import { PlayersCoordinator, PlayersError } from './players.ts';
 import { publicApi, PublicApiError } from './public-api.ts';
 import { ParticipationCoordinator, ParticipationError, sameActor } from './participation.ts';
 import type { Actor } from './participation.ts';
-import type { NativeMe } from '@gobadminton/contracts/native-auth';
+import type { NativeMe, NativeReauthProof } from '@gobadminton/contracts/native-auth';
 import type { NativeApi } from './native-api.ts';
 import { NATIVE_CLIENT_ID, NATIVE_REDIRECT, SECURE_AUTH_KEY, NativeAuthError, canonicalReturnPath,
   parseCallback, parseCredentials, parseNativeMe, parseOwnAuthMethods, parsePublicRoleLocalGoal, parseSecureEnvelope, parseSessions,
-  parseTransaction, publicRoleGoalPath } from './native-auth-protocol.ts';
-import type { PendingLogin, PublicRoleLocalGoal, SecureEnvelope, SecureSession, NativeSessionRow, OwnAuthMethod } from './native-auth-protocol.ts';
+  parseTransaction, publicRoleGoalPath, NativeReauthError, parseReauthProof, parseDetachReceipt } from './native-auth-protocol.ts';
+import type { PendingLogin, PublicRoleLocalGoal, SecureEnvelope, SecureSession, NativeSessionRow, OwnAuthMethod, NativeDetachPacket } from './native-auth-protocol.ts';
 
+type DetachStatus = 'idle'|'confirm'|'browser'|'ready'|'sending'|'unknown'|'error'|'done';
+type DetachIntent = { generation:string;epoch:number;actorId:string;sessionId:string;provider:'vk'|'yandex';transactionId?:string;pending?:PendingLogin;proof?:NativeReauthProof;packet?:NativeDetachPacket;dispatched?:boolean };
 export type AuthSnapshot = {
   status: 'hydrating' | 'guest' | 'signing-in' | 'authenticated' | 'unverifiable';
   me: NativeMe | null; sessions: NativeSessionRow[]; returnPath: string | null;
   authMethods: { status: 'idle' | 'loading' | 'ready' | 'error'; items: OwnAuthMethod[] };
+  detach: {status:DetachStatus;provider:'vk'|'yandex'|null;code:string};
   notice: 'unavailable' | 'signin' | 'storage' | 'network' | 'cancelled' | 'remote-unconfirmed' | null;
 };
 type Store = { getItem: (key: string) => Promise<string | null>; setItem: (key: string, value: string) => Promise<void> };
@@ -71,7 +74,9 @@ export class AuthCoordinator {
   private validation: Promise<void> | null = null;
   private writable = true;
   private starting: Promise<{ url: string; generation: string } | null> | null = null;
-  private snapshot: AuthSnapshot = { status: 'hydrating', me: null, sessions: [], returnPath: null, notice: null, authMethods: { status: 'idle', items: [] } };
+  private snapshot: AuthSnapshot = { detach:{status:'idle',provider:null,code:''}, status: 'hydrating', me: null, sessions: [], returnPath: null, notice: null, authMethods: { status: 'idle', items: [] } };
+  private detachIntent: DetachIntent | null = null;
+  private reauthExchange: {code:string;pending:PendingLogin;work:Promise<string|null>} | null = null;
   private authMethodsRead = 0;
   private authMethodsView = false;
   /** Root FriendshipsProvider binds here — same authority lifecycle as contact/safety owners. */
@@ -644,6 +649,14 @@ export class AuthCoordinator {
   private show(patch: Partial<AuthSnapshot>) {
     const previous = this.snapshot.me;
     this.snapshot = { ...this.snapshot, ...patch };
+    if (this.snapshot.status==='guest' || this.snapshot.status==='unverifiable' || (this.snapshot.status==='authenticated' && this.detachIntent && (this.snapshot.me?.id!==this.detachIntent.actorId || this.snapshot.me.session.id!==this.detachIntent.sessionId))) {
+      this.detachIntent=null;this.reauthExchange=null;this.snapshot.detach={status:'idle',provider:null,code:''};
+    }
+    if (this.snapshot.status==='authenticated' && !this.detachIntent && this.envelope?.nativeDetach && this.snapshot.me?.id===this.envelope.nativeDetach.actorId && this.snapshot.me.session.id===this.envelope.nativeDetach.sessionId) {
+      const packet=this.envelope.nativeDetach;
+      this.detachIntent={generation:this.deps.random(),epoch:this.epoch,actorId:packet.actorId,sessionId:packet.sessionId,provider:packet.provider,transactionId:packet.transactionId,packet,dispatched:true};
+      this.snapshot.detach={status:'unknown',provider:packet.provider,code:''};
+    }
     if (this.snapshot.status !== 'authenticated' || !this.snapshot.me || previous?.id !== this.snapshot.me.id
       || previous.session.id !== this.snapshot.me.session.id) {
       ++this.authMethodsRead; this.authMethodsView = false;
@@ -899,6 +912,7 @@ export class AuthCoordinator {
   };
   callback = async (raw: string): Promise<string | null> => {
     await this.hydrate();
+    if (this.detachIntent || this.reauthExchange) return this.detachCallback(raw);
     const active = this.exchange;
     if (active) {
       try {
@@ -1027,6 +1041,117 @@ export class AuthCoordinator {
     this.validation = work;
     void work.finally(() => { if (this.validation === work) this.validation = null; });
     return work;
+  };
+  private detachCurrent(intent:DetachIntent) {
+    return this.detachIntent===intent && intent.epoch===this.epoch && this.snapshot.status==='authenticated'
+      && this.snapshot.me?.id===intent.actorId && this.snapshot.me.session.id===intent.sessionId
+      && this.envelope?.session?.actorId===intent.actorId && this.envelope.session.sessionId===intent.sessionId;
+  }
+  chooseDetach = (provider:'vk'|'yandex') => {
+    if (this.snapshot.status!=='authenticated' || !this.snapshot.me || !this.envelope?.session || !this.writable
+      || !['idle','done','error'].includes(this.snapshot.detach.status) || this.envelope.nativeDetach) return;
+    if (this.snapshot.authMethods.status!=='ready' || this.snapshot.authMethods.items.length<2
+      || !this.snapshot.authMethods.items.some(item=>item.type==='oauth' && item.method===provider)) return;
+    this.detachIntent={generation:this.deps.random(),epoch:this.epoch,actorId:this.snapshot.me.id,sessionId:this.snapshot.me.session.id,provider};
+    this.show({detach:{status:'confirm',provider,code:''}});
+  };
+  beginDetach = async ():Promise<{url:string;generation:string}|null> => {
+    const intent=this.detachIntent;
+    if (!intent || this.snapshot.detach.status!=='confirm' || !this.detachCurrent(intent)) return null;
+    this.show({detach:{status:'browser',provider:intent.provider,code:''}});
+    try {
+      const access=await this.token(intent.epoch);if(!this.detachCurrent(intent)) return null;
+      const verifier=this.deps.random(),state=this.deps.random(),challenge=await this.deps.challenge(verifier);
+      if(!this.detachCurrent(intent)) return null;
+      const tx=parseTransaction(await this.deps.api.reauthTransaction(access,{clientId:NATIVE_CLIENT_ID,redirectUri:NATIVE_REDIRECT,codeChallenge:challenge,codeChallengeMethod:'S256',state,operation:'oauth_detach',provider:intent.provider}),this.now());
+      if(!this.detachCurrent(intent)) { void this.deps.api.cancelReauth(access,tx.transactionId).catch(()=>{});return null; }
+      intent.transactionId=tx.transactionId;
+      intent.pending={generation:intent.generation,clientId:NATIVE_CLIENT_ID,redirectUri:NATIVE_REDIRECT,verifier,state,transactionId:tx.transactionId,expiresAt:Date.parse(tx.expiresAt),returnPath:null};
+      return {url:tx.browserStartUrl,generation:intent.generation};
+    } catch(error) {
+      if(this.detachIntent!==intent) return null;
+      if(error instanceof NativeAuthError && error.kind==='authority') await this.fail(intent.epoch,error);
+      else this.show({detach:{status:'error',provider:intent.provider,code:error instanceof NativeReauthError?error.code:'REAUTH_FAILED'}});
+      return null;
+    }
+  };
+  private async detachCallback(raw:string):Promise<string|null> {
+    const intent=this.detachIntent,active=this.reauthExchange;
+    if(active) {
+      try { if(parseCallback(raw,active.pending,this.now(),active.pending.generation)===active.code) return await active.work; } catch { /* unrelated delivery */ }
+      return null;
+    }
+    const pending=intent?.pending;
+    if(!intent || !pending || !this.detachCurrent(intent)) return null;
+    let code:string;
+    try {code=parseCallback(raw,pending,this.now(),intent.generation);}catch {if(pending.expiresAt<=this.now()) await this.cancelDetach(intent.generation);return null;}
+    delete intent.pending; // synchronous admission fences WebBrowser + Linking duplicates
+    const work=(async()=>{
+      try {
+        const access=await this.token(intent.epoch);if(!this.detachCurrent(intent)) return null;
+        const proof=parseReauthProof(await this.deps.api.reauthExchange(access,{transactionId:pending.transactionId,clientId:NATIVE_CLIENT_ID,redirectUri:NATIVE_REDIRECT,code,verifier:pending.verifier}),this.now(),pending.transactionId,intent.provider);
+        if(!this.detachCurrent(intent)) return null;
+        intent.proof=proof;this.show({detach:{status:'ready',provider:intent.provider,code:''}});
+      } catch(error) {
+        if(this.detachIntent!==intent) return null;
+        if(error instanceof NativeAuthError && error.kind==='authority') await this.fail(intent.epoch,error);
+        else this.show({detach:{status:'error',provider:intent.provider,code:error instanceof NativeReauthError?error.code:'REAUTH_FAILED'}});
+      }
+      return null; // never replace identity, route, or dispatch detach from a callback
+    })();
+    this.reauthExchange={code,pending,work};
+    try{return await work;}finally{if(this.reauthExchange?.work===work)this.reauthExchange=null;}
+  }
+  confirmDetach = async () => {
+    const intent=this.detachIntent;
+    if(!intent || !this.detachCurrent(intent) || !['ready','unknown'].includes(this.snapshot.detach.status)) return;
+    const wasUnknown=this.snapshot.detach.status==='unknown';
+    const packet=intent.packet ?? (intent.proof ? {actorId:intent.actorId,sessionId:intent.sessionId,provider:intent.provider,transactionId:intent.proof.transactionId,proof:intent.proof.proof,expiresAt:intent.proof.expiresAt,key:this.deps.random()}:null);
+    if(!packet) return;
+    if(!intent.packet && Date.parse(packet.expiresAt)<=this.now()) {await this.cancelDetach();this.show({detach:{status:'error',provider:intent.provider,code:'REAUTH_PROOF_EXPIRED'}});return;}
+    intent.packet=packet;
+    this.show({detach:{status:'sending',provider:intent.provider,code:''}});
+    try {
+      const envelope={...this.envelope!,nativeDetach:packet};this.envelope=envelope;
+      await this.persist(envelope,intent.epoch);if(!this.detachCurrent(intent)) return;
+      const access=await this.token(intent.epoch);if(!this.detachCurrent(intent)) return;
+      intent.dispatched=true;
+      const receipt=parseDetachReceipt(await this.deps.api.detachAuthMethod(access,{transactionId:packet.transactionId,proof:packet.proof},packet.key),packet);
+      if(!this.detachCurrent(intent) || receipt.provider!==intent.provider) return;
+      const cleared={...this.envelope!};delete cleared.nativeDetach;
+      await this.persist(cleared,intent.epoch);if(!this.detachCurrent(intent))return;
+      this.envelope=cleared;this.detachIntent=null;
+      this.show({detach:{status:'done',provider:intent.provider,code:''}});
+      if(this.authMethodsView) await this.loadAuthMethods();
+    } catch(error) {
+      if(this.detachIntent!==intent) return;
+      if(error instanceof NativeAuthError && error.kind==='authority') {await this.fail(intent.epoch,error);return;}
+      // A packet durably stored before dispatch remains UNKNOWN on timeout/invalid receipt/storage failure.
+      // Only explicit user confirmation can send this exact key again; inventory is not settlement.
+      if(!wasUnknown && error instanceof NativeReauthError && error.kind==='refused') {
+        // A definitive first-attempt refusal is known not to have committed. Retire this proof.
+        intent.dispatched=false;
+        await this.cancelDetach();
+        if(intent.epoch===this.epoch && !this.detachIntent) this.show({detach:{status:'error',provider:intent.provider,code:error.code}});
+      } else if(intent.dispatched) this.show({detach:{status:'unknown',provider:intent.provider,code:''}});
+      else {
+        await this.cancelDetach();
+        if(intent.epoch===this.epoch && !this.detachIntent) this.show({detach:{status:'error',provider:intent.provider,code:'REAUTH_FAILED'}});
+      }
+    }
+  };
+  cancelDetach = async (generation?:string) => {
+    const intent=this.detachIntent;
+    if(!intent || (generation && intent.generation!==generation) || intent.dispatched || this.snapshot.detach.status==='unknown') return;
+    const access=this.access && this.access.expiresAt>this.now()?this.access.token:null;
+    this.detachIntent=null;this.reauthExchange=null;
+    if(this.envelope?.nativeDetach) {
+      const cleared={...this.envelope};delete cleared.nativeDetach;this.envelope=cleared;
+      try{await this.persist(cleared,intent.epoch);}catch { /* no mutation was admitted; secure writer retains failure */ }
+    }
+    if(intent.epoch!==this.epoch || this.detachIntent) return;
+    this.show({detach:{status:'idle',provider:null,code:''}});
+    if(intent.transactionId && access) void this.deps.api.cancelReauth(access,intent.transactionId).catch(()=>{});
   };
   /** Profile view lifetime is distinct from the authentication epoch; closing retires late reads too. */
   retireAuthMethods = () => {

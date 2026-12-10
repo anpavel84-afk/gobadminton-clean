@@ -1,8 +1,9 @@
+import { NativeAuthService } from "./native-auth.service";
 import type { PoolClient } from "pg";
 import { IdempotencyService } from "../common/idempotency.service";
 import { MutationRunner } from "../common/mutation-runner.service";
 import { lockAuthActor } from "./auth-method.service";
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Optional } from "@nestjs/common";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { AppEnv } from "../config/env";
 import { APP_ENV } from "../tokens";
@@ -76,6 +77,7 @@ export class AuthService {
     private readonly consumerAuth: ConsumerAuthService,
     private readonly idempotency: IdempotencyService,
     private readonly mutations: MutationRunner,
+    @Optional() private readonly nativeAuth?: NativeAuthService,
   ) {}
 
   listProviders(): { providers: Array<"vk" | "yandex"> } {
@@ -180,6 +182,21 @@ export class AuthService {
       };
     }
 
+    if (transaction.purpose === "native_reauth") {
+      clearAuthBindingCookie(reply,this.env);
+      try {
+        if (!this.nativeAuth) throw unauthorized("REAUTH_UNAVAILABLE");
+        const adapter=this.providers.getConfiguredOrThrow(providerKey);
+        const deviceId=nonemptyQueryValue(query.device_id);
+        if (providerKey==="vk" && !deviceId) throw badRequest("INVALID_CALLBACK","Подтверждение не удалось");
+        const tokens=await adapter.exchangeCode({code:query.code,codeVerifier:transaction.pkceVerifier,redirectUri:transaction.redirectUri,state:query.state,...(deviceId?{deviceId}:{})});
+        const identity=await adapter.fetchVerifiedIdentity(tokens);
+        return await this.nativeAuth.finishReauth(transaction,identity,request);
+      } catch {
+        // A management failure never reaches ordinary login/account creation.
+        return {redirectTo:buildAuthErrorRedirect(this.env.PUBLIC_WEB_ORIGIN,"/profile","REAUTH_FAILED")};
+      }
+    }
     if (transaction.purpose === "link") {
       return this.completeLinkCallback(
         providerKey,
@@ -188,6 +205,11 @@ export class AuthService {
         reply,
         transaction,
       );
+    }
+
+    if (transaction.purpose!=="login") {
+      clearAuthBindingCookie(reply,this.env);
+      return {redirectTo:buildAuthErrorRedirect(this.env.PUBLIC_WEB_ORIGIN,"/","INVALID_AUTH_PURPOSE")};
     }
 
     try {

@@ -15,6 +15,7 @@ import type { PrivateGameVenueContactsCoordinator } from './private-game-venue-c
 import type { AuthSnapshot } from './auth-coordinator.ts';
 
 type AuthContext = AuthSnapshot & { postgame: typeof nativeAuth.postgame; safety: typeof nativeAuth.safety; contact: typeof nativeAuth.contact; profile: typeof nativeAuth.profile; avatar: typeof nativeAuth.avatar; cover: typeof nativeAuth.cover; gameManagement: typeof nativeAuth.gameManagement; gameCover: typeof nativeAuth.gameCover; players: PlayersCoordinator; messages: MessagesCoordinator; participation: ParticipationCoordinator; privateGameVenueContacts: PrivateGameVenueContactsCoordinator; signIn: (returnPath?: string | null, goal?: PublicRoleLocalGoal | null) => Promise<void>; signInUnavailable: string | null;
+  chooseDetach: typeof nativeAuth.chooseDetach; startDetachBrowser: () => Promise<void>; confirmDetach: typeof nativeAuth.confirmDetach; cancelDetach: typeof nativeAuth.cancelDetach;
   claimPublicRoleGoal: () => Promise<PublicRoleLocalGoal | null>;
   logout: () => Promise<void>; cancel: () => Promise<void>; validate: () => Promise<void>;
   loadAuthMethods: () => Promise<void>; retireAuthMethods: () => void;
@@ -65,7 +66,23 @@ export function AuthProvider({ children }: PropsWithChildren) {
       } catch { await nativeAuth.cancelLogin(start.generation); }
     } finally { browserBusy.current = false; }
   }
+  async function startDetachBrowser() {
+    if (iosSignInUnavailable) { Alert.alert('Подтверждение недоступно', iosSignInUnavailable); return; }
+    if (browserBusy.current) return;
+    browserBusy.current=true;
+    try {
+      const start=await nativeAuth.beginDetach();if(!start)return;
+      try {
+        const result=await (Platform.OS==='ios'
+          ? WebBrowser.openAuthSessionAsync(start.url,NATIVE_REDIRECT,{preferUniversalLinks:true})
+          : WebBrowser.openAuthSessionAsync(start.url,NATIVE_REDIRECT));
+        if(result.type==='success') await nativeAuth.callback(result.url);
+        else await nativeAuth.cancelDetach(start.generation);
+      } catch {await nativeAuth.cancelDetach(start.generation);}
+    } finally {browserBusy.current=false;}
+  }
   return <Context.Provider value={{ ...snapshot, postgame: nativeAuth.postgame, safety: nativeAuth.safety, contact: nativeAuth.contact, profile: nativeAuth.profile, avatar: nativeAuth.avatar, cover: nativeAuth.cover, gameManagement: nativeAuth.gameManagement, gameCover: nativeAuth.gameCover, players: nativeAuth.players, messages: nativeAuth.messages, participation: nativeAuth.participation, privateGameVenueContacts: nativeAuth.privateGameVenueContacts, signIn, claimPublicRoleGoal: nativeAuth.claimPublicRoleGoal, signInUnavailable: iosSignInUnavailable, logout: () => nativeAuth.logout(), cancel: () => nativeAuth.cancelLogin(),
+    chooseDetach:nativeAuth.chooseDetach,startDetachBrowser,confirmDetach:nativeAuth.confirmDetach,cancelDetach:nativeAuth.cancelDetach,
     validate: nativeAuth.validate, loadAuthMethods: nativeAuth.loadAuthMethods, retireAuthMethods: nativeAuth.retireAuthMethods, loadSessions: nativeAuth.loadSessions, revokeSession: nativeAuth.revokeSession }}>{children}</Context.Provider>;
 }
 export function useAuth() {

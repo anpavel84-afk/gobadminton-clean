@@ -78,21 +78,26 @@ import type { InboxFilter, MessageResource, MessageAction, MessageBody } from '.
 import { PlayersError, parsePlayer, parsePlayerPage, playerQuery } from './players.ts';
 import type { PlayerFilters } from './players.ts';
 import { ParticipationError, parseCursorPage, parseAuthenticatedGame, parseManagedGame, parseParticipation } from './participation.ts';
-import { NATIVE_CLIENT_ID, NATIVE_ORIGIN, NativeAuthError, parseMethods } from './native-auth-protocol.ts';
-import type { NativeExchangeRequest, NativeTransactionRequest } from '@gobadminton/contracts/native-auth';
+import { NATIVE_CLIENT_ID, NATIVE_ORIGIN, NativeAuthError, NativeReauthError, parseMethods } from './native-auth-protocol.ts';
+import type { NativeExchangeRequest, NativeTransactionRequest, NativeReauthTransactionRequest, NativeReauthExchangeRequest, NativeDetachRequest } from '@gobadminton/contracts/native-auth';
 
 export function createNativeApi(fetcher: typeof fetch = fetch) {
   // Deliberately closed route surface: never forward caller URLs, cookies, Origin or browser bridge commands.
-  async function request(path: string, method: 'GET' | 'POST' | 'DELETE' | 'PATCH' | 'PUT', body?: unknown, access?: string, key?: string, participation = false, players = false, messages = false, profile = false, safety = false, radarActivation?: string): Promise<unknown> {
+  async function request(path: string, method: 'GET' | 'POST' | 'DELETE' | 'PATCH' | 'PUT', body?: unknown, access?: string, key?: string, participation = false, players = false, messages = false, profile = false, safety = false, radarActivation?: string, reauth = false): Promise<unknown> {
     const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 15_000);
     try {
       const response = await fetcher(`${NATIVE_ORIGIN}/v1${path}`, {
         method, credentials: 'omit', redirect: 'error', signal: controller.signal,
-        ...(path === '/me/auth-methods' ? { cache: 'no-store' as const } : {}),
+        ...(path === '/me/auth-methods' || reauth ? { cache: 'no-store' as const } : {}),
         headers: { Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
           ...(access ? { Authorization: `Bearer ${access}` } : {}), ...(key ? { 'Idempotency-Key': key } : {}), ...(radarActivation ? { 'X-Radar-Activation-Id': radarActivation } : {}) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
+      if (reauth && !response.ok) {
+        if (response.status===401) throw new NativeAuthError('authority');
+        let code='';try {const row=await response.json();if(typeof row?.code==='string' && /^[A-Z_]{1,80}$/.test(row.code)) code=row.code;}catch { /* No private errors retained. */ }
+        throw new NativeReauthError([400,403,404,409,422,429].includes(response.status) && code!=='COMMAND_IN_PROGRESS'?'refused':'network',code);
+      }
       if (safety && !response.ok) {
         let code = 'UNKNOWN';
         try { const problem = await response.json(); if (typeof problem?.code === 'string' && /^[A-Z_]{1,80}$/.test(problem.code)) code = problem.code; } catch { /* No private response text retained. */ }
@@ -127,7 +132,8 @@ export function createNativeApi(fetcher: typeof fetch = fetch) {
       if (!response.ok) throw new NativeAuthError('invalid');
       return response.status === 204 ? undefined : await response.json();
     } catch (error) {
-      if (error instanceof SafetyError || error instanceof NativeAuthError || error instanceof ParticipationError || error instanceof PlayersError || error instanceof MessagesError || error instanceof ProfileError || error instanceof NewVenueError) throw error;
+      if (error instanceof NativeReauthError || error instanceof SafetyError || error instanceof NativeAuthError || error instanceof ParticipationError || error instanceof PlayersError || error instanceof MessagesError || error instanceof ProfileError || error instanceof NewVenueError) throw error;
+      if (reauth) throw new NativeReauthError('network');
       if (safety) throw new SafetyError(error instanceof SyntaxError ? 'invalid' : 'network');
       if (profile) throw new ProfileError(error instanceof SyntaxError ? 'invalid' : 'network');
       if (messages) throw new MessagesError(error instanceof SyntaxError ? 'invalid' : 'network');
@@ -136,6 +142,7 @@ export function createNativeApi(fetcher: typeof fetch = fetch) {
       throw new NativeAuthError(error instanceof SyntaxError ? 'invalid' : 'network');
     } finally { clearTimeout(timeout); }
   }
+  const reauthRequest = (path:string,access:string,body:unknown,key?:string) => request(path,'POST',body,access,key,false,false,false,false,false,undefined,true);
   const privateMessage = (path: string, access: string, body?: MessageBody, key?: string) => request(path, body === undefined ? 'GET' : 'POST', body, access, key, false, false, true);
   const radarRequest = async (path: string, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', access: string, body?: unknown, key?: string, activationId?: string) => {
     try { return await request(path, method, body, access, key, false, false, true, false, false, activationId); }
@@ -1133,6 +1140,10 @@ export function createNativeApi(fetcher: typeof fetch = fetch) {
     me: (access: string) => request('/me', 'GET', undefined, access),
     sessions: (access: string) => request('/me/sessions', 'GET', undefined, access),
     ownAuthMethods: (access: string) => request('/me/auth-methods', 'GET', undefined, access),
+    reauthTransaction: (access:string,body:NativeReauthTransactionRequest) => reauthRequest('/auth/native/reauth/transactions',access,body),
+    reauthExchange: (access:string,body:NativeReauthExchangeRequest) => reauthRequest('/auth/native/reauth/exchange',access,body),
+    detachAuthMethod: (access:string,body:NativeDetachRequest,key:string) => reauthRequest('/auth/native/reauth/detach',access,body,key),
+    cancelReauth: (access:string,transactionId:string) => reauthRequest('/auth/native/reauth/cancel',access,{transactionId}),
     revoke: (access: string, id: string, key: string) => request(`/me/sessions/${encodeURIComponent(id)}`, 'DELETE', undefined, access, key),
     revokeOthers: (access: string, key: string) => request('/me/sessions/revoke-others', 'POST', {}, access, key),
   };

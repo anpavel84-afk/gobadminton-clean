@@ -1,4 +1,4 @@
-import type { NativeCredentials, NativeMe, NativeTransactionResponse } from '@gobadminton/contracts/native-auth';
+import type { NativeCredentials, NativeMe, NativeTransactionResponse, NativeReauthProof, NativeDetachReceipt } from '@gobadminton/contracts/native-auth';
 
 export const NATIVE_CLIENT_ID = 'gobadminton-native-dev';
 export const NATIVE_REDIRECT = 'https://dev.gobadminton.ru/auth/native/callback';
@@ -160,6 +160,7 @@ export type SecureSession = { refreshToken: string; sessionId: string; actorId: 
 export type SecureEnvelope = {
   version: 1; generation: string; returnPath: string | null;
   session?: SecureSession; pending?: PendingLogin; unclaimedPublicRoleGoal?: UnclaimedPublicRoleGoal;
+  nativeDetach?: NativeDetachPacket;
 };
 function parseUnclaimedPublicRoleGoal(
   value: unknown, returnPath: string | null, generation: string, session: SecureSession, now: number,
@@ -197,6 +198,7 @@ export function parseSecureEnvelope(raw: string | null, now: number): SecureEnve
           row.unclaimedPublicRoleGoal, envelope.returnPath, envelope.generation, envelope.session, now,
         );
         if (unclaimed) envelope.unclaimedPublicRoleGoal = unclaimed;
+        if (row.nativeDetach!==undefined) envelope.nativeDetach=parseNativeDetachPacket(row.nativeDetach,envelope.session);
       }
     }
     if (row.pending !== undefined) {
@@ -287,4 +289,28 @@ export function parseMethods(value: unknown): AuthMethod[] {
     if (!string(item.method) || !string(item.type) || typeof item.available !== 'boolean') throw new NativeAuthError('invalid');
     return { method: item.method, type: item.type, available: item.available };
   });
+}
+
+export class NativeReauthError extends Error {
+  readonly kind:'refused'|'network';readonly code:string;
+  constructor(kind:'refused'|'network',code='') { super(kind); this.name='NativeReauthError';this.kind=kind;this.code=code; }
+}
+/** Only this frozen packet may be retained, inside the existing SecureStore owner, for UNKNOWN. */
+export type NativeDetachPacket = {
+  actorId:string;sessionId:string;transactionId:string;provider:'vk'|'yandex';proof:string;expiresAt:string;key:string;
+};
+export function parseReauthProof(value:unknown,now:number,transactionId:string,provider:'vk'|'yandex'):NativeReauthProof {
+  const row=record(value);
+  if(row.transactionId!==transactionId || row.provider!==provider || row.operation!=='oauth_detach' || typeof row.proof!=='string' || !opaque.test(row.proof) || !timestamp(row.expiresAt) || Date.parse(row.expiresAt)<=now || Date.parse(row.expiresAt)>now+600_000) throw new NativeAuthError('invalid');
+  return {transactionId,provider,operation:'oauth_detach',proof:row.proof,expiresAt:row.expiresAt};
+}
+export function parseNativeDetachPacket(value:unknown,session:SecureSession):NativeDetachPacket {
+  const row=record(value);
+  if(row.actorId!==session.actorId || row.sessionId!==session.sessionId || typeof row.transactionId!=='string' || !opaque.test(row.transactionId) || !['vk','yandex'].includes(String(row.provider)) || typeof row.proof!=='string' || !opaque.test(row.proof) || typeof row.key!=='string' || !opaque.test(row.key) || !timestamp(row.expiresAt)) throw new NativeAuthError('storage');
+  return {actorId:session.actorId,sessionId:session.sessionId,transactionId:row.transactionId,provider:row.provider as 'vk'|'yandex',proof:row.proof,expiresAt:row.expiresAt,key:row.key};
+}
+export function parseDetachReceipt(value:unknown,packet:NativeDetachPacket):NativeDetachReceipt {
+  const row=record(value);
+  if(row.transactionId!==packet.transactionId || row.provider!==packet.provider || row.operation!=='oauth_detach' || row.status!=='detached' || !timestamp(row.detachedAt)) throw new NativeAuthError('invalid');
+  return {transactionId:packet.transactionId,provider:packet.provider,operation:'oauth_detach',status:'detached',detachedAt:row.detachedAt};
 }

@@ -13,7 +13,7 @@ import {
 } from "./crypto";
 import { badRequest, conflict } from "./problem";
 
-export type AuthTransactionPurpose = "login" | "link";
+export type AuthTransactionPurpose = "login" | "link" | "native_reauth";
 
 export type AuthTransactionRecord = {
   id: string;
@@ -26,6 +26,7 @@ export type AuthTransactionRecord = {
   boundUserId: string | null;
   boundSessionId: string | null;
   expiresAt: Date;
+  nativeTransactionHash: string | null;
 };
 
 @Injectable()
@@ -43,22 +44,24 @@ export class AuthTransactionService {
     purpose?: AuthTransactionPurpose;
     boundUserId?: string;
     boundSessionId?: string;
+    nativeTransactionHash?: string;
   }): Promise<{ state: string; codeChallenge: string; expiresAt: Date }> {
     const purpose: AuthTransactionPurpose = input.purpose ?? "login";
-    if (purpose === "link") {
+    if (purpose === "link" || purpose === "native_reauth") {
       if (!input.boundUserId || !input.boundSessionId) {
         throw badRequest(
           "LINK_BINDING_REQUIRED",
           "Привязка провайдера требует активную сессию",
         );
       }
-    } else if (input.boundUserId || input.boundSessionId) {
+    } else if (input.boundUserId || input.boundSessionId || input.nativeTransactionHash) {
       throw badRequest(
         "LOGIN_MUST_BE_UNBOUND",
         "Обычный вход не привязывается к существующей сессии",
       );
     }
 
+    if ((purpose === "native_reauth") !== !!input.nativeTransactionHash) throw badRequest("REAUTH_BINDING_REQUIRED", "Требуется исходная операция");
     const state = randomToken(24);
     const verifier = randomToken(48);
     const codeChallenge = pkceChallengeS256(verifier);
@@ -72,8 +75,8 @@ export class AuthTransactionService {
       `INSERT INTO auth_transactions
          (state_hash, provider_key, redirect_uri, return_path, binding_hash,
           pkce_verifier_ciphertext, pkce_challenge, purpose,
-          bound_user_id, bound_session_id, expires_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+          bound_user_id, bound_session_id, expires_at, native_transaction_hash)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
       [
         stateHash,
         input.providerKey,
@@ -83,9 +86,10 @@ export class AuthTransactionService {
         sealSecret(this.env.AUTH_PEPPER, verifier),
         codeChallenge,
         purpose,
-        purpose === "link" ? input.boundUserId! : null,
-        purpose === "link" ? input.boundSessionId! : null,
+        purpose !== "login" ? input.boundUserId! : null,
+        purpose !== "login" ? input.boundSessionId! : null,
         expiresAt,
+        input.nativeTransactionHash ?? null,
       ],
     );
 
@@ -116,10 +120,11 @@ export class AuthTransactionService {
         bound_session_id: string | null;
         expires_at: Date;
         consumed_at: Date | null;
+        native_transaction_hash: string | null;
       }>(
         `SELECT id, provider_key, redirect_uri, return_path, binding_hash,
                 pkce_verifier_ciphertext, purpose, bound_user_id, bound_session_id,
-                expires_at, consumed_at
+                expires_at, consumed_at, native_transaction_hash
          FROM auth_transactions
          WHERE state_hash = $1
          FOR UPDATE`,
@@ -165,6 +170,7 @@ export class AuthTransactionService {
         boundUserId: row.bound_user_id,
         boundSessionId: row.bound_session_id,
         expiresAt: row.expires_at,
+        nativeTransactionHash: row.native_transaction_hash,
       };
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);

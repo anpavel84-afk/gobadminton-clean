@@ -1,7 +1,12 @@
 import cookie from "@fastify/cookie";
 import { FastifyAdapter, type NestFastifyApplication } from "@nestjs/platform-fastify";
 import { Test } from "@nestjs/testing";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { AUTH_PROVIDER_OVERRIDES } from "../../src/auth/providers/registry";
+import type { AuthProviderAdapter, VerifiedIdentity } from "../../src/auth/providers/types";
+import { AUTH_BINDING_COOKIE } from "../../src/auth/constants";
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { AuthModule } from "../../src/auth/auth.module";
@@ -17,35 +22,45 @@ import { loadEnv } from "../../src/config/env";
 import { createDatabase } from "../../src/database/client";
 import { buildTestCoreModule } from "./test-core.module";
 
-// Requires the existing disposable local DB harness, migrated through 0072 by the parent.
+// Requires the existing disposable local DB harness, migrated through 0073 by the parent.
 // A skipped run is NOT_TESTED. Never supplies or discovers live credentials.
 const run = process.env.RUN_DB_INTEGRATION === "1" ? describe : describe.skip;
 run("native auth atomic handoff and refresh foundation",()=>{
   let app:NestFastifyApplication;
   let pool:ReturnType<typeof createDatabase>["pool"];
   let sessions:SessionService, native:NativeSessionService;
-  const origin="https://localhost:3001", clientId="android.test",redirectUri="https://app.example.test/auth/callback";
-  const env=loadEnv({NODE_ENV:"test",APP_ENV:"local",DATABASE_URL:process.env.DATABASE_URL??"postgres://gobadminton:gobadminton@127.0.0.1:15432/gobadminton",
-    PUBLIC_API_ORIGIN:"https://localhost:3000",PUBLIC_WEB_ORIGIN:origin,COOKIE_SECURE:"true",NATIVE_AUTH_ENABLED:"1",
+  const origin="https://dev.gobadminton.ru", clientId="android.test",redirectUri="https://app.example.test/auth/callback";
+  const env=loadEnv({NODE_ENV:"test",APP_ENV:"stage",AUTH_PEPPER:"native99-fixture-pepper-not-live-32chars",DATABASE_URL:process.env.DATABASE_URL??"postgres://gobadminton:gobadminton@127.0.0.1:15432/gobadminton",
+    VK_REDIRECT_URI:"https://localhost:3000/v1/auth/vk/callback",YANDEX_REDIRECT_URI:"https://localhost:3000/v1/auth/yandex/callback",
+    PUBLIC_API_ORIGIN:origin,PUBLIC_WEB_ORIGIN:origin,ALLOWED_WEB_ORIGINS:origin,COOKIE_SECURE:"true",NATIVE_AUTH_ENABLED:"1",
     NATIVE_AUTH_CLIENTS_JSON:JSON.stringify([{clientId,redirectUris:[redirectUri]}])});
+  let verified:VerifiedIdentity|null=null;
+  let providerCalls=0;
+  const adapter=(provider:"vk"|"yandex"):AuthProviderAdapter=>({key:provider,configured:true,
+    async startAuthorization(input){return {authorizationUrl:`https://provider.test/authorize?state=${input.state}`};},
+    async exchangeCode(){providerCalls++;return {accessToken:"fake-provider-token"};},
+    async fetchVerifiedIdentity(){if(!verified)throw Error("No fake identity");return {...verified};}});
   beforeAll(async()=>{
     pool=createDatabase(env.DATABASE_URL).pool;
     expect((await pool.query("SELECT to_regclass('native_refresh_tokens')::text AS name")).rows[0]?.name).toBe("native_refresh_tokens");
-    const module=await Test.createTestingModule({imports:[buildTestCoreModule(env,pool),AuthModule]}).compile();
+    const module=await Test.createTestingModule({imports:[buildTestCoreModule(env,pool),AuthModule]}).overrideProvider(AUTH_PROVIDER_OVERRIDES).useValue([adapter("vk"),adapter("yandex")]).compile();
     app=module.createNestApplication<NestFastifyApplication>(new FastifyAdapter({logger:false}));
     await app.register(cookie);app.setGlobalPrefix("v1");await app.init();await app.getHttpAdapter().getInstance().ready();
     sessions=app.get(SessionService);native=app.get(NativeSessionService);
   });
+  // Independent fake-browser scenarios share one injected loopback IP; isolate its rate window.
+  beforeEach(async ()=>{await pool.query("DELETE FROM native_auth_budgets");});
   afterAll(async()=>{await app?.close();await pool?.end();});
   async function browser() {
     const id=randomUUID();await pool.query("INSERT INTO users(id,display_name) VALUES($1,'Native fixture')",[id]);
     const issued=await sessions.createConsumerSession(id);
     return {id,...issued,cookie:`${SESSION_COOKIE}=${issued.sessionToken}`};
   }
+  let accepted98Transaction:unknown;
   async function handoff(actor:Awaited<ReturnType<typeof browser>>) {
     const verifier="v".repeat(43),state="state".repeat(8);
     const created=await app.inject({method:"POST",url:"/v1/auth/native/transactions",payload:{clientId,redirectUri,codeChallenge:s256(verifier),codeChallengeMethod:"S256",state,returnPath:"/games"}});
-    expect(created.statusCode).toBe(200);const tx=created.json();expect(tx.browserStartUrl).toBe(`${origin}/auth/native?transactionId=${tx.transactionId}`);
+    expect(created.statusCode).toBe(200);const tx=created.json();accepted98Transaction=tx;expect(tx.browserStartUrl).toBe(`${origin}/auth/native?transactionId=${tx.transactionId}`);
     const url=`/v1/auth/native/transactions/${tx.transactionId}`;
     expect((await app.inject({url:url+"/complete"})).statusCode).toBe(404);
     const binding=await app.inject({method:"POST",url:url+"/bind",headers:{origin,"x-native-auth":"1"},payload:{}});
@@ -63,7 +78,13 @@ run("native auth atomic handoff and refresh foundation",()=>{
   }
   async function login(actor:Awaited<ReturnType<typeof browser>>) {
     const payload=await handoff(actor),response=await app.inject({method:"POST",url:"/v1/auth/native/exchange",payload});
-    expect(response.statusCode).toBe(200);return response.json() as {accessToken:string;refreshToken:string;sessionId:string};
+    expect(response.statusCode).toBe(200);
+    if(process.env.NATIVE99_COMPAT_OUTPUT) {
+      const identity=await app.inject({url:"/v1/me",headers:{authorization:`Bearer ${response.json().accessToken}`}});
+      expect(identity.statusCode).toBe(200);
+      writeFileSync(process.env.NATIVE99_COMPAT_OUTPUT,JSON.stringify({transaction:accepted98Transaction,credentials:response.json(),me:identity.json(),at:Date.now()}),{mode:0o600});
+    }
+    return response.json() as {accessToken:string;refreshToken:string;sessionId:string};
   }
   const inventoryUrl="/v1/me/auth-methods";
   async function connected(actor:Awaited<ReturnType<typeof browser>>,provider="vk") {
@@ -324,4 +345,119 @@ run("native auth atomic handoff and refresh foundation",()=>{
       await outcome;await refreshPool.end();
     }
   });
+  async function detachActor(email=true) {
+    const actor=await browser();
+    for(const provider of ["vk","yandex"] as const) await pool.query(`INSERT INTO external_identities(user_id,provider_key,issuer_namespace,subject) VALUES($1,$2,'native99-fixture',$3)`,[actor.id,provider,randomUUID()]);
+    if(email) await pool.query("INSERT INTO email_auth_methods(user_id,email_canonical,email_display) VALUES($1,$2,$2)",[actor.id,`${randomUUID()}@example.test`]);
+    return {actor,issued:await login(actor)};
+  }
+  async function reauthStart(fixture:Awaited<ReturnType<typeof detachActor>>,provider:"vk"|"yandex"="vk") {
+    const headers={authorization:`Bearer ${fixture.issued.accessToken}`},verifier="n".repeat(43),state="r".repeat(43);
+    const created=await app.inject({method:"POST",url:"/v1/auth/native/reauth/transactions",headers,payload:{clientId,redirectUri,codeChallenge:s256(verifier),codeChallengeMethod:"S256",state,operation:"oauth_detach",provider}});
+    expect(created.statusCode,created.body).toBe(200);const tx=created.json(),url=`/v1/auth/native/transactions/${tx.transactionId}`;
+    const bind=await app.inject({method:"POST",url:url+"/bind",headers:{origin,"x-native-auth":"1"},payload:{}});expect(bind.statusCode,bind.body).toBe(200);expect(bind.json()).toMatchObject({purpose:"native_reauth",provider});
+    const cookie=String(bind.headers["set-cookie"]).split(";")[0]!;
+    const start=await app.inject({method:"POST",url:url+"/reauth-start",headers:{origin,"x-native-auth":"1",cookie},payload:{}});expect(start.statusCode,start.body).toBe(200);
+    const authCookie=String(start.headers["set-cookie"]).split(";")[0]!;expect(authCookie.startsWith(AUTH_BINDING_COOKIE+"=")).toBe(true);
+    const authState=new URL(start.json().authorizationUrl).searchParams.get("state")!;
+    const target=(await pool.query("SELECT issuer_namespace,subject FROM external_identities WHERE user_id=$1 AND provider_key=$2",[fixture.actor.id,provider])).rows[0];
+    const identity:VerifiedIdentity={provider,issuerNamespace:target.issuer_namespace,subject:target.subject,email:"same-email@example.test"};
+    return {fixture,provider,headers,verifier,state,tx,url,cookie:`${cookie}; ${authCookie}`,authState,identity};
+  }
+  async function finishReauth(grant:Awaited<ReturnType<typeof reauthStart>>,identity=grant.identity) {
+    verified=identity;
+    const response=await app.inject({method:"GET",url:`/v1/auth/${grant.provider}/callback?code=fresh-code&state=${grant.authState}${grant.provider==="vk"?"&device_id=fake-device":""}`,headers:{cookie:grant.cookie}});
+    expect(response.statusCode).toBe(302);
+    expect(String(response.headers["set-cookie"])).not.toContain(SESSION_COOKIE+"=");
+    return response;
+  }
+  async function proofFor(fixture:Awaited<ReturnType<typeof detachActor>>,provider:"vk"|"yandex"="vk") {
+    const grant=await reauthStart(fixture,provider),response=await finishReauth(grant);
+    expect(response.headers.location).toMatch(new RegExp("^"+redirectUri.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")));
+    const callback=new URL(String(response.headers.location));
+    const body={transactionId:grant.tx.transactionId,clientId,redirectUri,code:callback.searchParams.get("code")!,verifier:grant.verifier};
+    expect((await app.inject({method:"POST",url:"/v1/auth/native/reauth/exchange",headers:grant.headers,payload:{...body,verifier:"x".repeat(43)}})).statusCode).toBe(401);
+    expect((await app.inject({method:"POST",url:"/v1/auth/native/reauth/exchange",headers:grant.headers,payload:{...body,redirectUri:redirectUri+"/other"}})).statusCode).toBe(401);
+    const exchanged=await app.inject({method:"POST",url:"/v1/auth/native/reauth/exchange",headers:grant.headers,payload:body});expect(exchanged.statusCode,exchanged.body).toBe(200);
+    return {...grant,proof:exchanged.json(),exchangeBody:body};
+  }
+  const detach=(grant:Awaited<ReturnType<typeof proofFor>>,key=randomUUID())=>app.inject({method:"POST",url:"/v1/auth/native/reauth/detach",headers:{...grant.headers,"idempotency-key":key},payload:{transactionId:grant.tx.transactionId,proof:grant.proof.proof}});
+
+  it("#522 native detach proves VK/Yandex without creating users/sessions and commits only on explicit final action",async()=>{
+    for(const provider of ["vk","yandex"] as const) {
+      const fixture=await detachActor();
+      const before=(await pool.query("SELECT (SELECT count(*)::int FROM users) AS users,(SELECT count(*)::int FROM app_sessions) AS sessions")).rows[0];
+      const calls=providerCalls,grant=await proofFor(fixture,provider);
+      expect(providerCalls).toBe(calls+1);
+      expect((await pool.query("SELECT (SELECT count(*)::int FROM users) AS users,(SELECT count(*)::int FROM app_sessions) AS sessions")).rows[0]).toEqual(before);
+      expect((await pool.query("SELECT count(*)::int AS n FROM external_identities WHERE user_id=$1",[fixture.actor.id])).rows[0].n).toBe(2);
+      expect(grant.proof).toMatchObject({operation:"oauth_detach",provider,transactionId:grant.tx.transactionId});expect(grant.proof).not.toHaveProperty("accessToken");
+      const result=await detach(grant);expect(result.statusCode,result.body).toBe(200);
+      expect(result.json()).toMatchObject({status:"detached",provider});
+      expect((await app.inject({url:"/v1/me",headers:grant.headers})).json()).toMatchObject({id:fixture.actor.id,session:{id:fixture.issued.sessionId}});
+    }
+  });
+  it("#522 native detach rejects cookie completion, wrong identity and purpose confusion without ordinary login fallback",async()=>{
+    const fixture=await detachActor(),grant=await reauthStart(fixture);
+    const shortcut=await app.inject({method:"POST",url:grant.url+"/complete",headers:{origin,"x-native-auth":"1",cookie:`${grant.cookie}; ${fixture.actor.cookie}`,"x-csrf-token":fixture.actor.csrfToken},payload:{}});expect(shortcut.statusCode).toBe(403);
+    const before=(await pool.query("SELECT count(*)::int AS n FROM users")).rows[0].n;
+    const wrong=await finishReauth(grant,{...grant.identity,subject:"unlinked-subject",email:grant.identity.email});expect(wrong.headers.location).toContain("REAUTH_FAILED");
+    expect((await pool.query("SELECT count(*)::int AS n FROM users")).rows[0].n).toBe(before);
+    expect((await pool.query("SELECT completed_at,proof_hash FROM native_auth_transactions WHERE id_hash=$1",[native.hash(grant.tx.transactionId)])).rows[0]).toEqual({completed_at:null,proof_hash:null});
+    const good=await proofFor(fixture);
+    expect((await app.inject({method:"POST",url:"/v1/auth/native/exchange",payload:{clientId,redirectUri,code:good.exchangeBody.code,verifier:good.verifier}})).statusCode).toBe(401);
+    expect((await app.inject({method:"POST",url:"/v1/auth/native/reauth/transactions",headers:{cookie:fixture.actor.cookie},payload:{}})).statusCode).toBe(403);
+  });
+  it("#522 native detach binds exact session/PKCE, one-use code and target generation, and native refresh cannot renew proof age",async()=>{
+    const fixture=await detachActor(),grant=await proofFor(fixture),other=await login(fixture.actor);
+    expect((await app.inject({method:"POST",url:"/v1/auth/native/reauth/detach",headers:{authorization:`Bearer ${other.accessToken}`,"idempotency-key":randomUUID()},payload:{transactionId:grant.tx.transactionId,proof:grant.proof.proof}})).statusCode).toBe(401);
+    expect((await app.inject({method:"POST",url:"/v1/auth/native/reauth/exchange",headers:grant.headers,payload:grant.exchangeBody})).statusCode).toBe(401);
+    await pool.query("UPDATE native_auth_transactions SET proof_verified_at=clock_timestamp()-interval '601 seconds',proof_expires_at=clock_timestamp()-interval '2 seconds' WHERE id_hash=$1",[native.hash(grant.tx.transactionId)]);
+    const refreshed=await app.inject({method:"POST",url:"/v1/auth/native/refresh",payload:{clientId,refreshToken:fixture.issued.refreshToken}});expect(refreshed.statusCode).toBe(200);grant.headers.authorization=`Bearer ${refreshed.json().accessToken}`;
+    expect((await detach(grant)).json()).toMatchObject({code:"REAUTH_PROOF_EXPIRED"});
+    const changed=await proofFor(fixture);
+    await pool.query("DELETE FROM external_identities WHERE user_id=$1 AND provider_key='vk'",[fixture.actor.id]);
+    await pool.query("INSERT INTO external_identities(user_id,provider_key,issuer_namespace,subject) VALUES($1,'vk',$2,$3)",[fixture.actor.id,changed.identity.issuerNamespace,changed.identity.subject]);
+    expect((await detach(changed)).json()).toMatchObject({code:"REAUTH_TARGET_CHANGED"});
+  });
+  it("#522 native detach exact-key receipt survives relink/expiry while new key/proof/session cannot replay authority",async()=>{
+    const fixture=await detachActor(),grant=await proofFor(fixture),key=randomUUID();
+    const results=await Promise.all([detach(grant,key),detach(grant,key)]);expect(results.map(r=>r.statusCode)).toEqual([200,200]);expect(results[0]!.json()).toEqual(results[1]!.json());
+    await pool.query("INSERT INTO external_identities(user_id,provider_key,issuer_namespace,subject) VALUES($1,'vk','native99-fixture',$2)",[fixture.actor.id,randomUUID()]);
+    await pool.query("UPDATE native_auth_transactions SET expires_at=now()-interval '1 minute',code_expires_at=now()-interval '1 minute',proof_verified_at=now()-interval '601 seconds',proof_expires_at=now()-interval '2 seconds' WHERE id_hash=$1",[native.hash(grant.tx.transactionId)]);
+    expect((await detach(grant,key)).json()).toEqual(results[0]!.json());
+    expect((await pool.query("SELECT count(*)::int AS n FROM external_identities WHERE user_id=$1 AND provider_key='vk'",[fixture.actor.id])).rows[0].n).toBe(1);
+    expect((await detach(grant,randomUUID())).statusCode).toBe(409);
+    const forged={...grant,proof:{...grant.proof,proof:"z".repeat(43)}};expect((await detach(forged,key)).statusCode).toBe(409);
+  });
+  it("#522 native detach concurrent last-method deletion leaves one usable method and only one consumed proof",async()=>{
+    const fixture=await detachActor(false),a=await proofFor(fixture,"vk"),b=await proofFor(fixture,"yandex");
+    const results=await Promise.all([detach(a),detach(b)]);expect(results.map(r=>r.statusCode).sort()).toEqual([200,409]);expect(results.find(r=>r.statusCode===409)!.json().code).toBe("LAST_AUTH_METHOD");
+    expect((await pool.query("SELECT count(*)::int AS n FROM external_identities WHERE user_id=$1",[fixture.actor.id])).rows[0].n).toBe(1);
+    expect((await pool.query("SELECT count(*)::int AS n FROM native_auth_transactions WHERE user_id=$1 AND proof_consumed_at IS NOT NULL",[fixture.actor.id])).rows[0].n).toBe(1);
+  });
+  it("#522 native detach cancellation and revocation while waiting fence the late write",async()=>{
+    const fixture=await detachActor(),cancelled=await proofFor(fixture);
+    expect((await app.inject({method:"POST",url:"/v1/auth/native/reauth/cancel",headers:cancelled.headers,payload:{transactionId:cancelled.tx.transactionId}})).statusCode).toBe(200);expect((await detach(cancelled)).statusCode).toBe(409);
+    const grant=await proofFor(fixture),blocker=await pool.connect();
+    try {
+      await blocker.query("BEGIN");await blocker.query("SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE",[fixture.actor.id]);
+      const waiting=app.inject({method:"POST",url:"/v1/auth/native/reauth/detach",headers:{...grant.headers,"idempotency-key":randomUUID()},payload:{transactionId:grant.tx.transactionId,proof:grant.proof.proof}});const response=waiting.then(value=>value);
+      let observed=false;
+      for(let i=0;i<200;i++){const rows=await pool.query("SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%FOR NO KEY UPDATE%'");if(rows.rowCount){observed=true;break;}await new Promise(r=>setTimeout(r,10));}
+      expect(observed).toBe(true);await blocker.query("UPDATE app_sessions SET revoked_at=clock_timestamp() WHERE id=$1",[fixture.issued.sessionId]);await blocker.query("COMMIT");expect((await response).statusCode).toBe(401);
+    } finally {await blocker.query("ROLLBACK");blocker.release();}
+    expect((await pool.query("SELECT proof_consumed_at FROM native_auth_transactions WHERE id_hash=$1",[native.hash(grant.tx.transactionId)])).rows[0].proof_consumed_at).toBeNull();
+  });
+  it("#522 native detach rolls proof/deletion/receipt back together and migration rollback refuses live management state",async()=>{
+    const fixture=await detachActor(),grant=await proofFor(fixture),key=randomUUID();
+    const suffix=randomUUID().replaceAll('-',''),fn=`native99_fail_${suffix}`,trigger=`native99_trigger_${suffix}`;
+    await pool.query(`CREATE FUNCTION ${fn}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'native99 deterministic rollback'; END $$`);
+    await pool.query(`CREATE TRIGGER ${trigger} BEFORE DELETE ON external_identities FOR EACH ROW WHEN(OLD.user_id='${fixture.actor.id}'::uuid) EXECUTE FUNCTION ${fn}()`);
+    try {expect((await detach(grant,key)).statusCode).toBe(500);expect((await pool.query("SELECT proof_consumed_at FROM native_auth_transactions WHERE id_hash=$1",[native.hash(grant.tx.transactionId)])).rows[0].proof_consumed_at).toBeNull();}
+    finally {await pool.query(`DROP TRIGGER ${trigger} ON external_identities;DROP FUNCTION ${fn}()`);}
+    expect((await detach(grant,key)).statusCode).toBe(200);
+    await expect(pool.query(readFileSync(path.resolve(__dirname,"../../migrations/rollback/0073_native_identity_detach_reauth.sql"),"utf8"))).rejects.toThrow("native reauth state must expire");
+  });
+
 });
