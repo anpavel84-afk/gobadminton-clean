@@ -1437,7 +1437,7 @@ export class AuthCoordinator {
         else if(terminal?.recovery==='code')intent.retryTarget={challengeId:command.challengeId!,generation:command.expectedGeneration!};
         this.show({emailChange:{status:intent.challenge||intent.retryTarget?'code':intent.phase==='email_change_current'?'current':'new',phase:intent.phase,challenge:intent.challenge??null,command:null,code}});
       }else if(intent.dispatched||wasUnknown){this.show({emailChange:{status:'unknown',phase:command.phase,challenge:intent.challenge??null,command:operation,code:error instanceof NativeReauthError?error.code:''}});}
-      else{await this.cancelEmailChange();if(intent.epoch===this.epoch)this.show({emailChange:{status:'error',phase:command.phase,challenge:null,command:null,code:'EMAIL_STORAGE_FAILED'}});}
+      else{await this.cancelEmailChange();if(intent.epoch===this.epoch&&this.emailChangeView===view+1&&this.authMethodsView&&!this.emailChangeIntent&&!this.envelope?.nativeEmailChange)this.show({emailChange:{status:'error',phase:command.phase,challenge:null,command:null,code:'EMAIL_STORAGE_FAILED'}});}
     }
   }
   issueEmailChange=(email?:string)=>this.runEmailChange('issue',email);
