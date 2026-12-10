@@ -3788,3 +3788,19 @@ test('#522 detach rejects expired or mismatched proof without write, and corrupt
   const corrupt={...sessionEnvelope(),nativeDetach:{actorId:'other',sessionId:me.session.id,provider:'vk',transactionId:token('t'),proof:token('p'),expiresAt:detachProof.expiresAt,key:token('k')}};
   const s=setup(corrupt);await s.auth.hydrate();assert.equal(s.auth.getSnapshot().notice,'storage');assert.equal(s.calls.length,0);assert.equal(s.stored(),JSON.stringify(corrupt));
 });
+test('#522 detach cleanup expiry preserves UNKNOWN session and exact packet; actual auth loss still clears authority',async()=>{
+  const packet={actorId:me.id,sessionId:me.session.id,provider:'vk',transactionId:token('t'),proof:token('p'),expiresAt:new Date(now-1).toISOString(),key:token('k')};
+  for(const status of [409,401]) {
+    const s=setup({...sessionEnvelope(),nativeDetach:packet});await s.auth.hydrate();
+    assert.equal(s.auth.getSnapshot().detach.status,'unknown');assert.equal(s.calls.some(c=>c.path.endsWith('/reauth/detach')),false);
+    s.calls.length=0;
+    s.setHandler(async path=>path.endsWith('/reauth/detach')?new Response(JSON.stringify({code:status===409?'REAUTH_PROOF_EXPIRED':'REAUTH_SESSION_MISMATCH'}),{status}):path==='/me'?me:credentials);
+    await s.auth.confirmDetach();
+    assert.deepEqual(s.calls.map(c=>c.path),['/auth/native/reauth/detach']);
+    const sent=s.calls[0]!;assert.equal(new Headers(sent.init.headers).get('Idempotency-Key'),packet.key);assert.deepEqual(JSON.parse(String(sent.init.body)),{transactionId:packet.transactionId,proof:packet.proof});
+    if(status===409) {
+      assert.equal(s.auth.getSnapshot().status,'authenticated');assert.equal(s.auth.getSnapshot().me?.session.id,packet.sessionId);assert.equal(s.auth.getSnapshot().detach.status,'unknown');assert.deepEqual(JSON.parse(s.stored()!).nativeDetach,packet);
+      await s.auth.validate();assert.equal(s.calls.filter(c=>c.path.endsWith('/reauth/detach')).length,1);assert.deepEqual(JSON.parse(s.stored()!).nativeDetach,packet);
+    } else {assert.equal(s.auth.getSnapshot().status,'guest');assert.equal(JSON.parse(s.stored()!).session,undefined);assert.equal(JSON.parse(s.stored()!).nativeDetach,undefined);}
+  }
+});

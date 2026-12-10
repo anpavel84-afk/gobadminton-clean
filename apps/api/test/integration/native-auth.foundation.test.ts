@@ -411,6 +411,8 @@ run("native auth atomic handoff and refresh foundation",()=>{
   it("#522 native detach binds exact session/PKCE, one-use code and target generation, and native refresh cannot renew proof age",async()=>{
     const fixture=await detachActor(),grant=await proofFor(fixture),other=await login(fixture.actor);
     expect((await app.inject({method:"POST",url:"/v1/auth/native/reauth/detach",headers:{authorization:`Bearer ${other.accessToken}`,"idempotency-key":randomUUID()},payload:{transactionId:grant.tx.transactionId,proof:grant.proof.proof}})).statusCode).toBe(401);
+    const foreign=await detachActor();
+    expect((await app.inject({method:"POST",url:"/v1/auth/native/reauth/detach",headers:{authorization:`Bearer ${foreign.issued.accessToken}`,"idempotency-key":randomUUID()},payload:{transactionId:grant.tx.transactionId,proof:grant.proof.proof}})).statusCode).toBe(401);
     expect((await app.inject({method:"POST",url:"/v1/auth/native/reauth/exchange",headers:grant.headers,payload:grant.exchangeBody})).statusCode).toBe(401);
     await pool.query("UPDATE native_auth_transactions SET proof_verified_at=clock_timestamp()-interval '601 seconds',proof_expires_at=clock_timestamp()-interval '2 seconds' WHERE id_hash=$1",[native.hash(grant.tx.transactionId)]);
     const refreshed=await app.inject({method:"POST",url:"/v1/auth/native/refresh",payload:{clientId,refreshToken:fixture.issued.refreshToken}});expect(refreshed.statusCode).toBe(200);grant.headers.authorization=`Bearer ${refreshed.json().accessToken}`;
@@ -429,6 +431,21 @@ run("native auth atomic handoff and refresh foundation",()=>{
     expect((await pool.query("SELECT count(*)::int AS n FROM external_identities WHERE user_id=$1 AND provider_key='vk'",[fixture.actor.id])).rows[0].n).toBe(1);
     expect((await detach(grant,randomUUID())).statusCode).toBe(409);
     const forged={...grant,proof:{...grant.proof,proof:"z".repeat(43)}};expect((await detach(forged,key)).statusCode).toBe(409);
+  });
+  it("#522 native detach cleanup-expired unresolved proof is business refusal without losing login; valid proof survives outer expiry",async()=>{
+    const fixture=await detachActor(),grant=await proofFor(fixture),hash=native.hash(grant.tx.transactionId);
+    await pool.query("UPDATE native_auth_transactions SET expires_at=now()-interval '2 minutes',code_expires_at=now()-interval '2 minutes',proof_verified_at=now()-interval '602 seconds',proof_expires_at=now()-interval '3 seconds' WHERE id_hash=$1",[hash]);
+    expect((await pool.query("SELECT proof_consumed_at,retain_until FROM native_auth_transactions WHERE id_hash=$1",[hash])).rows[0]).toEqual({proof_consumed_at:null,retain_until:null});
+    // The real endpoint budget cleanup deletes the expired row BEFORE detach authorizes its proof.
+    const response=await detach(grant);expect((await pool.query("SELECT 1 FROM native_auth_transactions WHERE id_hash=$1",[hash])).rowCount).toBe(0);
+    expect(response.statusCode,response.body).toBe(409);expect(response.json()).toMatchObject({code:"REAUTH_PROOF_EXPIRED"});
+    expect((await app.inject({method:"POST",url:"/v1/auth/native/reauth/detach",headers:{authorization:`Bearer ${"z".repeat(43)}`,"idempotency-key":randomUUID()},payload:{transactionId:grant.tx.transactionId,proof:grant.proof.proof}})).statusCode).toBe(401);
+    expect((await app.inject({url:"/v1/me",headers:grant.headers})).json()).toMatchObject({id:fixture.actor.id,session:{id:fixture.issued.sessionId}});
+    expect((await pool.query("SELECT count(*)::int AS n FROM external_identities WHERE user_id=$1",[fixture.actor.id])).rows[0].n).toBe(2);
+    expect((await pool.query("SELECT count(*)::int AS n FROM idempotency_records WHERE actor_id=$1 AND operation='identity.provider.unlink'",[fixture.actor.id])).rows[0].n).toBe(0);
+    const valid=await proofFor(fixture);
+    await pool.query("UPDATE native_auth_transactions SET expires_at=now()-interval '2 minutes',code_expires_at=now()-interval '2 minutes' WHERE id_hash=$1",[native.hash(valid.tx.transactionId)]);
+    expect((await detach(valid)).statusCode).toBe(200); // GREATEST already keeps the still-valid proof.
   });
   it("#522 native detach concurrent last-method deletion leaves one usable method and only one consumed proof",async()=>{
     const fixture=await detachActor(false),a=await proofFor(fixture,"vk"),b=await proofFor(fixture,"yandex");

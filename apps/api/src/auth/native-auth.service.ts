@@ -167,7 +167,10 @@ export class NativeAuthService {
     return rows.rows[0]!;
   }
   private owned(row:Transaction|undefined,actor:NativeActor):Transaction {
-    if (!row || row.purpose!=="native_reauth" || row.user_id!==actor.userId || row.native_session_id!==actor.sessionId) throw unauthorized("REAUTH_SESSION_MISMATCH");
+    // An authenticated native principal can outlive expired/pruned management history.
+    // Missing proof history is not loss of that login; an existing foreign/session row still is unauthorized.
+    if (!row) throw conflict("REAUTH_PROOF_EXPIRED","Подтверждение истекло или больше недоступно");
+    if (row.purpose!=="native_reauth" || row.user_id!==actor.userId || row.native_session_id!==actor.sessionId) throw unauthorized("REAUTH_SESSION_MISMATCH");
     return row;
   }
   async createReauth(raw:unknown,request:FastifyRequest) {
