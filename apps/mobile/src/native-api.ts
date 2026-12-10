@@ -94,8 +94,12 @@ export function createNativeApi(fetcher: typeof fetch = fetch) {
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
       if (reauth && !response.ok) {
-        if (response.status===401) throw new NativeAuthError('authority');
         let code='';try {const row=await response.json();if(typeof row?.code==='string' && /^[A-Z_]{1,80}$/.test(row.code)) code=row.code;}catch { /* No private errors retained. */ }
+        if (response.status===401) {
+          // This exact exchange refusal expires the handoff, not the original native session.
+          if (method==='POST' && path==='/auth/native/reauth/exchange' && code==='INVALID_NATIVE_GRANT') throw new NativeReauthError('refused',code);
+          throw new NativeAuthError('authority');
+        }
         throw new NativeReauthError([400,403,404,409,422,429].includes(response.status) && code!=='COMMAND_IN_PROGRESS'?'refused':'network',code);
       }
       if (safety && !response.ok) {

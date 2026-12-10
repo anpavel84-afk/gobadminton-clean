@@ -3804,3 +3804,56 @@ test('#522 detach cleanup expiry preserves UNKNOWN session and exact packet; act
     } else {assert.equal(s.auth.getSnapshot().status,'guest');assert.equal(JSON.parse(s.stored()!).session,undefined);assert.equal(JSON.parse(s.stored()!).nativeDetach,undefined);}
   }
 });
+
+test('#522 handoff expiry: t71 exchange refusal preserves the original valid session and requires an explicit new attempt',async()=>{
+  let clock=now,state='';const s=setup(sessionEnvelope(),{now:()=>clock});await s.auth.hydrate();
+  const original=JSON.parse(s.stored()!).session;
+  const providerCompletedAt=now+10000,handoffExpiresAt=providerCompletedAt+60000,outerExpiresAt=now+600000;
+  s.setHandler(async(path,init)=>{
+    if(path==='/me/auth-methods')return ownMethods;
+    if(path==='/auth/native/reauth/transactions') {
+      state=JSON.parse(String(init.body)).state;
+      return {transactionId:token('t'),expiresAt:new Date(outerExpiresAt).toISOString(),browserStartUrl:`https://dev.gobadminton.ru/auth/native?transactionId=${token('t')}`};
+    }
+    if(path==='/auth/native/reauth/exchange') {
+      assert.equal(clock,now+71000);assert.ok(clock>handoffExpiresAt && clock<outerExpiresAt);
+      const headers=new Headers(init.headers);assert.equal(headers.get('Authorization'),`Bearer ${credentials.accessToken}`);
+      assert.equal(headers.get('Cookie'),null);assert.equal(headers.get('Origin'),null);assert.equal(init.credentials,'omit');
+      assert.equal(JSON.parse(String(init.body)).transactionId,token('t'));
+      return new Response(JSON.stringify({code:'INVALID_NATIVE_GRANT',detail:'response-private-marker'}),{status:401});
+    }
+    return path==='/me'?me:credentials;
+  });
+  await s.auth.loadAuthMethods();s.auth.chooseDetach('vk');assert.ok(await s.auth.beginDetach());
+  clock=providerCompletedAt; // Provider completion and the60-second code lifetime are simulated, without provider/DB calls.
+  clock=now+71000;const raw=`${NATIVE_REDIRECT}?code=${token('c')}&state=${state}`;
+  await Promise.all([s.auth.callback(raw),s.auth.callback(raw)]);
+  assert.equal(s.auth.getSnapshot().status,'authenticated');assert.equal(s.auth.getSnapshot().me?.id,me.id);
+  assert.equal(s.auth.getSnapshot().me?.session.id,me.session.id);assert.deepEqual(JSON.parse(s.stored()!).session,original);
+  assert.deepEqual(s.auth.getSnapshot().detach,{status:'error',provider:'vk',code:'INVALID_NATIVE_GRANT'});
+  assert.equal(JSON.parse(s.stored()!).nativeDetach,undefined);assert.equal(JSON.stringify(s.auth.getSnapshot()).includes('response-private-marker'),false);
+  await s.auth.callback(raw);await s.auth.confirmDetach();assert.equal(await s.auth.beginDetach(),null);
+  assert.equal(s.calls.filter(c=>c.path.endsWith('/reauth/exchange')).length,1);
+  assert.equal(s.calls.filter(c=>c.path.endsWith('/reauth/transactions')).length,1);
+  assert.equal(s.calls.filter(c=>c.path.endsWith('/reauth/detach')).length,0);
+  assert.deepEqual(JSON.parse(s.stored()!).session,original);
+});
+test('#522 handoff expiry: unknown malformed and genuine authority401 remain failclosed; other routes cannot claim the exception',async()=>{
+  const bodies=[{code:'REAUTH_SESSION_MISMATCH'},{code:'INVALID_NATIVE_TOKEN'},{code:'NATIVE_SESSION_REVOKED'},{code:'UNKNOWN_CODE'},{code:'INVALID_NATIVE_GRANT'.repeat(10)},{code:{value:'INVALID_NATIVE_GRANT'}},{detail:'response-private-marker'}];
+  for(const body of [...bodies,'not-json response-private-marker']) {
+    const reply=typeof body==='string'?body:JSON.stringify(body);
+    const s=await detachReady({exchange:Promise.resolve(new Response(reply,{status:401}))});await s.auth.callback(s.callback);
+    assert.equal(s.auth.getSnapshot().status,'guest');assert.equal(s.auth.getSnapshot().me,null);
+    assert.equal(JSON.parse(s.stored()!).session,undefined);assert.equal(JSON.parse(s.stored()!).nativeDetach,undefined);
+    assert.equal(s.calls.filter(c=>c.path.endsWith('/reauth/exchange')).length,1);assert.equal(s.calls.some(c=>c.path.endsWith('/reauth/detach')),false);
+    assert.equal(JSON.stringify(s.auth.getSnapshot()).includes('response-private-marker'),false);
+  }
+  const api=createNativeApi(async()=>new Response(JSON.stringify({code:'INVALID_NATIVE_GRANT'}),{status:401}));
+  const requests=[
+    ()=>api.reauthTransaction(credentials.accessToken,{clientId:NATIVE_CLIENT_ID,redirectUri:NATIVE_REDIRECT,codeChallenge:token('v'),codeChallengeMethod:'S256',state:token('s'),operation:'oauth_detach',provider:'vk'}),
+    ()=>api.detachAuthMethod(credentials.accessToken,{transactionId:token('t'),proof:token('p')},token('k')),
+    ()=>api.cancelReauth(credentials.accessToken,token('t')),
+    ()=>api.me(credentials.accessToken),
+  ];
+  for(const request of requests)await assert.rejects(request,error=>error instanceof NativeAuthError && error.kind==='authority');
+});
