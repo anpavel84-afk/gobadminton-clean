@@ -1,3 +1,11 @@
+## #522 · native102 public game/profile links · SOURCE ONLY / PARTIAL · 2026-12-10
+
+Android source `versionCode: 102` adds the independently reviewed public game/profile HTTPS-link slice to accepted DEV101, with callback-first routing and durable explicit entry/city ownership.
+
+Public-link source `bbc89f50e522312e1427b7550e4c762108b2f8fa` passed addressed independent source QA; this metadata checkpoint changes no public-link behavior, HTTPS filters, dependencies or iOS build number.
+
+Product CI/DEV102, APK102, OS link verification and fresh first-launch device behavior remain NOT_TESTED here. Email change/remove, full native parity and iOS signing/binary/device gates remain mandatory; historical checkpoints/FAILs below retain their original scope.
+
 ## #522 · native101 email ADD + approved web composition · SOURCE ONLY / PARTIAL
 
 Android source `versionCode: 101` объединяет явное подключение email к текущему аккаунту и четыре согласованных исправления native-композиции: общий bounded190dp map CTA в Games/Players, intrinsic guest Radar CTA, однострочный компактный адрес с полным accessibility-текстом и ростом карточки, expanded venue с12dp внутри safe area, photo/fallback X, outlined contacts и sticky create pill. Действующие activation/gesture/URL/credit/command guards сохранены.

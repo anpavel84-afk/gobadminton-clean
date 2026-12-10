@@ -1,3 +1,11 @@
+## #522 · native102 public links checkpoint · SOURCE ONLY / PARTIAL · 2026-12-10
+
+Current source counter102 combines accepted DEV101 with the bounded public game/profile HTTPS-link source slice; auth callbacks keep precedence and links never dispatch an automatic business action.
+
+Addressed public source `bbc89f50e522312e1427b7550e4c762108b2f8fa` has independent source QA PASS. The counter/owning fixtures do not alter the three approved Android filters, iOS configuration, dependencies or public-link feature bytes.
+
+CI/DEV102, APK102, generated-manifest/OS verification and fresh first-launch device acceptance are not claimed. Email change/remove and full native parity remain mandatory; iOS AASA/signing/binary/device gates and all historical checkpoints/FAILs remain in their own context.
+
 ## Public game/profile HTTPS links — SOURCE_ONLY / PARTIAL
 
 A bounded source slice admits only exact bare DEV HTTPS game/player detail links. Existing verified auth callbacks remain first; no URL can log in, change account or dispatch a business action. One typed public target is stored outside credentials, retained through the existing introduction/manual city, and durably consumed or cancelled before navigation. An ordinary icon remount with a pending goal after onboarding requires explicit resume; it cannot silently resume after auth ownership changes. Storage failures require explicit retry; auth ownership/revision and newer targets fence stale awaits. A crash after the durable tombstone and before navigation may lose that intent: routing is at most once, not atomic with the OS.

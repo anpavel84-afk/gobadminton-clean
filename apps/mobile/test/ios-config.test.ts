@@ -22,8 +22,18 @@ test('iOS config leaves the DEV Android block exactly unchanged', () => {
       autoVerify: true,
       data: [{ scheme: 'https', host: 'dev.gobadminton.ru', path: '/auth/native/callback' }],
       category: ['BROWSABLE', 'DEFAULT'],
+    }, {
+      action: 'VIEW',
+      autoVerify: true,
+      data: [{ scheme: 'https', host: 'dev.gobadminton.ru', pathPrefix: '/games/' }],
+      category: ['BROWSABLE', 'DEFAULT'],
+    }, {
+      action: 'VIEW',
+      autoVerify: true,
+      data: [{ scheme: 'https', host: 'dev.gobadminton.ru', pathPrefix: '/players/' }],
+      category: ['BROWSABLE', 'DEFAULT'],
     }],
-    versionCode: 101,
+    versionCode: 102,
   });
 });
 
