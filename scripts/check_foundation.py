@@ -432,6 +432,17 @@ def email_link_transport(document, route, method, operation, headers):
             or operation.get("x-email-link-transports") != metadata
             or headers.get("origin", {}).get("required") is not False):
         return False
+    terminal = operation.get("x-email-link-terminal-receipt")
+    if oid == "verifyEmailLink":
+        expected_terminal = {'schema': {'$ref': '#/components/schemas/NativeEmailTerminalReceipt'}, 'codes': {'EMAIL_CODE_INVALID_OR_EXPIRED': 422, 'EMAIL_RATE_LIMITED': 429, 'EMAIL_ALREADY_LINKED': 409, 'EMAIL_METHOD_ALREADY_LINKED': 409}, 'binding': ['operation', 'command', 'outcome', 'actorId', 'sessionId', 'key', 'challengeId', 'generation'], 'source': 'completed-idempotency-receipt-only'}
+        expected_schema = {'type': 'object', 'additionalProperties': False, 'properties': {'operation': {'type': 'string', 'const': 'email_link'}, 'command': {'type': 'string', 'const': 'verify'}, 'outcome': {'type': 'string', 'const': 'refused'}, 'actorId': {'type': 'string', 'pattern': '^[A-Za-z0-9_-]{1,128}$'}, 'sessionId': {'type': 'string', 'pattern': '^[A-Za-z0-9_-]{1,128}$'}, 'key': {'type': 'string', 'pattern': '^[A-Za-z0-9_-]{16,128}$'}, 'challengeId': {'type': 'string', 'format': 'uuid'}, 'generation': {'type': 'integer', 'minimum': 1, 'maximum': 2147483647}, 'recovery': {'type': 'string', 'enum': ['code', 'restart']}}, 'required': ['operation', 'command', 'outcome', 'actorId', 'sessionId', 'key', 'challengeId', 'generation', 'recovery']}
+        if terminal != expected_terminal or document.get("components", {}).get("schemas", {}).get("NativeEmailTerminalReceipt") != expected_schema:
+            return False
+        response_schema = {"allOf": [{"$ref": "#/components/schemas/Problem"}, {"type": "object", "properties": {"nativeEmailReceipt": {"$ref": "#/components/schemas/NativeEmailTerminalReceipt"}}}]}
+        if any(operation.get("responses", {}).get(status, {}).get("content", {}).get("application/problem+json", {}).get("schema") != response_schema for status in ["409", "422", "429"]):
+            return False
+    elif terminal is not None:
+        return False
     if not write:
         return "requestBody" not in operation and "idempotency-key" not in headers
     if (operation.get("x-auth-challenge-protocol") != "bound-single-use-v1"

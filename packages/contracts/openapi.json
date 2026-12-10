@@ -8281,14 +8281,45 @@
             "$ref": "#/components/responses/Problem"
           },
           "409": {
-            "$ref": "#/components/responses/Problem"
+            "description": "Problem details with safe code and requestId; no internals/PII",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
           },
           "422": {
             "description": "Invalid email/code/returnPath",
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Problem"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -8305,7 +8336,19 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Problem"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "nativeEmailReceipt": {
+                          "$ref": "#/components/schemas/NativeEmailTerminalReceipt"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -8425,6 +8468,28 @@
               "$ref": "#/components/schemas/NativeEmailVerifyRequest"
             }
           }
+        },
+        "x-email-link-terminal-receipt": {
+          "schema": {
+            "$ref": "#/components/schemas/NativeEmailTerminalReceipt"
+          },
+          "codes": {
+            "EMAIL_CODE_INVALID_OR_EXPIRED": 422,
+            "EMAIL_RATE_LIMITED": 429,
+            "EMAIL_ALREADY_LINKED": 409,
+            "EMAIL_METHOD_ALREADY_LINKED": 409
+          },
+          "binding": [
+            "operation",
+            "command",
+            "outcome",
+            "actorId",
+            "sessionId",
+            "key",
+            "challengeId",
+            "generation"
+          ],
+          "source": "completed-idempotency-receipt-only"
         }
       }
     },
@@ -46539,6 +46604,63 @@
           "challengeId",
           "generation",
           "status"
+        ]
+      },
+      "NativeEmailTerminalReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operation": {
+            "type": "string",
+            "const": "email_link"
+          },
+          "command": {
+            "type": "string",
+            "const": "verify"
+          },
+          "outcome": {
+            "type": "string",
+            "const": "refused"
+          },
+          "actorId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "sessionId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "key": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{16,128}$"
+          },
+          "challengeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "recovery": {
+            "type": "string",
+            "enum": [
+              "code",
+              "restart"
+            ]
+          }
+        },
+        "required": [
+          "operation",
+          "command",
+          "outcome",
+          "actorId",
+          "sessionId",
+          "key",
+          "challengeId",
+          "generation",
+          "recovery"
         ]
       }
     }

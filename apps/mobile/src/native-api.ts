@@ -78,7 +78,7 @@ import type { InboxFilter, MessageResource, MessageAction, MessageBody } from '.
 import { PlayersError, parsePlayer, parsePlayerPage, playerQuery } from './players.ts';
 import type { PlayerFilters } from './players.ts';
 import { ParticipationError, parseCursorPage, parseAuthenticatedGame, parseManagedGame, parseParticipation } from './participation.ts';
-import { NATIVE_CLIENT_ID, NATIVE_ORIGIN, NativeAuthError, NativeReauthError, parseMethods } from './native-auth-protocol.ts';
+import { NATIVE_CLIENT_ID, NATIVE_ORIGIN, NativeAuthError, NativeReauthError, NativeEmailTerminalError, parseNativeEmailTerminalReceipt, parseMethods } from './native-auth-protocol.ts';
 import type { NativeExchangeRequest, NativeTransactionRequest, NativeReauthTransactionRequest, NativeReauthExchangeRequest, NativeDetachRequest, NativeAttachTransactionRequest, NativeAttachExchangeRequest, NativeAttachRequest } from '@gobadminton/contracts/native-auth';
 
 export function createNativeApi(fetcher: typeof fetch = fetch) {
@@ -94,12 +94,16 @@ export function createNativeApi(fetcher: typeof fetch = fetch) {
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
       if (reauth && !response.ok) {
-        let code='';try {const row=await response.json();if(typeof row?.code==='string' && /^[A-Z_]{1,80}$/.test(row.code)) code=row.code;}catch { /* No private errors retained. */ }
+        let code='',terminal;
+        try {const row=await response.json();if(typeof row?.code==='string' && /^[A-Z_]{1,80}$/.test(row.code)) code=row.code;
+          if(emailLink && method==='POST' && /^\/me\/auth-methods\/email\/link\/challenges\/[0-9a-f-]{36}\/verify$/i.test(path)) terminal=parseNativeEmailTerminalReceipt(row?.nativeEmailReceipt,code,response.status);
+        }catch { /* No private errors retained. */ }
         if (response.status===401) {
           // This exact exchange refusal expires the handoff, not the original native session.
           if (method==='POST' && (path==='/auth/native/reauth/exchange' || path==='/auth/native/attach/exchange') && code==='INVALID_NATIVE_GRANT') throw new NativeReauthError('refused',code);
           throw new NativeAuthError('authority');
         }
+        if(terminal)throw new NativeEmailTerminalError(code,response.status,terminal);
         throw new NativeReauthError([400,403,404,409,422,429].includes(response.status) && code!=='COMMAND_IN_PROGRESS'?'refused':'network',code);
       }
       if (safety && !response.ok) {

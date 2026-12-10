@@ -31,3 +31,5 @@ export type NativeEmailIssueRequest = {email:string};
 export type NativeEmailResendRequest = {expectedGeneration:number};
 export type NativeEmailVerifyRequest = {expectedGeneration:number;code:string};
 export type NativeEmailReceipt = {operation:'email_link';challengeId:string;generation:number;status:'linked'};
+/** Only a committed native verify refusal, never a preflight/business error by itself. */
+export type NativeEmailTerminalReceipt = {operation:'email_link';command:'verify';outcome:'refused';actorId:string;sessionId:string;key:string;challengeId:string;generation:number;recovery:'code'|'restart'};

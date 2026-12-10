@@ -37,13 +37,13 @@ import type { NativeMe, NativeReauthProof, NativeAttachProof, NativeEmailChallen
 import type { NativeApi } from './native-api.ts';
 import { NATIVE_CLIENT_ID, NATIVE_REDIRECT, SECURE_AUTH_KEY, NativeAuthError, canonicalReturnPath,
   parseCallback, parseCredentials, parseNativeMe, parseOwnAuthMethods, parsePublicRoleLocalGoal, parseSecureEnvelope, parseSessions,
-  parseTransaction, publicRoleGoalPath, NativeReauthError, parseReauthProof, parseDetachReceipt, parseAttachProof, parseAttachReceipt, parseNativeEmailChallenge, parseNativeEmailReceipt } from './native-auth-protocol.ts';
+  parseTransaction, publicRoleGoalPath, NativeReauthError, parseReauthProof, parseDetachReceipt, parseAttachProof, parseAttachReceipt, parseNativeEmailChallenge, parseNativeEmailReceipt, parseNativeEmailTerminalReceipt, NativeEmailTerminalError } from './native-auth-protocol.ts';
 import type { PendingLogin, PublicRoleLocalGoal, SecureEnvelope, SecureSession, NativeSessionRow, OwnAuthMethod, NativeDetachPacket, NativeAttachPacket, NativeEmailCommand } from './native-auth-protocol.ts';
 
 type DetachStatus = 'idle'|'confirm'|'browser'|'ready'|'sending'|'unknown'|'error'|'done';
 type DetachIntent = { generation:string;epoch:number;actorId:string;sessionId:string;provider:'vk'|'yandex';transactionId?:string;pending?:PendingLogin;proof?:NativeReauthProof;packet?:NativeDetachPacket;dispatched?:boolean };
 type AttachIntent = { generation:string;epoch:number;actorId:string;sessionId:string;provider:'vk'|'yandex';transactionId?:string;pending?:PendingLogin;proof?:NativeAttachProof;packet?:NativeAttachPacket;dispatched?:boolean };
-type EmailLinkIntent = {epoch:number;actorId:string;sessionId:string;challenge?:NativeEmailChallenge;command?:NativeEmailCommand;dispatched?:boolean};
+type EmailLinkIntent = {epoch:number;actorId:string;sessionId:string;challenge?:NativeEmailChallenge;retryTarget?:Pick<NativeEmailChallenge,'challengeId'|'generation'>;command?:NativeEmailCommand;dispatched?:boolean};
 export type AuthSnapshot = {
   status: 'hydrating' | 'guest' | 'signing-in' | 'authenticated' | 'unverifiable';
   me: NativeMe | null; sessions: NativeSessionRow[]; returnPath: string | null;
@@ -1309,11 +1309,11 @@ export class AuthCoordinator {
     if(!intent || !this.emailLinkCurrent(intent) || !this.authMethodsView || !this.writable || ['sending','idle','done'].includes(this.snapshot.emailLink.status)) return;
     const wasUnknown=this.snapshot.emailLink.status==='unknown';
     if(intent.command && (intent.command.operation!==operation || !wasUnknown)) return;
-    if(!intent.command && (operation==='issue'?this.snapshot.emailLink.status!=='address':!intent.challenge)) return;
+    if(!intent.command && (operation==='issue'?this.snapshot.emailLink.status!=='address':!(intent.challenge??intent.retryTarget))) return;
     if(operation==='issue' && (!value?.trim() || value.trim().length>254)) {this.show({emailLink:{...this.snapshot.emailLink,code:'EMAIL_REQUEST_INVALID'}});return;}
     if(operation==='verify' && !/^\d{8}$/.test(value??'')) {this.show({emailLink:{...this.snapshot.emailLink,code:'EMAIL_CODE_FORMAT'}});return;}
     const command=intent.command??{actorId:intent.actorId,sessionId:intent.sessionId,key:this.deps.random(),operation,
-      ...(operation==='issue'?{}:{challengeId:intent.challenge!.challengeId,expectedGeneration:intent.challenge!.generation})};
+      ...(operation==='issue'?{}:{challengeId:(intent.challenge??intent.retryTarget)!.challengeId,expectedGeneration:(intent.challenge??intent.retryTarget)!.generation})};
     intent.command=command;
     const view=this.emailLinkView,attempt=++this.emailLinkDispatch;
     const current=()=>this.emailLinkCurrent(intent) && this.authMethodsView && view===this.emailLinkView && attempt===this.emailLinkDispatch;
@@ -1341,11 +1341,14 @@ export class AuthCoordinator {
     } catch(error) {
       if(!current())return;
       if(error instanceof NativeAuthError && error.kind==='authority') {await this.fail(intent.epoch,error);return;}
-      if(!wasUnknown && error instanceof NativeReauthError && error.kind==='refused') {
+      const terminal=error instanceof NativeEmailTerminalError ? parseNativeEmailTerminalReceipt(error.receipt,error.code,error.status,command) : undefined;
+      if((!wasUnknown || terminal) && error instanceof NativeReauthError && error.kind==='refused') {
         const cleared={...this.envelope!};delete cleared.nativeEmailLink;
         try {await this.persist(cleared,intent.epoch);if(!current())return;this.envelope=cleared;}catch {this.show({emailLink:{status:'unknown',challenge:intent.challenge??null,command:operation,code:''}});return;}
         intent.command=undefined;intent.dispatched=false;
-        this.show({emailLink:{status:intent.challenge?'code':'address',challenge:intent.challenge??null,command:null,code:error.code}});
+        intent.retryTarget=terminal?.recovery==='code'?{challengeId:command.challengeId!,generation:command.expectedGeneration!}:undefined;
+        if(terminal?.recovery==='restart')intent.challenge=undefined;
+        this.show({emailLink:{status:(intent.challenge??intent.retryTarget)?'code':'address',challenge:intent.challenge??null,command:null,code:error.code}});
       } else if(intent.dispatched || wasUnknown) {
         this.show({emailLink:{status:'unknown',challenge:intent.challenge??null,command:operation,code:error instanceof NativeReauthError?error.code:''}});
       } else {
@@ -1358,7 +1361,7 @@ export class AuthCoordinator {
   resendEmailLink = () => this.runEmailLink('resend');
   verifyEmailLink = (code:string) => this.runEmailLink('verify',code);
   refreshEmailLink = async () => {
-    const intent=this.emailLinkIntent,id=intent?.challenge?.challengeId??intent?.command?.challengeId,view=this.emailLinkView;
+    const intent=this.emailLinkIntent,id=intent?.challenge?.challengeId??intent?.retryTarget?.challengeId??intent?.command?.challengeId,view=this.emailLinkView;
     if(!intent || !id || !this.emailLinkCurrent(intent) || !this.authMethodsView)return;
     try {
       const access=await this.token(intent.epoch);if(!this.emailLinkCurrent(intent)||view!==this.emailLinkView||!this.authMethodsView)return;

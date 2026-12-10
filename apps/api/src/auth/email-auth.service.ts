@@ -471,6 +471,14 @@ export class EmailAuthService {
                     outcome=error?this.nativeRefusal(error):{statusCode:200,body:{challengeId:row!.id,generation:row!.generation,operation:"email_link",status:"linked"}};
                 }
             }
+            if (operation==="verify" && outcome.statusCode>=400) {
+                // Only an outcome committed with this reservation may settle UNKNOWN.
+                // Preflight/binding/generation/key/recency failures throw before this point.
+                const recovery=outcome.body.code==="EMAIL_CODE_INVALID_OR_EXPIRED" && ["queued","sent"].includes(row!.state)
+                    && row!.expires_at.getTime()>Date.now() && row!.verify_attempts<4 ? "code" : "restart";
+                outcome.body={...outcome.body,nativeEmailReceipt:{operation:"email_link",command:"verify",outcome:"refused",
+                    actorId:ctx.actor.userId,sessionId:ctx.actor.sessionId,key,challengeId:row!.id,generation:row!.generation,recovery}};
+            }
             await this.idempotency.complete(client,{...input,...outcome});
             return outcome;
         });

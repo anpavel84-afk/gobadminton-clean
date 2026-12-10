@@ -70,6 +70,19 @@ class EmailProofContractPolicy(unittest.TestCase):
             op["parameters"] = [p for p in op["parameters"] if p.get("name") != "Origin"]
             self.assertTrue(any("business mutation needs required Idempotency-Key" in error for error in contract_errors(candidate)[0]))
 
+    def test_committed_native_terminal_receipt_marker_cannot_be_borrowed_or_weakened(self):
+        original = json.loads((Path(__file__).resolve().parent.parent / "packages/contracts/openapi.json").read_text())
+        route = "/me/auth-methods/email/link/challenges/{challengeId}/verify"
+        for change in ("missing_marker", "body_schema", "optional_owner", "response_schema", "borrowed_marker"):
+            with self.subTest(change=change):
+                doc=copy.deepcopy(original); op=doc["paths"][route]["post"]
+                if change=="missing_marker": del op["x-email-link-terminal-receipt"]
+                elif change=="body_schema": doc["components"]["schemas"]["NativeEmailTerminalReceipt"]["additionalProperties"]=True
+                elif change=="optional_owner": doc["components"]["schemas"]["NativeEmailTerminalReceipt"]["required"].remove("sessionId")
+                elif change=="response_schema": op["responses"]["422"]["content"]["application/problem+json"]["schema"]={"type":"object"}
+                else: doc["paths"]["/me/auth-methods/email/link/challenges"]["post"]["x-email-link-terminal-receipt"]=op["x-email-link-terminal-receipt"]
+                self.assertTrue(any("invalid closed email link transport" in error for error in contract_errors(doc)[0]))
+
 
 if __name__ == "__main__":
     unittest.main()
