@@ -4,7 +4,8 @@ import { usePreferences } from '../src/state.tsx';
 import { useAuth } from '../src/auth.tsx';
 import { nativeAuth } from '../src/auth-runtime.ts';
 import { entryRoute, hydratedEntryRoute } from '../src/entry.ts';
-import { getPublicLink, retirePublicLink, subscribePublicLinks } from '../src/public-links.ts';
+import type { PublicGoal } from '../src/public-links.ts';
+import { getPublicLink, publicLinkMatchesOwnership, retirePublicLink, subscribePublicLinks } from '../src/public-links.ts';
 import { BrandLockup, Label, Loading, Page, TextButton } from '../src/components/ui.tsx';
 export default function Entry() {
   const prefs = usePreferences();
@@ -14,13 +15,17 @@ export default function Entry() {
   const owner = nativeAuth.getPublicEntryOwnership();
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{ route?: string; revision?: string; error?: boolean; blocked?: boolean; resume?: boolean }>({});
+  const ownedGoal = useRef<PublicGoal | null>(null);
   const publicFence = useRef<{ id: string; revision: string } | null>(null);
   const navigation = useRef<{ id: string; route: string; revision: string } | null>(null);
   // Preserve the live auth origin through the existing root-host claim await.
   const intent = useRef<{ identity: string; path: string | null } | null>(null);
   const identity = JSON.stringify([auth.status, auth.me?.id, auth.me?.session.id]);
   if (intent.current?.identity !== identity) intent.current = { identity, path: nativeAuth.getActiveEntryReturnPath() };
-  const goal = incoming?.goal ?? (preferences.publicGoal?.status === 'pending' ? preferences.publicGoal : null);
+  const offered = incoming?.goal ?? (preferences.publicGoal?.status === 'pending' ? preferences.publicGoal : null);
+  if (offered) ownedGoal.current = offered;
+  // Optimistic consumed publication must not retire the component-owned transaction before acknowledgement.
+  const goal = offered ?? ownedGoal.current;
   useEffect(() => {
     if (!hydrated || !owner.ready) return;
     if (navigation.current && navigation.current.revision === owner.revision && (!incoming || incoming.goal.id === navigation.current.id)) return;
@@ -33,7 +38,7 @@ export default function Entry() {
     setResult({});
     void (async () => {
       const savedRevision = prefs.publicGoalRevision(goal.id);
-      if (incoming?.blocked || owner.owned || publicFence.current?.revision !== owner.revision || savedRevision !== null && savedRevision !== owner.revision) {
+      if (incoming && !publicLinkMatchesOwnership(incoming, owner) || owner.owned || publicFence.current?.revision !== owner.revision || savedRevision !== null && savedRevision !== owner.revision) {
         if (preferences.publicGoal && preferences.publicGoal.status !== 'cancelled' && !await prefs.cancelPublicGoal(preferences.publicGoal.id)) { if (same()) setResult({ error: true }); return; }
         if (same()) setResult({ blocked: true }); return;
       }

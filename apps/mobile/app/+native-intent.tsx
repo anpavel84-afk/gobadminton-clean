@@ -17,7 +17,7 @@ export async function redirectSystemPath({ path }: { path: string; initial: bool
   const detail = classifyPublicLink(path);
   if (detail.kind === 'target') {
     const owner = nativeAuth.getPublicEntryOwnership();
-    stagePublicLink(detail.path, owner.owned, owner.revision);
+    stagePublicLink(detail.path, owner.owned, owner.revision, owner.ready, owner.epoch);
     return '/';
   }
   if (detail.kind === 'invalid') {

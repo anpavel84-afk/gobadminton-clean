@@ -1,3 +1,4 @@
+import { publicLinkMatchesOwnership } from '../src/public-links.ts';
 import { RadarCoordinator } from '../src/radar-coordinator.ts';
 import { PlayInterestCoordinator } from '../src/play-interest-coordinator.ts';
 import { PlayInterestError, type PlayInterestPacket } from '../src/play-interests.ts';
@@ -4015,7 +4016,7 @@ test('public entry ownership projection fences beginLogin hydrate/logout window 
   assert.equal(s.auth.getPublicEntryOwnership().owned, true);
   const stored = s.stored(), calls = s.calls.length;
   const projection = s.auth.getPublicEntryOwnership();
-  assert.deepEqual(Object.keys(projection).sort(), ['owned', 'ready', 'revision', 'route']);
+  assert.deepEqual(Object.keys(projection).sort(), ['epoch', 'owned', 'ready', 'revision', 'route']);
   assert.equal(s.stored(), stored); assert.equal(s.calls.length, calls);
   await s.auth.cancelLogin(); assert.notEqual(s.auth.getPublicEntryOwnership().revision, projection.revision);
   const callbackOwner = setup(envelope), gate = deferred<unknown>();
@@ -4037,4 +4038,16 @@ test('public entry ownership includes real attach detach and email UNKNOWN; proj
     assert.equal(s.stored(), stored); assert.equal(s.calls.length, calls);
     assert.equal(s.auth.getSnapshot().status, 'authenticated');
   }
+});
+
+test('public entry real cold auth epoch permits normal guest/session hydration but fences completed login transitions', async () => {
+  for (const initial of [null, sessionEnvelope()]) {
+    const s = setup(initial), before = s.auth.getPublicEntryOwnership(); assert.equal(before.ready, false);
+    const link = { goal: { version: 1 as const, id: 'cold', path: '/games/cold' as const, status: 'pending' as const }, blocked: before.owned, authReady: before.ready, authEpoch: before.epoch, authRevision: before.revision };
+    await s.auth.hydrate(); const after = s.auth.getPublicEntryOwnership(); assert.equal(after.ready, true); assert.equal(after.epoch, before.epoch); assert.notEqual(after.revision, before.revision);
+    assert.equal(publicLinkMatchesOwnership(link, after), true);
+  }
+  const s = setup(), before = s.auth.getPublicEntryOwnership();
+  const link = { goal: { version: 1 as const, id: 'before-transition', path: '/games/cold' as const, status: 'pending' as const }, blocked: false, authReady: false, authEpoch: before.epoch, authRevision: before.revision };
+  await s.auth.beginLogin('/games/explicit'); await s.auth.cancelLogin(); const after = s.auth.getPublicEntryOwnership(); assert.notEqual(after.epoch, before.epoch); assert.equal(publicLinkMatchesOwnership(link, after), false);
 });

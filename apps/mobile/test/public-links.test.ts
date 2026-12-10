@@ -54,11 +54,13 @@ function children(node: unknown): Element[] {
 }
 function button(tree: Element, title: string) { const found = children(tree).find(n => n.props.title === title); assert.ok(found, title); return found.props.onPress as () => Promise<void> | void; }
 function resetInbox() { const incoming = links.getPublicLink(); if (incoming) links.retirePublicLink(incoming.goal.id); }
+let admissionOwner: () => links.PublicEntryOwnership = () => ({ ready: true, owned: false, revision: 'guest-1', route: '/profile', epoch: 0 });
 function fixture(raw: string | null = null, initialReadFailure = false) {
   resetInbox(); let stored = raw, readFailure = initialReadFailure, writeFailure = false;
   let writeGate: Promise<void> | null = null; let gatedStatus: string | null = null, failedStatus: string | null = null;
   const writes: string[] = [], routes: string[] = [];
-  let authority = { ready: true, owned: false, revision: 'guest-1', route: '/profile' };
+  let authority = { ready: true, owned: false, revision: 'guest-1', route: '/profile', epoch: 0 };
+  admissionOwner = () => authority;
   let livePath: string | null = null;
   let authState: { status: string; me: { id: string; session: { id: string } } | null; returnPath: string | null } = { status: 'guest', me: null, returnPath: null };
   const nativeAuth = { getPublicEntryOwnership: () => authority, getActiveEntryReturnPath: () => livePath };
@@ -98,10 +100,10 @@ function fixture(raw: string | null = null, initialReadFailure = false) {
   const receive = (path: string) => (receiveModule.redirectSystemPath as (arg: unknown) => Promise<string>)({ path, initial: false });
   return { receive, authenticated: () => { authState = { status: 'authenticated', me: { id: 'actor-a', session: { id: 'session-a' } }, returnPath: null }; }, mountEntry, mountCity, mountStory, prefs: () => (prefs = renderProvider()), stored: () => stored, writes, routes,
     readFail: (value: boolean) => { readFailure = value; }, writeFail: (value: boolean) => { writeFailure = value; },
-    gate: (value: Promise<void> | null, status: string | null = null) => { writeGate = value; gatedStatus = status; }, failStatus: (value: string | null) => { failedStatus = value; }, owner: (value: typeof authority) => { authority = value; }, live: (path: string | null) => { livePath = path; } };
+    gate: (value: Promise<void> | null, status: string | null = null) => { writeGate = value; gatedStatus = status; }, failStatus: (value: string | null) => { failedStatus = value; }, owner: (value: Omit<typeof authority, 'epoch'> & { epoch?: number }) => { authority = { ...value, epoch: value.epoch ?? authority.epoch }; }, live: (path: string | null) => { livePath = path; } };
 }
 const completed = JSON.stringify({ storyCompleted: true, cityId: 'city-a' });
-const admit = (path: links.PublicPath) => { links.stagePublicLink(path, false); return links.getPublicLink()!.goal; };
+const admit = (path: links.PublicPath) => { const owner = admissionOwner(); links.stagePublicLink(path, owner.owned, owner.revision, owner.ready, owner.epoch); return links.getPublicLink()!.goal; };
 
 test('closed raw public classifier rejects normalization/action/authority tricks and reserved detail routes', () => {
   for (const path of ['/games/game_A-1', '/players/peer_2', '/games/' + 'a'.repeat(128)]) assert.deepEqual(links.classifyPublicLink('https://dev.gobadminton.ru' + path), { kind: 'target', path });
@@ -111,7 +113,7 @@ test('closed raw public classifier rejects normalization/action/authority tricks
 });
 test('actual native intent keeps callback first and list/map/messages/internal owners; invalid external never raw-falls-through', async () => {
   resetInbox(); const calls: string[] = [];
-  const nativeAuth = { callback: async (path: string) => { calls.push(path); return '/games/from-auth'; }, getSnapshot: () => ({ returnPath: null }), getPublicEntryOwnership: () => ({ owned: false }) };
+  const nativeAuth = { callback: async (path: string) => { calls.push(path); return '/games/from-auth'; }, getSnapshot: () => ({ returnPath: null }), getPublicEntryOwnership: () => ({ ready: true, owned: false, revision: 'guest-1', route: '/profile', epoch: 0 }) };
   const protocol = await import('../src/native-auth-protocol.ts');
   const mod = component('../app/+native-intent.tsx', { '../src/maps.ts': { publicGamesIntent }, '../src/auth-runtime.ts': { nativeAuth }, '../src/native-auth-protocol.ts': protocol, '../src/public-links.ts': links });
   const dispatch = mod.redirectSystemPath as (arg: { path: string; initial: boolean }) => Promise<string>;
@@ -133,7 +135,7 @@ test('actual preferences Entry Story and City retain cold goal through intro Red
   const restart = fixture(f.stored()); const ordinary = restart.mountEntry(); ordinary(); await tick(); assert.equal(ordinary().props.href, '/games');
 });
 test('warm completed Entry consumes durably, duplicate staged URL singleflights and later icon cannot resurrect', async () => {
-  const f = fixture(completed); const goal = admit('/players/peer-a'); links.stagePublicLink(goal.path, false); assert.equal(links.getPublicLink()?.goal.id, goal.id);
+  const f = fixture(completed); const goal = admit('/players/peer-a'); admit(goal.path); assert.equal(links.getPublicLink()?.goal.id, goal.id);
   const render = f.mountEntry(); render(); await tick(); render(); await tick(); assert.equal(render().props.href, goal.path);
   assert.equal(f.writes.filter(raw => JSON.parse(raw).publicGoal?.status === 'consumed').length, 1);
   assert.equal(f.prefs().preferences.cityId, 'city-a'); const icon = f.mountEntry(); assert.equal(icon().props.href, '/games');
@@ -213,4 +215,34 @@ test('one explicit native-intent reopen after auth finishes gets a fresh goal; b
   const old = links.getPublicLink()!.goal.id; assert.equal(JSON.parse(f.stored()!).publicGoal.status, 'cancelled');
   assert.equal(await f.receive('https://dev.gobadminton.ru/games/reopen'), '/'); assert.notEqual(links.getPublicLink()!.goal.id, old);
   const reopened = f.mountEntry(); reopened(); await tick(); reopened(); await tick(); assert.equal(reopened().props.href, '/story'); assert.equal(f.prefs().preferences.publicGoal?.status, 'pending');
+});
+
+test('QA01 ready incoming capture rejects account transition before first Entry mount and accepts explicit fresh reopen', async () => {
+  const f = fixture(completed); await tick(); await f.receive('https://dev.gobadminton.ru/games/old-actor-target');
+  f.owner({ ready: true, owned: false, revision: 'new-account-before-mount', route: '/profile', epoch: 1 });
+  const render = f.mountEntry(); render(); await tick(); render(); await tick(); assert.equal(render().props.href, undefined); assert.equal(f.writes.length, 0);
+  const old = links.getPublicLink()!.goal.id; await f.receive('https://dev.gobadminton.ru/games/old-actor-target'); assert.notEqual(links.getPublicLink()!.goal.id, old);
+  const fresh = f.mountEntry(); fresh(); await tick(); fresh(); await tick(); assert.equal(fresh().props.href, '/games/old-actor-target');
+});
+test('QA01 cold snapshot hydration advances revision without epoch change; intervening completed auth epoch is refused', async () => {
+  for (const changedEpoch of [false, true]) {
+    const f = fixture(completed); f.owner({ ready: false, owned: false, revision: 'initial-hydrating', route: '/profile', epoch: 0 });
+    await f.receive('https://dev.gobadminton.ru/players/cold-target');
+    f.owner({ ready: true, owned: false, revision: 'hydration-complete', route: '/profile', epoch: changedEpoch ? 1 : 0 });
+    const render = f.mountEntry(); render(); await tick(); render(); await tick();
+    assert.equal(render().props.href, changedEpoch ? undefined : '/players/cold-target');
+    if (changedEpoch) assert.equal(f.writes.length, 0);
+  }
+});
+test('QA02 restored consume retains exact goal through actual pending-write rerenders; failure remains explicitly retryable', async () => {
+  const goal = { version: 1, id: 'restored-deferred', path: '/games/restored-target', status: 'pending' };
+  for (const failed of [false, true]) {
+    const f = fixture(JSON.stringify({ storyCompleted: true, cityId: 'city-a', publicGoal: goal })); const render = f.mountEntry(); render(); await tick(); render(); await tick();
+    const gate = deferred<void>(); f.gate(gate.promise, 'consumed'); if (failed) f.failStatus('consumed');
+    await button(render(), 'Продолжить переход по ссылке')(); render(); await tick();
+    assert.equal(render().props.href, undefined); render(); await tick(); assert.equal(render().props.href, undefined);
+    gate.resolve(); await tick(); render(); await tick();
+    if (!failed) { assert.equal(render().props.href, goal.path); assert.equal(f.writes.filter(raw => JSON.parse(raw).publicGoal?.status === 'consumed').length, 1); }
+    else { assert.equal(render().props.href, undefined); assert.equal(JSON.parse(f.stored()!).publicGoal.status, 'pending'); f.failStatus(null); f.gate(null); await button(render(), 'Повторить')(); render(); await tick(); render(); await tick(); assert.equal(render().props.href, goal.path); }
+  }
 });

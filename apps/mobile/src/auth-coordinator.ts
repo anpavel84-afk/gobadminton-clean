@@ -658,7 +658,7 @@ export class AuthCoordinator {
       || this.detachIntent || this.reauthExchange || this.emailLinkIntent || this.envelope?.nativeEmailLink
       || this.envelope?.nativeAttach || this.envelope?.nativeDetach || active
       || pending && pending.expiresAt > this.now() || this.snapshot.status === 'signing-in');
-    return { ready: this.snapshot.status !== 'hydrating', owned, route: active ?? '/profile',
+    return { ready: this.snapshot.status !== 'hydrating', owned, route: active ?? '/profile', epoch: this.epoch,
       revision: JSON.stringify([this.epoch, reference(this.snapshot), reference(this.envelope), reference(this.starting),
         reference(this.exchange), reference(this.attachIntent), reference(this.attachExchange), reference(this.detachIntent),
         reference(this.reauthExchange), reference(this.emailLinkIntent)]) };
