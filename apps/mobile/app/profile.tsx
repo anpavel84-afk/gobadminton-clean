@@ -217,7 +217,7 @@ export default function Profile() {
               <TextButton title={auth.emailLink.status==='unknown'?'Скрыть операцию email':'Отменить подключение email'} onPress={()=>{setEmailCode('');setEmailAddress('');void auth.cancelEmailLink();if(auth.emailLink.status==='unknown')setSettingsOpen(false);}} />
             </View>}
             {auth.emailLink?.status==='done' && <Label accessibilityLiveRegion="polite">Email подключён.</Label>}
-            <Label style={{ color: colors.secondary }}>Изменить email пока можно в веб-версии; native CHANGE остаётся обязательным следующим этапом.</Label>
+            <Label style={{ color: colors.secondary }}>Изменить email пока можно в веб-версии.</Label>
           </View>
           <View style={styles.card}>
             <Label accessibilityRole="header" style={styles.subtitle}>Сессии</Label>
