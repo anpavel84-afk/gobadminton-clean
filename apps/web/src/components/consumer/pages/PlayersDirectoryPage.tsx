@@ -3,7 +3,7 @@
 import "../../../styles/radar-geographic.css";
 import "../../../styles/radar.css";
 import "../../../styles/player-browse.css";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { listCities, listPlayers } from "../../../lib/api-client";
 import type { City, PublicPlayer } from "../../../lib/consumer-types";
@@ -20,7 +20,7 @@ import { useUnifiedDirectory, useRadarConfig } from "../radar/RadarSessionProvid
 import type { UnifiedFilters } from "@gobadminton/contracts";
 import { MOSCOW_BUNDLE } from "../../../lib/radar-map-assets";
 import { mergeRadarCatalog, scopedCatalogCursor, unifiedDirectoryAvailable, type ScopedCatalogCursor, type UnifiedDirectoryController, type DirectoryQueryObserver } from "../../../lib/unified-directory";
-import { useRadarSession, useDirectoryFilters } from "../radar/RadarSessionProvider";
+import { useRadarSession, useDirectoryFilters, type DirectoryFilters } from "../radar/RadarSessionProvider";
 import { PlayerCard, ProfileState } from "../players/ProfileComposition";
 import { PlayerBrowseDeck } from "../players/PlayerBrowseDeck";
 import { PlayerBrowseOfferOpHost, PlayerBrowseOfferStatus } from "../players/PlayerBrowseOffers";
@@ -122,6 +122,96 @@ export function useRadarSearchEpisode(controller: RadarController | null, unifie
   return { display, observeFirstRead };
 }
 
+/** Only explicit, debounced searches may clear a visible status/dock intersection. */
+export function usePlayerSearchStatusClearance(
+  mobile: boolean, scope: string, state: string,
+  list: RefObject<HTMLElement | null>, dock: RefObject<HTMLDivElement | null>,
+) {
+  type Episode = { scope: string; started: boolean; loading: boolean; empty: boolean };
+  const episode = useRef<Episode | null>(null);
+  const current = useRef({ mobile, scope, state });
+  const ownScroll = useRef<number | null>(null);
+  const frame = useRef<number | null>(null);
+  const cancel = useCallback(() => {
+    episode.current = null;
+    if (frame.current !== null) cancelAnimationFrame(frame.current);
+    frame.current = null;
+  }, []);
+  const reveal = useCallback((phase: "loading" | "empty") => {
+    const active = episode.current;
+    if (!active || active[phase]) return;
+    active[phase] = true;
+    if (frame.current !== null) cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null;
+      if (episode.current !== active || !current.current.mobile || current.current.scope !== active.scope || current.current.state !== phase) return;
+      const panel = list.current?.querySelector<HTMLElement>(`.profile-state[data-state="${phase}"]`);
+      const zone = dock.current?.getBoundingClientRect();
+      if (!panel || !zone || zone.height <= 0) return;
+      const viewport = window.visualViewport;
+      const top = viewport?.offsetTop ?? 0;
+      const bottom = top + (viewport?.height ?? window.innerHeight);
+      const text = Array.from(panel.querySelectorAll<HTMLElement>("h2, p")).map(node => node.getBoundingClientRect());
+      // Do not pull a wholly offscreen result (or Radar rows) into view.
+      if (!text.some(rect => rect.height > 0 && rect.top < bottom && rect.bottom > top && rect.left < zone.right && rect.right > zone.left && rect.top < zone.bottom && rect.bottom > zone.top)) return;
+      const delta = Math.ceil(Math.max(...text.map(rect => rect.bottom)) - zone.top + 8);
+      if (delta <= 0) return;
+      const focused = document.activeElement;
+      if (focused instanceof HTMLElement && focused.matches("input, textarea, select, [contenteditable=true]") && list.current?.closest(".gb-player-browse")?.contains(focused)) {
+        const chrome = document.querySelector<HTMLElement>(".gb-topbar")?.getBoundingClientRect();
+        const edge = Math.max(top, chrome?.bottom ?? top) + 8;
+        const input = focused.getBoundingClientRect();
+        // Keep the caret/keyboard and the entire focused input in the usable viewport.
+        if (input.top - delta < edge || input.bottom - delta > bottom || input.top < top || input.bottom > bottom) return;
+      }
+      ownScroll.current = window.scrollY + delta;
+      window.scrollBy({ top: delta, behavior: "auto" });
+    });
+  }, [dock, list]);
+  useLayoutEffect(() => {
+    current.current = { mobile, scope, state };
+    const active = episode.current;
+    if (!mobile || (active && active.scope !== scope)) { cancel(); return; }
+    if (active?.started && state === "empty") reveal("empty");
+    if (active?.started && state !== "loading" && state !== "empty") cancel();
+  }, [mobile, scope, state, cancel, reveal]);
+  useEffect(() => {
+    const scroll = () => {
+      if (ownScroll.current !== null && Math.abs(window.scrollY - ownScroll.current) < 1) { ownScroll.current = null; return; }
+      ownScroll.current = null; cancel();
+    };
+    const key = (event: KeyboardEvent) => {
+      if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key) && !(event.target instanceof HTMLElement && event.target.matches("input, textarea, select, [contenteditable=true]"))) cancel();
+    };
+    const navigation = (event: MouseEvent) => { if (event.target instanceof Element && event.target.closest("a[href]")) cancel(); };
+    window.addEventListener("wheel", cancel, { passive: true });
+    window.addEventListener("touchmove", cancel, { passive: true });
+    window.addEventListener("scroll", scroll, { passive: true });
+    window.addEventListener("keydown", key);
+    window.addEventListener("popstate", cancel);
+    window.addEventListener("pagehide", cancel);
+    document.addEventListener("click", navigation, true);
+    return () => {
+      cancel(); window.removeEventListener("wheel", cancel); window.removeEventListener("touchmove", cancel);
+      window.removeEventListener("scroll", scroll); window.removeEventListener("keydown", key);
+      window.removeEventListener("popstate", cancel); window.removeEventListener("pagehide", cancel);
+      document.removeEventListener("click", navigation, true);
+    };
+  }, [cancel]);
+  const arm = useCallback((nextScope: string) => {
+    cancel(); ownScroll.current = null;
+    if (current.current.mobile) episode.current = { scope: nextScope, started: false, loading: false, empty: false };
+  }, [cancel]);
+  const start = useCallback((requestScope: string) => {
+    if (episode.current?.scope !== requestScope) return;
+    episode.current.started = true; reveal("loading");
+  }, [reveal]);
+  return { cancel, arm, start };
+}
+function directorySearchScope({ name, areaKey, cityId, lookingOnly, trainerOnly }: DirectoryFilters) {
+  return JSON.stringify({ cityId, areaKey: areaKey.trim(), name: name.trim().length >= 2 ? name.trim() : "", lookingOnly, trainerOnly });
+}
+
 /** Desktop MQ + readiness; gate mobile fullscreen until MQ is known (no desktop flash). */
 function usePlayersDirectoryDesktop(): { desktop: boolean; mqReady: boolean } {
   const [desktop, setDesktop] = useState(false);
@@ -169,6 +259,7 @@ export function PlayersDirectoryPage({
   const mobileFsDialogRef = useRef<HTMLDialogElement | null>(null);
   const closingFsRef = useRef(false);
   const mobileCtaZoneRef = useRef<HTMLDivElement | null>(null);
+  const listStatusRef = useRef<HTMLElement | null>(null);
   const { controller, view } = useRadarSession();
   const { filters, update } = useDirectoryFilters();
   const { name, areaKey, cityId, lookingOnly, trainerOnly } = filters;
@@ -219,6 +310,17 @@ export function PlayersDirectoryPage({
   const [reload, setReload] = useState(0);
   // Radar toggles do not change the ordinary query or its pagination.
   const ordinaryScope = JSON.stringify({ city: cityId, areaKey, name, lookingOnly, trainerOnly });
+  const searchScope = directorySearchScope(filters);
+  const composingFilter = useRef(false);
+  const statusClearance = usePlayerSearchStatusClearance(!desktop && viewReady && browseView === "list", searchScope, state, listStatusRef, mobileCtaZoneRef);
+  const startStatusClearance = statusClearance.start;
+  function editFilters(patch: Partial<DirectoryFilters>) {
+    const next = directorySearchScope({ ...filters, ...patch });
+    if (!composingFilter.current && next !== searchScope) statusClearance.arm(next);
+    else statusClearance.cancel();
+    update(patch); setCursor(null);
+  }
+  function retryCatalog() { statusClearance.arm(searchScope); setReload(n => n + 1); }
   const [cursor, setCursor] = useState<ScopedCatalogCursor | null>(null);
   const [nextCursor, setNextCursor] = useState<ScopedCatalogCursor | null>(null);
   const pageCursor = scopedCatalogCursor(cursor, ordinaryScope);
@@ -275,7 +377,7 @@ export function PlayersDirectoryPage({
   useEffect(() => {
     let live = true;
     if (!pageCursor) { setPlayers([]); setNextCursor(null); setMoreBusy(false); setState("loading"); } else setMoreBusy(true);
-    const timer = setTimeout(() => { void listPlayers({ cityId: cityId || undefined, areaKey: areaKey.trim() || undefined, name: name.trim().length >= 2 ? name.trim() : undefined, looking: lookingOnly || undefined, trainer: trainerOnly || undefined, cursor: pageCursor ?? undefined, limit: 50 }).then(result => {
+    const timer = setTimeout(() => { if (!pageCursor) startStatusClearance(searchScope); void listPlayers({ cityId: cityId || undefined, areaKey: areaKey.trim() || undefined, name: name.trim().length >= 2 ? name.trim() : undefined, looking: lookingOnly || undefined, trainer: trainerOnly || undefined, cursor: pageCursor ?? undefined, limit: 50 }).then(result => {
       if (!live) return;
       setMoreBusy(false);
       if (!result.ok) { setState(isSocialDirectoryDisabled(result) ? "unavailable" : "error"); return; }
@@ -283,8 +385,8 @@ export function PlayersDirectoryPage({
       setNextCursor(result.data.nextCursor ? { scope: ordinaryScope, value: result.data.nextCursor } : null); setState(result.data.items.length || pageCursor ? "ready" : "empty");
     }); }, 200);
     return () => { live = false; clearTimeout(timer); };
-  }, [ordinaryScope, pageCursor, reload]);
-  function reset() { setName(""); setAreaKey(""); setCityId(""); setLookingOnly(false); setTrainerOnly(false); setCursor(null); }
+  }, [ordinaryScope, pageCursor, reload, searchScope, startStatusClearance]);
+  function reset() { editFilters({ name: "", areaKey: "", cityId: "", lookingOnly: false, trainerOnly: false }); }
   function restoreListChrome() {
     const trigger = cardsTrigger.current;
     cardsTrigger.current = null;
@@ -324,6 +426,7 @@ export function PlayersDirectoryPage({
     closingFsRef.current = false;
   }
   function changeBrowseView(next: PlayerBrowseView) {
+    statusClearance.cancel();
     if (next === browseView) return;
     if (next === "cards") {
       listScrollY.current = window.scrollY;
@@ -507,14 +610,14 @@ export function PlayersDirectoryPage({
     <>
       {inFlowNotice && <section className="radar-notice"><span role="status"><strong>{inFlowNotice}</strong></span></section>}
       <section className="player-controls" role="search" aria-label="Фильтры каталога">
-        <label className="player-location"><span>Город</span><select aria-label="Город" value={cityId} onChange={e => { setCityId(e.target.value); setCursor(null); }}><option value="">Все города</option>{cities.map(c => <option value={c.id} key={c.id}>{c.nameRu}</option>)}</select></label>
-        <label className="player-search"><img className="profile-icon" src="/canonical/search.svg" alt="" /><input aria-label="Найти игрока" type="search" placeholder="Найти игрока" value={name} onChange={e => { setName(e.target.value); setCursor(null); }} /></label>
-        <label className="player-search area-filter"><input aria-label="Район / метро" placeholder="Район / метро" value={areaKey} maxLength={64} onChange={e => { setAreaKey(e.target.value); setCursor(null); }} /></label>
+        <label className="player-location"><span>Город</span><select aria-label="Город" value={cityId} onChange={e => editFilters({ cityId: e.target.value })}><option value="">Все города</option>{cities.map(c => <option value={c.id} key={c.id}>{c.nameRu}</option>)}</select></label>
+        <label className="player-search"><img className="profile-icon" src="/canonical/search.svg" alt="" /><input aria-label="Найти игрока" type="search" onCompositionStart={() => { composingFilter.current = true; statusClearance.cancel(); }} onCompositionEnd={() => { composingFilter.current = false; }} placeholder="Найти игрока" value={name} onChange={e => editFilters({ name: e.target.value })} /></label>
+        <label className="player-search area-filter"><input aria-label="Район / метро" onCompositionStart={() => { composingFilter.current = true; statusClearance.cancel(); }} onCompositionEnd={() => { composingFilter.current = false; }} placeholder="Район / метро" value={areaKey} maxLength={64} onChange={e => editFilters({ areaKey: e.target.value })} /></label>
       </section>
       <div className="players-filter-chips" role="group" aria-label="Быстрые фильтры">
-        <button className={`chip ${!lookingOnly && !trainerOnly ? "chip--active" : ""}`} aria-pressed={!lookingOnly && !trainerOnly} onClick={() => { setLookingOnly(false); setTrainerOnly(false); setCursor(null); }}>Все</button>
-        <button className={`chip ${lookingOnly ? "chip--active" : ""}`} aria-pressed={lookingOnly} onClick={() => { setLookingOnly(!lookingOnly); setCursor(null); }}>Ищу игру</button>
-        <button className={`chip ${trainerOnly ? "chip--active" : ""}`} aria-pressed={trainerOnly} onClick={() => { setTrainerOnly(!trainerOnly); setCursor(null); }}>Тренер</button>
+        <button className={`chip ${!lookingOnly && !trainerOnly ? "chip--active" : ""}`} aria-pressed={!lookingOnly && !trainerOnly} onClick={() => editFilters({ lookingOnly: false, trainerOnly: false })}>Все</button>
+        <button className={`chip ${lookingOnly ? "chip--active" : ""}`} aria-pressed={lookingOnly} onClick={() => editFilters({ lookingOnly: !lookingOnly })}>Ищу игру</button>
+        <button className={`chip ${trainerOnly ? "chip--active" : ""}`} aria-pressed={trainerOnly} onClick={() => editFilters({ trainerOnly: !trainerOnly })}>Тренер</button>
       </div>
     </>
   );
@@ -646,7 +749,7 @@ export function PlayersDirectoryPage({
       </dialog>,
       document.body,
     ) : showCards ? null : (
-      <section className="players-list pb-list--finder-pad">
+      <section ref={listStatusRef} className="players-list pb-list--finder-pad">
         {!desktop && (
           <div className="players-list__heading"><span><small>{filtered ? "Подходят по фильтрам" : "Игровое сообщество"}</small><h2>{cityName ? `Игроки · ${cityName}` : "Все игроки"}</h2></span><button onClick={reset}>Сбросить фильтры</button></div>
         )}
@@ -666,7 +769,7 @@ export function PlayersDirectoryPage({
         </div>
         {state === "loading" && <ProfileState title="Ищем игроков…" state="loading" />}
         {state === "unavailable" && <ProfileState title="Каталог игроков сейчас недоступен" state="unavailable">Попробуйте вернуться позже.</ProfileState>}
-        {state === "error" && <ProfileState title="Не удалось загрузить каталог" state="error" retry={() => setReload(n => n + 1)}>Проверьте соединение и попробуйте снова.</ProfileState>}
+        {state === "error" && <ProfileState title="Не удалось загрузить каталог" state="error" retry={retryCatalog}>Проверьте соединение и попробуйте снова.</ProfileState>}
         {state === "empty" && !catalog.radar.length && <ProfileState title={filtered ? "Никого не нашли" : "Игроков пока нет"} state="empty">{filtered ? "Попробуйте изменить или сбросить фильтры." : "Вернитесь немного позже."}</ProfileState>}
         {availableNextCursor && <Button variant="outline" disabled={moreBusy} onClick={() => setCursor({ scope: ordinaryScope, value: availableNextCursor })}>{moreBusy ? "Загрузка…" : "Показать ещё"}</Button>}
       </section>
