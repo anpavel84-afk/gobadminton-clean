@@ -994,11 +994,12 @@ test('permanent Header profile action preserves only typed venue intent through 
 test('owning public native intent adapts exact Games map context while verified auth and rejected callbacks retain their authority', async () => {
   const {publicGamesIntent}=await import('../src/maps.ts');
   const protocol=await import('../src/native-auth-protocol.ts');
+  const publicLinks=await import('../src/public-links.ts');
   const source=readFileSync(new URL('../app/+native-intent.tsx',import.meta.url),'utf8');
   const body=source.slice(source.indexOf('export async function redirectSystemPath')).replace('export async function','async function');
   let callbacks=0;
   const redirect=runInNewContext(`(${stripTypeScriptTypes(body)})`,{
-    URL,publicGamesIntent,...protocol,nativeAuth:{callback:async()=>{callbacks++;return '/profile';},getSnapshot:()=>({returnPath:null})},
+    URL,publicGamesIntent,...protocol,...publicLinks,nativeAuth:{callback:async()=>{callbacks++;return '/profile';},getSnapshot:()=>({returnPath:null})},
   }) as (input:{path:string;initial:boolean})=>Promise<string>;
   const cityId='a0000000-0000-4000-8000-000000000001';
   const accepted=await redirect({path:`https://dev.gobadminton.ru/games?view=map&cityId=${cityId}&day=2026-11-20&activity=trainer_led`,initial:true});
