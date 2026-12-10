@@ -1,5 +1,5 @@
 /**
- * MOD-V2-B2b public-data description + gallery/cover credit gates — disposable PostGIS + fake provider.
+ * MOD-V2-B2b public-data name/address/description + gallery/cover credit gates — disposable PostGIS + fake provider.
  * Covers 3 import modes + Admin gallery credit API; dry-run/replay/noop/provider0; exact credit bindings;
  * text reject/503 preserve old fields; tampered admission; concurrent claim. No real illegal images.
  * Skips when RUN_DB_INTEGRATION≠1. Own synthetic budget isolation between cases.
@@ -250,7 +250,7 @@ run("MOD-V2-B2b public venue import + credit moderation", () => {
     })).toBe(false);
     expect(needsCreditTextPrepare({ creditKind: "photo", creditText: "Фото: Клуб" })).toBe(true);
     expect(needsPublicDataTextPrepare(
-      { public_description: null },
+      { name: "A", address: "B", public_description: null },
       {
         venueId: randomUUID(),
         expectedVersion: 1,
@@ -261,7 +261,7 @@ run("MOD-V2-B2b public venue import + credit moderation", () => {
       } as never,
     )).toBe(true);
     expect(needsPublicDataTextPrepare(
-      { public_description: "То же" },
+      { name: "A", address: "B", public_description: "То же" },
       {
         venueId: randomUUID(),
         expectedVersion: 1,
@@ -363,6 +363,144 @@ run("MOD-V2-B2b public venue import + credit moderation", () => {
     expect(await importVenuePublicData(pool!, withDesc, actorPrincipal, true, () => undefined, { moderation })).toBe(0);
     expect(fake.textCalls).toBe(replayCalls);
   });
+
+  function identityManifest(v: { id: string; name: string; address: string }) {
+    return {
+      schema: "VENUE_PUBLIC_DATA_BATCH_V1" as const,
+      batch: `pd-id-${randomUUID().slice(0, 8)}`,
+      count: 1,
+      items: [{ venueId: v.id, expectedVersion: 1, expectedName: v.name, expectedAddress: v.address,
+        identity: { name: `Corrected Arena ${v.id}`, address: `Corrected Street ${v.id}` },
+        sources: [{ url: "https://example.com/identity", checkedAt: "2026-11-01T00:00:00.000Z", note: "PRIVATE SOURCE NOTE" }],
+      }],
+    };
+  }
+
+  async function identityState(id: string) {
+    return (await pool!.query(`SELECT to_jsonb(v) AS venue,
+      (SELECT jsonb_agg(k ORDER BY k.dedupe_key) FROM venue_identity_keys k WHERE k.venue_id=v.id) AS keys,
+      (SELECT count(*)::int FROM content_moderation_bindings b WHERE b.entity_id=v.id) AS bindings,
+      (SELECT count(*)::int FROM venue_admin_actions a WHERE a.venue_id=v.id) AS actions,
+      (SELECT count(*)::int FROM outbox_events e WHERE e.aggregate_id=v.id) AS outbox,
+      (SELECT count(*)::int FROM privileged_audit_events a WHERE a.target_id=v.id::text
+        AND a.reason_code='venue_public_data_batch_import') AS accepted
+      FROM venues v WHERE v.id=$1`, [id])).rows[0]!;
+  }
+
+  it.each([false, true])("public-data identity: exact bindings/replay/noop; mixed description=%s", async (withDescription) => {
+    const v = await seedVenue();
+    const base = identityManifest(v);
+    const manifest = { ...base, items: [{ ...base.items[0]!, ...(withDescription ? {
+      profile: { courtCount: 2, amenities: { parking: true, showers: false }, description: `Public description ${v.id}` },
+    } : {}) }] };
+    const expectedTexts = [manifest.items[0]!.identity.name, manifest.items[0]!.identity.address,
+      ...(withDescription ? [manifest.items[0]!.profile!.description] : [])];
+    fake.textFixture = async (input) => {
+      expect(input.texts).toEqual(expectedTexts);
+      // A separate connection can acquire the catalog lock: provider work is outside it.
+      const client = await pool!.connect();
+      try {
+        await client.query("BEGIN");
+        expect((await client.query("SELECT pg_try_advisory_xact_lock(hashtext('gobadminton_venue_catalog')) AS ok")).rows[0].ok).toBe(true);
+      } finally { await client.query("ROLLBACK"); client.release(); }
+      return safeTextBatchDecision(input.texts.length);
+    };
+    const before = await identityState(v.id);
+    expect(await importVenuePublicData(pool!, manifest, actorPrincipal, false, () => undefined, { moderation })).toBe(0);
+    expect(fake.textCalls).toBe(0);
+    expect(await identityState(v.id)).toEqual(before);
+    expect(await importVenuePublicData(pool!, manifest, actorPrincipal, true, () => undefined, { moderation })).toBe(0);
+    expect(fake.textCalls).toBe(1);
+    const applied = await identityState(v.id);
+    expect(applied.venue).toMatchObject({ name: expectedTexts[0], address: expectedTexts[1], version: 2 });
+    const bound = (await pool!.query(`SELECT b.surface_key, b.resource_version, b.actor_user_id, b.actor_principal_id,
+      b.binding_kind, b.entity_kind, a.decision FROM content_moderation_bindings b
+      JOIN content_moderation_approvals a ON a.id=b.approval_id WHERE b.entity_id=$1 ORDER BY b.surface_key`, [v.id])).rows;
+    expect(bound.map((b) => b.surface_key)).toEqual(withDescription
+      ? ["venue_address", "venue_description", "venue_name"] : ["venue_address", "venue_name"]);
+    for (const binding of bound) expect(binding).toMatchObject({ resource_version: 2, actor_user_id: actorUserId,
+      actor_principal_id: actorPrincipal, binding_kind: "publication", entity_kind: "venue", decision: "allow" });
+    const replay: object[] = [];
+    expect(await importVenuePublicData(pool!, manifest, actorPrincipal, true, (l) => replay.push(l), { moderation })).toBe(0);
+    expect(replay).toContainEqual(expect.objectContaining({ action: "SKIPPED", reason: "PUBLIC_DATA_REPLAY" }));
+    expect(fake.textCalls).toBe(1);
+    expect(await identityState(v.id)).toEqual(applied);
+    const changed = { ...manifest, items: [{ ...manifest.items[0]!, identity: { name: "Different name" } }] };
+    const conflict: object[] = [];
+    expect(await importVenuePublicData(pool!, changed, actorPrincipal, true, (l) => conflict.push(l), { moderation })).toBe(1);
+    expect(conflict).toContainEqual(expect.objectContaining({ action: "FAILED", reason: "PUBLIC_DATA_CONFLICT" }));
+    expect(fake.textCalls).toBe(1);
+    expect(await identityState(v.id)).toEqual(applied);
+    const noop = { ...base, batch: `pd-noop-${randomUUID().slice(0, 8)}`, items: [{ ...base.items[0]!,
+      expectedVersion: 2, expectedName: expectedTexts[0]!, expectedAddress: expectedTexts[1]!,
+      identity: { name: expectedTexts[0]!, address: expectedTexts[1]! },
+    }] };
+    // Same identity, and a separate contact-only patch, need no moderation service/provider.
+    expect(await importVenuePublicData(pool!, noop, actorPrincipal, true, () => undefined)).toBe(0);
+    const { identity: _identity, ...contactItem } = noop.items[0]!;
+    void _identity;
+    expect(await importVenuePublicData(pool!, { ...noop, batch: `pd-ct-${randomUUID().slice(0, 8)}`,
+      items: [{ ...contactItem, expectedVersion: 3, publicContacts: { phone: "+7 999 111-22-33", website: null, messengers: [] } }],
+    }, actorPrincipal, true, () => undefined)).toBe(0);
+    expect(fake.textCalls).toBe(1);
+  });
+
+  it.each(["local_reject", "provider_reject", "unavailable", "missing_service", "missing_evidence"] as const)(
+    "public-data identity: %s preserves accepted fields/keys/outbox/evidence", async (mode) => {
+      const v = await seedVenue();
+      const manifest = identityManifest(v);
+      if (mode === "local_reject") manifest.items[0]!.identity.name = "Синтетический хуй";
+      if (mode === "provider_reject") fake.textFixture = async (input) => flaggedTextBatch(input.texts.length, 1);
+      if (mode === "unavailable") fake.textFixture = async () => { throw new ModerationProviderError("unavailable"); };
+      const services = mode === "missing_service" ? undefined : mode === "missing_evidence"
+        ? { moderation: { approveTexts: async () => ({ fields: [] }), bindTexts: moderation.bindTexts.bind(moderation) } }
+        : { moderation };
+      const before = await identityState(v.id);
+      const lines: object[] = [];
+      expect(await importVenuePublicData(pool!, manifest, actorPrincipal, true, (l) => lines.push(l), services)).toBe(1);
+      expect(lines).toContainEqual(expect.objectContaining(mode === "unavailable"
+        ? { action: "HOLD", reason: "MODERATION_TEMPORARILY_UNAVAILABLE" }
+        : mode === "missing_evidence" ? { action: "HOLD", reason: "MODERATION_POLICY_MISMATCH" }
+        : { action: "FAILED", reason: mode === "missing_service" ? "IMPORT_ROW_FAILED" : "PUBLIC_TEXT_CONTENT_REJECTED" }));
+      expect(await identityState(v.id)).toEqual(before);
+      const calls = fake.textCalls;
+      if (mode !== "missing_service") {
+        // Durable attempt cannot silently retry the same unknown operation.
+        const replay: object[] = [];
+        expect(await importVenuePublicData(pool!, manifest, actorPrincipal, true, (l) => replay.push(l), { moderation })).toBe(1);
+        expect(replay).toContainEqual(expect.objectContaining({ action: "HOLD", reason: "OPERATION_OUTCOME_UNKNOWN" }));
+        expect(fake.textCalls).toBe(calls);
+      }
+    },
+  );
+
+  it.each(["version_race", "identity_race", "candidate_tamper", "actor_revoked"] as const)(
+    "public-data identity: %s fails before publication", async (mode) => {
+      const v = await seedVenue();
+      const manifest = identityManifest(v);
+      let expected = await identityState(v.id);
+      fake.textFixture = async (input) => {
+        if (mode === "version_race") await pool!.query("UPDATE venues SET version=version+1 WHERE id=$1", [v.id]);
+        if (mode === "identity_race") await pool!.query("UPDATE venues SET name='Concurrent accepted rename' WHERE id=$1", [v.id]);
+        if (mode === "candidate_tamper") manifest.items[0]!.identity.name = "Changed after approval";
+        if (mode === "actor_revoked") await pool!.query("UPDATE admin_role_grants SET active=false WHERE principal_id=$1", [actorPrincipal]);
+        if (mode === "version_race" || mode === "identity_race") expected = await identityState(v.id);
+        return safeTextBatchDecision(input.texts.length);
+      };
+      try {
+        const lines: object[] = [];
+        expect(await importVenuePublicData(pool!, manifest, actorPrincipal, true, (l) => lines.push(l), { moderation })).toBe(1);
+        expect(lines).toContainEqual(expect.objectContaining(mode === "candidate_tamper"
+          ? { action: "HOLD", reason: "MODERATION_POLICY_MISMATCH" }
+          : { action: "FAILED", reason: mode === "version_race" ? "VENUE_VERSION_CONFLICT"
+            : mode === "identity_race" ? "VENUE_IDENTITY_MISMATCH" : "IMPORT_ROW_FAILED" }));
+        const after = await identityState(v.id);
+        expect(after).toEqual(expected);
+      } finally {
+        if (mode === "actor_revoked") await pool!.query("UPDATE admin_role_grants SET active=true WHERE principal_id=$1", [actorPrincipal]);
+      }
+    },
+  );
 
   it("gallery import + Admin API: free credit binds; illustration skips text; reject keeps old", async () => {
     const v = await seedVenue("Gallery Hall", "Gallery St 1");

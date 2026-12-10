@@ -10,6 +10,9 @@ import {
   validatePublicDataManifest,
   type PublicDataManifest,
 } from "../../src/venues/venue-public-data-import";
+import { loadEnv } from "../../src/config/env";
+import { FakeModerationProvider } from "../../src/moderation/fake-provider";
+import { ContentModerationService } from "../../src/moderation/moderation.service";
 import { normalizeVenueText, venueDedupeKey } from "../../src/venues/venue-normalize";
 
 const run = process.env.RUN_DB_INTEGRATION === "1" ? describe : describe.skip;
@@ -18,6 +21,7 @@ run("venue public data import: disposable PostGIS", () => {
   let admin: Pool | undefined, pool: Pool | undefined, root: string | undefined;
   let actor: string, userId: string;
   let cliEnv: NodeJS.ProcessEnv;
+  let moderation: ContentModerationService;
   const city = "a0000000-0000-4000-8000-000000000001";
   function db() {
     if (!pool) throw new Error("Missing disposable DB");
@@ -54,6 +58,10 @@ run("venue public data import: disposable PostGIS", () => {
       OPENAI_MODERATION_API_KEY: "synthetic-unused-key",
       CONTENT_MODERATION_FINGERPRINT_SECRET: "synthetic-public-data-fingerprint-32chars",
     };
+    const env = loadEnv({ ...cliEnv, APP_ENV: "local", CONTENT_MODERATION_PROVIDER: "fake",
+      PUBLIC_API_ORIGIN: "http://localhost:3066", PUBLIC_WEB_ORIGIN: "http://localhost:3067",
+      ALLOWED_WEB_ORIGINS: "http://localhost:3067" });
+    moderation = new ContentModerationService(db(), env, new FakeModerationProvider(env));
     const user = (await db().query<{ id: string }>("INSERT INTO users(display_name) VALUES('Synthetic public importer') RETURNING id")).rows[0];
     if (!user) throw new Error("fixture user");
     userId = user.id;
@@ -345,7 +353,7 @@ run("venue public data import: disposable PostGIS", () => {
     expect(await snapshot(v.id)).toEqual(before);
     expect(await identityKeys(v.id)).toEqual(oldKeys);
 
-    expect(await importVenuePublicData(db(), rename, actor, true, () => undefined)).toBe(0);
+    expect(await importVenuePublicData(db(), rename, actor, true, () => undefined, { moderation })).toBe(0);
     const afterRename = await snapshot(v.id);
     expect(afterRename).toMatchObject({
       version: 2,
@@ -397,7 +405,7 @@ run("venue public data import: disposable PostGIS", () => {
         }],
       }],
     });
-    expect(await importVenuePublicData(db(), addressOnly, actor, true, () => undefined)).toBe(0);
+    expect(await importVenuePublicData(db(), addressOnly, actor, true, () => undefined, { moderation })).toBe(0);
     const afterAddress = await snapshot(v.id);
     expect(afterAddress).toMatchObject({
       version: 3,
@@ -472,7 +480,7 @@ run("venue public data import: disposable PostGIS", () => {
     const rename = manifestFor(renameTarget, {
       identity: { name: "Post-identity Rename Hall" },
     });
-    expect(await importVenuePublicData(db(), rename, actor, true, () => undefined)).toBe(0);
+    expect(await importVenuePublicData(db(), rename, actor, true, () => undefined, { moderation })).toBe(0);
     const postRename = await snapshot(renameTarget.id);
     const postKeys = await identityKeys(renameTarget.id);
     const renameReplay: object[] = [];
@@ -516,7 +524,7 @@ run("venue public data import: disposable PostGIS", () => {
 
     expect(await importVenuePublicData(db(), manifestFor(target, {
       identity: { name: "Renamed Target" },
-    }), actor, true, () => undefined)).toBe(0);
+    }), actor, true, () => undefined, { moderation })).toBe(0);
 
     const changed = manifestFor(target, {
       expectedVersion: 1,

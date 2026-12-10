@@ -15,6 +15,7 @@ import {
   validatePublicDataManifest,
 } from "../../src/venues/venue-public-data-import";
 import { guardImportEnv, main, readBatchFile } from "../../src/database/import-venue-covers";
+import { publicDataTextCandidates } from "../../src/venues/venue-import-moderation";
 import { venueDedupeKey } from "../../src/venues/venue-normalize";
 
 function contacts() {
@@ -89,6 +90,27 @@ describe("venue public data batch validation", () => {
       ...base,
       items: [withoutPatch],
     })).toThrow();
+  });
+
+  it("moderates only supplied changed public name/address/description", () => {
+    const row = { name: "Synthetic Hall", address: "Synthetic Address 1", public_description: "Old description" };
+    const item = validatePublicDataManifest(fixture({
+      identity: { name: "Corrected Hall", address: "Corrected Address 2" },
+      profile: { courtCount: 2, amenities: { parking: false, showers: false }, description: "New description" },
+    })).items[0]!;
+    expect(publicDataTextCandidates(row, item)).toEqual([
+      { surface: "venue_name", text: "Corrected Hall", fieldId: "identity.name" },
+      { surface: "venue_address", text: "Corrected Address 2", fieldId: "identity.address" },
+      { surface: "venue_description", text: "New description", fieldId: "profile.description" },
+    ]);
+    expect(publicDataTextCandidates(row, validatePublicDataManifest(fixture({
+      identity: { name: row.name, address: row.address },
+      profile: { courtCount: 2, amenities: { parking: false, showers: false }, description: row.public_description },
+    })).items[0]!)).toEqual([]);
+    expect(publicDataTextCandidates(row, validatePublicDataManifest(fixture()).items[0]!)).toEqual([]);
+    expect(publicDataTextCandidates(row, { ...item, identity: { address: row.address }, profile: null })).toEqual([]);
+    expect(publicDataTextCandidates(row, { ...item, identity: { name: "Corrected Hall" }, profile: undefined }))
+      .toEqual([{ surface: "venue_name", text: "Corrected Hall", fieldId: "identity.name" }]);
   });
 
   it("accepts identity-only name/address patch; empty identity and extras fail", () => {

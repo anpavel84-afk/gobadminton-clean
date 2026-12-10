@@ -1,5 +1,5 @@
 /**
- * #506 B2b — scoped helpers for public-data description + gallery/cover credit gates.
+ * #506 B2b — scoped helpers for public-data name/address/description + gallery/cover credit gates.
  * Reuses ordinary approveTexts/bindTexts. No new service/broker/scheduler.
  * Private provenance (sources[].note, contact_phone/website, booking_note,
  * source_author/permission_basis/raw) is never forwarded to the provider.
@@ -16,9 +16,12 @@ import type { VenueSnapshot } from "./venue-cover-import";
 /** Trusted application copy — never sent through the text provider. */
 export const TRUSTED_ILLUSTRATION_CREDIT = "Иллюстрация";
 
+type PublicDataTextSurface = "venue_name" | "venue_address" | "venue_description";
+type PublicDataTextCandidate = TextFieldCandidate & { surface: PublicDataTextSurface };
+
 export type VenueImportTextPrep = {
   approval: TextBatchApproval;
-  committed: Array<{ surface: "venue_description" | "venue_credit_text"; text: string }>;
+  committed: Array<{ surface: PublicDataTextSurface | "venue_credit_text"; text: string }>;
 };
 
 export function emptyVenueImportTextPrep(): VenueImportTextPrep {
@@ -32,7 +35,7 @@ export function emptyVenueImportTextPrep(): VenueImportTextPrep {
 export function publicDataDescriptionCandidate(
   row: Pick<PublicDataVenueRow, "public_description">,
   item: PublicDataItem,
-): TextFieldCandidate | undefined {
+): PublicDataTextCandidate | undefined {
   if (item.profile === undefined) return undefined;
   if (item.profile === null) return undefined;
   if (!Object.prototype.hasOwnProperty.call(item.profile, "description")) return undefined;
@@ -42,11 +45,28 @@ export function publicDataDescriptionCandidate(
   return { surface: "venue_description", text: next, fieldId: "profile.description" };
 }
 
+/** Only supplied changed public fields; private provenance and structured contacts stay out. */
+export function publicDataTextCandidates(
+  row: Pick<PublicDataVenueRow, "name" | "address" | "public_description">,
+  item: PublicDataItem,
+): PublicDataTextCandidate[] {
+  const candidates: PublicDataTextCandidate[] = [];
+  if (item.identity?.name !== undefined && item.identity.name !== row.name) {
+    candidates.push({ surface: "venue_name", text: item.identity.name, fieldId: "identity.name" });
+  }
+  if (item.identity?.address !== undefined && item.identity.address !== row.address) {
+    candidates.push({ surface: "venue_address", text: item.identity.address, fieldId: "identity.address" });
+  }
+  const description = publicDataDescriptionCandidate(row, item);
+  if (description) candidates.push(description);
+  return candidates;
+}
+
 export function needsPublicDataTextPrepare(
-  row: Pick<PublicDataVenueRow, "public_description">,
+  row: Pick<PublicDataVenueRow, "name" | "address" | "public_description">,
   item: PublicDataItem,
 ): boolean {
-  return publicDataDescriptionCandidate(row, item) !== undefined;
+  return publicDataTextCandidates(row, item).length > 0;
 }
 
 /** Freeform photo/logo credit requires venue_credit_text; trusted illustration does not. */
@@ -215,7 +235,7 @@ type TextBinder = {
   bindTexts: (
     client: PoolClient,
     approval: TextBatchApproval,
-    committed: ReadonlyArray<{ surface: "venue_description" | "venue_credit_text"; text: string }>,
+    committed: ReadonlyArray<{ surface: PublicDataTextSurface | "venue_credit_text"; text: string }>,
     meta: {
       entityKind: "venue" | "venue_gallery_item";
       entityId: string;
@@ -227,10 +247,11 @@ type TextBinder = {
   ) => Promise<void>;
 };
 
-export async function bindVenueDescriptionPublication(
+export async function bindVenuePublicDataPublication(
   client: PoolClient,
   moderation: TextBinder,
   prep: VenueImportTextPrep,
+  committed: ReadonlyArray<{ surface: PublicDataTextSurface; text: string }>,
   meta: {
     venueId: string;
     resourceVersion: number;
@@ -238,12 +259,11 @@ export async function bindVenueDescriptionPublication(
     actorPrincipalId: string;
   },
 ): Promise<void> {
-  const committed = prep.committed.filter(
-    (c): c is { surface: "venue_description"; text: string } => c.surface === "venue_description",
+  // Do not skip missing evidence: bindTexts rejects any committed value without
+  // its exact prepared fingerprint. Callers derive these values from DB readback.
+  const fields = prep.approval.fields.filter((f) =>
+    f.surface === "venue_name" || f.surface === "venue_address" || f.surface === "venue_description",
   );
-  if (committed.length === 0 || prep.approval.fields.length === 0) return;
-  const fields = prep.approval.fields.filter((f) => f.surface === "venue_description");
-  if (fields.length === 0) return;
   await moderation.bindTexts(
     client,
     { fields } as TextBatchApproval,
