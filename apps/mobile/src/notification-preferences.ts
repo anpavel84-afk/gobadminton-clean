@@ -68,6 +68,7 @@ export class NotificationPreferencesCoordinator {
   private io: Promise<void> = Promise.resolve();
   private boot: Promise<void> = Promise.resolve();
   private readSerial = 0;
+  private loadedView = -1;
   private readonly port: Port;
   private readonly store: Store;
   private readonly random: () => string;
@@ -83,7 +84,7 @@ export class NotificationPreferencesCoordinator {
   }
   setActor(actor: Actor | null) {
     if (sameActor(actor, this.state.actor) || (!actor && !this.state.actor)) return;
-    const epoch = ++this.epoch; this.readSerial++; this.storageReady = false;
+    const epoch = ++this.epoch; this.readSerial++; this.loadedView = -1; this.storageReady = false;
     this.show({ ...initial(), actor: actor ? Object.freeze({ ...actor }) : null });
     this.boot = this.restore(actor, epoch);
   }
@@ -118,6 +119,7 @@ export class NotificationPreferencesCoordinator {
     try {
       const value = parseNotificationPreferences(await this.port.read(actor));
       if (!live()) return;
+      this.loadedView = view;
       this.show({ value, ...(this.state.command ? {} : { status: 'ready' as const, draft: { enabled: value.preferenceEnabled, events: { ...value.eventPreferences } }, notice: null }) });
     } catch { if (live() && !this.state.command) this.show({ status: 'error', notice: 'Не удалось загрузить настройки уведомлений.' }); }
   };
@@ -164,7 +166,16 @@ export class NotificationPreferencesCoordinator {
       if (!permit()) { if (owner()) this.show({ status: 'unknown', notice: UNKNOWN }); return; }
       if (receipt.preferenceVersion < packet.body.expectedVersion || receipt.preferenceEnabled !== packet.body.enabled || NOTIFICATION_GROUPS.some(([key]) => receipt.eventPreferences[key] !== packet.body.eventPreferences[key])) throw new ProfileError('invalid');
       await this.write('');
-      if (!permit()) { if (owner()) this.show({ command: null, status: 'idle', value: null, draft: null, notice: null }); return; }
+      if (!permit()) {
+        if (owner()) {
+          // Cleanup is durable, but only the current view may supply its visible read state.
+          const currentValue = this.mounted && this.loadedView === this.view ? this.state.value : null;
+          this.show({ command: null, status: currentValue ? 'ready' : 'idle', value: currentValue,
+            draft: currentValue ? { enabled: currentValue.preferenceEnabled, events: { ...currentValue.eventPreferences } } : null, notice: null });
+          if (this.mounted && !currentValue) await this.load();
+        }
+        return;
+      }
       this.show({ command: null, status: 'ready', value: { featureAvailable: true, ...receipt },
         draft: { enabled: receipt.preferenceEnabled, events: { ...receipt.eventPreferences } }, notice: 'Настройки уведомлений аккаунта сохранены.' });
     } catch (error) {
