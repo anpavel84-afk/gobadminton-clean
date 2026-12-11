@@ -5,10 +5,12 @@ import copy
 import json
 import pathlib
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -58,7 +60,7 @@ def validate_workflow(text):
 def validate_script(text):
     for token in ['set -euo pipefail','trap finish EXIT','CODE_SIGNING_ALLOWED=NO','CODE_SIGNING_REQUIRED=NO',
                   'CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM= build','-configuration Release -sdk iphonesimulator',
-                  '-arch arm64 ONLY_ACTIVE_ARCH=YES','-jobs 2','resources before-dependencies 10',
+                  'ARCHS=arm64 ONLY_ACTIVE_ARCH=YES','-jobs 2','resources before-dependencies 10',
                   'resources before-pods 6','resources before-compile 6',
                   'export DEVELOPER_DIR=/Applications/Xcode_26.4.1.app/Contents/Developer',
                   'git -C "$ROOT" archive HEAD','pnpm install --frozen-lockfile --filter @gobadminton/mobile...',
@@ -68,6 +70,11 @@ def validate_script(text):
         require(token in text)
     for command in [r'\bpod install\b',r'^bounded "\$EVIDENCE/xcodebuild.log" 2400 xcodebuild -workspace ',r'^OWN_SIMULATOR="\$\(xcrun simctl create ',r'120 xcrun simctl install ',r'30 xcrun simctl launch ']:
         require(len(re.findall(command,text,re.M)) == 1)
+    build=[line for line in text.splitlines() if line.startswith('bounded "$EVIDENCE/xcodebuild.log" 2400 xcodebuild -workspace ')]
+    require(len(build)==1)
+    argv=shlex.split(build[0])
+    require('-arch' not in argv and [x for x in argv if x.startswith('ARCHS=')]==['ARCHS=arm64'])
+    require('-destination' in argv and argv[argv.index('-destination')+1]=='generic/platform=iOS Simulator')
     require(text.index('xcrun simctl list --json') < text.index('pnpm install --frozen-lockfile'))
     require(not re.search(r'-allowProvisioning|xcodebuild[^\n]*\barchive\b|security (?:find|import)|eas build|simctl (?:erase|delete) all|sudo |--device|HOME=|CODEX_HOME=',text))
 
@@ -149,6 +156,45 @@ class SimulatorPolicy(unittest.TestCase):
             for label,value in [('wrongID',bad_id),('unavailable',unavailable),('duplicate',duplicate),('missingPhone',no_phone)]:
                 with self.subTest(inventory=label):
                     self.assertNotEqual(invoke(value).returncode,0)
+
+    def test_actual_build_argv_rejects_destination_arch_conflict(self):
+        validate_script(self.script)
+        variants=[('ARCHS=arm64 ONLY_ACTIVE_ARCH=YES','-arch arm64 ARCHS=arm64 ONLY_ACTIVE_ARCH=YES'),
+                  ('ARCHS=arm64 ONLY_ACTIVE_ARCH=YES','ARCHS=x86_64 ONLY_ACTIVE_ARCH=YES'),
+                  ('ARCHS=arm64 ONLY_ACTIVE_ARCH=YES','ARCHS=arm64 ARCHS=x86_64 ONLY_ACTIVE_ARCH=YES'),
+                  ('generic/platform=iOS Simulator','generic/platform=iOS')]
+        for before,after in variants:
+            with self.subTest(after=after),self.assertRaises(ValueError):
+                validate_script(self.script.replace(before,after,1))
+
+    def test_actual_generated_architecture_requires_observed_macho_arm64(self):
+        code=self.script.split("<<'PY_GENERATED'\n",1)[1].split('\nPY_GENERATED',1)[0]
+        # Controlled lipo responses exercise evidence/guard policy, not native compilation.
+        with tempfile.TemporaryDirectory() as directory:
+            app=pathlib.Path(directory)/'Synthetic.app'
+            app.mkdir()
+            (app/'Synthetic').write_bytes(b'synthetic executable fixture, not MachO')
+            (app/'Info.plist').write_bytes(b'synthetic plist fixture')
+            output=pathlib.Path(directory)/'generated.json'
+            args=['inline-generated',str(app),'Synthetic','ru.gobadminton.mobile.dev',str(output)]
+            command=['xcrun','lipo','-archs',str(app/'Synthetic')]
+            for observed in ['arm64\n','x86_64\n','arm64 x86_64\n','arm64 arm64\n','']:
+                with self.subTest(observed=observed),mock.patch.object(sys,'argv',args),mock.patch.object(subprocess,'check_output',return_value=observed) as lipo:
+                    if observed=='arm64\n':
+                        exec(compile(code,'<actual PY_GENERATED>','exec'),{})
+                        self.assertEqual(json.loads(output.read_text())['arch'],'arm64')
+                        output.unlink()
+                    else:
+                        with self.assertRaises(AssertionError):
+                            exec(compile(code,'<actual PY_GENERATED>','exec'),{})
+                        self.assertFalse(output.exists())
+                    lipo.assert_called_once_with(command,text=True,timeout=30)
+            for failure in [subprocess.CalledProcessError(17,command),subprocess.TimeoutExpired(command,30)]:
+                with self.subTest(failure=type(failure).__name__),mock.patch.object(sys,'argv',args),mock.patch.object(subprocess,'check_output',side_effect=failure) as lipo:
+                    with self.assertRaises(type(failure)):
+                        exec(compile(code,'<actual PY_GENERATED>','exec'),{})
+                    self.assertFalse(output.exists())
+                    lipo.assert_called_once_with(command,text=True,timeout=30)
 
     def test_actual_event_guard_accepts_only_closed_public_head(self):
         for action in ['opened','synchronize','reopened']:

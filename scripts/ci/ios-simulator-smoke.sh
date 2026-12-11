@@ -155,7 +155,7 @@ import json,sys
 if sys.argv[2] not in json.load(open(sys.argv[1]))['workspace']['schemes']:raise SystemExit('Generated app scheme unavailable')
 PY_SCHEME
 resources before-compile 6
-bounded "$EVIDENCE/xcodebuild.log" 2400 xcodebuild -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -arch arm64 ONLY_ACTIVE_ARCH=YES -derivedDataPath "$DERIVED" -jobs 2 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM= build
+bounded "$EVIDENCE/xcodebuild.log" 2400 xcodebuild -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' ARCHS=arm64 ONLY_ACTIVE_ARCH=YES -derivedDataPath "$DERIVED" -jobs 2 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM= build
 APP="$(python3 - "$DERIVED/Build/Products/Release-iphonesimulator" <<'PY_APP'
 import pathlib,sys
 paths=[p for p in pathlib.Path(sys.argv[1]).glob('*.app') if p.is_dir() and not p.is_symlink()]
@@ -168,9 +168,11 @@ BUNDLE=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist"
 EXECUTABLE=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Info.plist")
 [[ "$BUNDLE" == ru.gobadminton.mobile.dev && "$EXECUTABLE" =~ ^[A-Za-z0-9_]+$ ]]
 python3 - "$APP" "$EXECUTABLE" "$BUNDLE" "$EVIDENCE/generated.json" <<'PY_GENERATED'
-import hashlib,json,pathlib,sys
+import hashlib,json,pathlib,subprocess,sys
 app=pathlib.Path(sys.argv[1])
-pathlib.Path(sys.argv[4]).write_text(json.dumps({'bundleIdentifier':sys.argv[3],'executableSHA256':hashlib.sha256((app/sys.argv[2]).read_bytes()).hexdigest(),'InfoPlistSHA256':hashlib.sha256((app/'Info.plist').read_bytes()).hexdigest(),'platform':'iphonesimulator','configuration':'Release','arch':'arm64','signed':False},indent=2)+'\n')
+built_archs=subprocess.check_output(['xcrun','lipo','-archs',str(app/sys.argv[2])],text=True,timeout=30).split()
+assert built_archs==['arm64'],'Built executable must contain exactly arm64'
+pathlib.Path(sys.argv[4]).write_text(json.dumps({'bundleIdentifier':sys.argv[3],'executableSHA256':hashlib.sha256((app/sys.argv[2]).read_bytes()).hexdigest(),'InfoPlistSHA256':hashlib.sha256((app/'Info.plist').read_bytes()).hexdigest(),'platform':'iphonesimulator','configuration':'Release','arch':built_archs[0],'signed':False},indent=2)+'\n')
 PY_GENERATED
 OWN_SIMULATOR="$(xcrun simctl create "GoBadminton-522-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$RUNTIME")"
 [[ "$OWN_SIMULATOR" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]]
