@@ -1,0 +1,66 @@
+name: iOS Simulator smoke (optional)
+on:
+  pull_request:
+    branches: [dev]
+    types: [opened, synchronize, reopened]
+    paths:
+      - .github/workflows/ios-simulator-smoke.yml
+      - scripts/ci/ios-simulator-smoke.sh
+      - scripts/ci/test_ios_simulator_smoke.py
+      - apps/mobile/IOS.md
+permissions:
+  contents: read
+concurrency:
+  group: ios-simulator-522
+  cancel-in-progress: false
+jobs:
+  ios-simulator:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.repository_id == '1416250340' &&
+      github.event.repository.private == false &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'automation/ios-simulator-522' &&
+      github.base_ref == 'dev' &&
+      github.event.pull_request.draft == false
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - name: Checkout admitted PR head
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Pinned Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.21.0'
+      - name: Compile install and capture unsigned simulator startup
+        id: smoke
+        shell: bash
+        env:
+          EXPO_NO_TELEMETRY: '1'
+          CI: '1'
+        run: bash scripts/ci/ios-simulator-smoke.sh
+      - name: Upload bounded public evidence
+        id: evidence
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ios-simulator-522-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ios-simulator-522-evidence.zip
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+      - name: Preserve smoke failure and require evidence
+        if: always()
+        shell: bash
+        env:
+          SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
+          EVIDENCE_OUTCOME: ${{ steps.evidence.outcome }}
+        run: |
+          test "$SMOKE_OUTCOME" = success
+          test "$EVIDENCE_OUTCOME" = success
