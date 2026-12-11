@@ -57,3 +57,15 @@ Native99 меняет auth JS/API и Android counter; iOS configuration, зав�
 - **Медиа (I5):** HEIC/HEIF с iOS picker конвертируется в JPEG перед crop; на Android конвертера нет.
 - **Клавиатура в venue-create formSheet (I7):** RN 0.88 `KeyboardAvoidingView` считает overlap по `layout` родителя, а не окна; для formSheet detent `0.9` iOS передаёт `keyboardVerticalOffset` ≈ 10% высоты окна только из sheet-пути. Android `behavior` остаётся `undefined`.
 - Только iPhone (`supportsTablet: false`).
+
+## Optional hosted unsigned Simulator smoke · 2026-12-11
+
+Source-only preparation adds one optional GitHub standard-hosted macos-26 job for a public, same-repository PR from exactly automation/ios-simulator-522 to dev. It uses installed Xcode26.4.1/iOS26.4, pinned Node24.21.0/pnpm10.18.0 and the existing SDK58 dependencies. Existing Product CI seven jobs and DEV/PROD workflows remain unchanged; this job is not a new required check. Source QA and Root publication precede the first execution.
+
+The immutable product baseline is C105 32290260b1817b68397935d98e2a4a2636518c1e; the job checks its tree, exact four workflow/helper/doc changes and unchanged package/lock/app-config payload before installing dependencies. The final workflow commit/head is compared independently by Root, QA and official PR/run metadata; no self-referential final-SHA placeholder is used. App code, native configuration, Android counter105 and iOS buildNumber are unchanged.
+
+One temporary source copy runs Expo prebuild, one Pods install, then one Release iphonesimulator arm64 build with -jobs2, signing disabled and empty Team. One owned ephemeral iPhone17 Simulator is created, booted, installed and launched without account or authentication actions. Startup PID/process evidence, app-specific errors/crash data and a screenshot after12seconds are captured. A successful launch command alone is not rendered UI PASS: the screenshot still requires independent visual review.
+
+The job has a75-minute cap, no matrix/retry/paid larger-runner fallback or persistent cache. Resource inventories precede dependencies, Pods and compilation; free disk must be at least10GiB initially and6GiB before compilation. Missing tools/runtime, resource shortage, compile/launch failure or crash is retained as a real bounded FAIL. Finally it shuts down/deletes only its own Simulator and removes its own generated source/Pods/DerivedData directory.
+
+The public artifact contains only allowlisted source/build metadata, Pod lock, bounded logs, startup screenshot/selected crash and result receipt; compressed evidence stays below100MiB with3-day retention. It excludes the app bundle, Pods, DerivedData, environment and Keychain dumps. **No actual hosted execution, iOS compile/startup PASS, physical iPhone signing/install, AASA association, login, APNs, store or OTA acceptance is claimed by this source checkpoint.** Existing external device/signing and full native parity requirements above remain open.
