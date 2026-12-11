@@ -86,9 +86,56 @@ class PolicyTests(unittest.TestCase):
     def test_no_kvm_before_large_download(self):
         with tempfile.TemporaryDirectory() as t:
             r=smoke.Runtime(pathlib.Path(t),pathlib.Path(t),dict(RUNNER_ENVIRONMENT='github-hosted'))
-            with mock.patch.object(smoke.os,'uname',return_value=type('U',(),dict(machine='x86_64'))()),mock.patch.object(pathlib.Path,'read_text',return_value='VERSION_ID="24.04"'),mock.patch.object(pathlib.Path,'exists',return_value=False),mock.patch.object(smoke,'download') as download,mock.patch.object(r,'run') as command:
+            with mock.patch.object(smoke.os,'uname',return_value=type('U',(),dict(machine='x86_64'))()),mock.patch.object(pathlib.Path,'read_text',return_value='VERSION_ID="24.04"'),mock.patch.object(pathlib.Path,'lstat',side_effect=FileNotFoundError),mock.patch.object(smoke,'download') as download,mock.patch.object(r,'run') as command:
                 with self.assertRaisesRegex(smoke.Hold,'KVM'):r.preflight(pathlib.Path('/fake/sdk'))
                 download.assert_not_called();command.assert_not_called()
+    def test_existing_character_kvm_permission_is_prepared_before_download(self):
+        with tempfile.TemporaryDirectory() as t:
+            r=smoke.Runtime(pathlib.Path(t),pathlib.Path(t),dict(RUNNER_ENVIRONMENT='github-hosted'))
+            info=mock.Mock(st_mode=smoke.stat.S_IFCHR|0o660,st_dev=1,st_ino=2,st_rdev=3,st_uid=0,st_gid=100)
+            acl=b'# file: /dev/kvm\n# owner: root\n# group: kvm\nuser::rw-\ngroup::rw-\nother::---\n'
+            with mock.patch.object(smoke.os,'uname',return_value=type('U',(),dict(machine='x86_64'))()),mock.patch.object(pathlib.Path,'read_text',return_value='VERSION_ID="24.04"'),mock.patch.object(pathlib.Path,'exists',return_value=True),mock.patch.object(pathlib.Path,'stat',return_value=info),mock.patch.object(pathlib.Path,'lstat',return_value=info),mock.patch.object(pathlib.Path,'glob',return_value=[]),mock.patch.object(smoke.os,'access',side_effect=[False,False,False,False,True,True]),mock.patch.object(smoke.shutil,'which',side_effect=lambda n:'/usr/bin/'+n),mock.patch.object(r,'write'),mock.patch.object(r,'run',return_value=acl) as command,mock.patch.object(smoke,'download') as download:
+                with self.assertRaisesRegex(smoke.Hold,'build-tools'):r.preflight(pathlib.Path('/fake/sdk'))
+                self.assertIn('kvm-grant',[c.args[0] for c in command.call_args_list]);download.assert_not_called()
+    def kvm_states(self,mode=0o660):
+        before=dict(exists=True,character=True,mode=mode,identity=[1,2,3,0,100],readable=False,writable=False)
+        return before,{**before,'readable':True,'writable':True}
+    def test_kvm_acl_grant_and_exact_restore_on_later_failure(self):
+        with tempfile.TemporaryDirectory() as t:
+            r=smoke.Runtime(pathlib.Path(t),pathlib.Path(t),{})
+            before,after=self.kvm_states();acl=b'# file: /dev/kvm\nuser::rw-\ngroup::rw-\nother::---\n'
+            with mock.patch.object(r,'kvm_state',side_effect=[before,before,after,after,before]),mock.patch.object(smoke.shutil,'which',side_effect=lambda n:'/usr/bin/'+n),mock.patch.object(smoke.os,'getuid',return_value=1001),mock.patch.object(r,'run',return_value=acl) as command:
+                r.prepare_kvm();self.assertIsNotNone(r.kvm_restore)
+                self.assertEqual(command.call_args_list[1].args[1],['/usr/bin/sudo','-n','--','/usr/bin/setfacl','-m','u:1001:rw','--','/dev/kvm'])
+                r.deadline=0;self.assertTrue(r.cleanup());self.assertIsNone(r.kvm_restore)
+                self.assertEqual(command.call_args_list[2].args[0],'kvm-restore')
+                self.assertIn('--restore='+str(pathlib.Path(t)/'kvm-original.acl'),command.call_args_list[2].args[1])
+                self.assertEqual((pathlib.Path(t)/'kvm-original.acl').read_bytes(),acl)
+    def test_kvm_mode_fallback_single_grant_and_failed_grant_restores(self):
+        with tempfile.TemporaryDirectory() as t:
+            r=smoke.Runtime(pathlib.Path(t),pathlib.Path(t),{});before,after=self.kvm_states(0o600)
+            with mock.patch.object(r,'kvm_state',side_effect=[before,before,after,before]),mock.patch.object(smoke.shutil,'which',side_effect=lambda n:None if n in ('getfacl','setfacl') else '/usr/bin/'+n),mock.patch.object(r,'run',side_effect=[smoke.Hold('grant timeout'),b'']) as command:
+                with self.assertRaisesRegex(smoke.Hold,'grant timeout'):r.prepare_kvm()
+                self.assertTrue(r.cleanup())
+                self.assertEqual([x.args[0] for x in command.call_args_list],['kvm-grant','kvm-restore'])
+                self.assertEqual(command.call_args_list[0].args[1],['/usr/bin/sudo','-n','--','/usr/bin/chmod','0606','--','/dev/kvm'])
+                self.assertEqual(command.call_args_list[1].args[1],['/usr/bin/sudo','-n','--','/usr/bin/chmod','0600','--','/dev/kvm'])
+    def test_kvm_absent_noncharacter_and_already_accessible_no_permission_commands(self):
+        with tempfile.TemporaryDirectory() as t:
+            r=smoke.Runtime(pathlib.Path(t),pathlib.Path(t),{});before,after=self.kvm_states()
+            with mock.patch.object(r,'run') as command,mock.patch.object(smoke,'download') as download:
+                for state,reason in [({**before,'exists':False},'absent'),({**before,'character':False},'character')]:
+                    with mock.patch.object(r,'kvm_state',return_value=state):
+                        with self.assertRaisesRegex(smoke.Hold,reason):r.prepare_kvm()
+                with mock.patch.object(r,'kvm_state',return_value=after):r.prepare_kvm()
+                command.assert_not_called();download.assert_not_called();self.assertIsNone(r.kvm_restore)
+    def test_kvm_no_access_after_grant_holds_and_replacement_blocks_restore(self):
+        with tempfile.TemporaryDirectory() as t:
+            r=smoke.Runtime(pathlib.Path(t),pathlib.Path(t),{});before,_=self.kvm_states()
+            with mock.patch.object(r,'kvm_state',side_effect=[before,before,before,{**before,'identity':[9,9,9,0,100]}]),mock.patch.object(smoke.shutil,'which',side_effect=lambda n:None if n in ('getfacl','setfacl') else '/usr/bin/'+n),mock.patch.object(r,'run') as command,mock.patch.object(smoke,'download') as download:
+                with self.assertRaisesRegex(smoke.Hold,'read/write'):r.prepare_kvm()
+                self.assertFalse(r.cleanup());self.assertEqual(command.call_count,1);download.assert_not_called()
+                self.assertIn('another node',(pathlib.Path(t)/'cleanup.json').read_text())
     def test_actual_bridge_required_and_install_single_intent(self):
         with tempfile.TemporaryDirectory() as t:
             r=smoke.Runtime(pathlib.Path(t),pathlib.Path(t),{})

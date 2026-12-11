@@ -140,7 +140,7 @@ def stop(process):
 class Runtime:
     def __init__(self, work, evidence, env):
         self.work, self.evidence = work, evidence
-        self.deadline = time.monotonic()+1500; self.processes = []; self.completed = set(); self.counter = 0; self.bridge = False; self.installed = False
+        self.deadline = time.monotonic()+1500; self.processes = []; self.completed = set(); self.counter = 0; self.bridge = False; self.installed = False; self.kvm_restore = None
         self.env = env.copy()
         for key, sub in {'ANDROID_HOME':'sdk', 'ANDROID_SDK_ROOT':'sdk', 'ANDROID_USER_HOME':'android-user', 'ANDROID_PREFS_ROOT':'android-user', 'ANDROID_EMULATOR_HOME':'android-user', 'ANDROID_AVD_HOME':'avd', 'XDG_CACHE_HOME':'cache', 'XDG_CONFIG_HOME':'config', 'TMPDIR':'tmp'}.items():
             (work/sub).mkdir(exist_ok=True); self.env[key] = str(work/sub)
@@ -176,9 +176,56 @@ class Runtime:
         return self.finish(self.spawn(name, argv, cap), seconds, check)
     def adb(self, name, *args, seconds=30, check=True, cap=LOG_CAP):
         return self.run(name, [str(self.tools['adb']), '-P', '5038', '-s', SERIAL, *args], seconds, check, cap)
+    def kvm_state(self):
+        try: node = pathlib.Path('/dev/kvm').lstat()
+        except FileNotFoundError: return dict(exists=False, character=False, readable=False, writable=False)
+        return dict(exists=True, character=stat.S_ISCHR(node.st_mode), mode=stat.S_IMODE(node.st_mode),
+                    identity=[node.st_dev,node.st_ino,node.st_rdev,node.st_uid,node.st_gid],
+                    readable=os.access('/dev/kvm',os.R_OK), writable=os.access('/dev/kvm',os.W_OK))
+    def prepare_kvm(self):
+        before=self.kvm_state(); self.write('kvm-before.json',before)
+        require(before['exists'], 'KVM device absent; no creation, download or TCG')
+        require(before['character'], 'KVM is not an existing character device; no permission change')
+        if not (before['readable'] and before['writable']):
+            sudo=shutil.which('sudo'); require(sudo, 'KVM permission setup requires preinstalled sudo')
+            getacl,setacl=shutil.which('getfacl'),shutil.which('setfacl')
+            if getacl and setacl:
+                saved=self.run('kvm-acl-before',[getacl,'-p','--','/dev/kvm'],10,cap=65536)
+                require(saved.count(b'# file: ')==1 and b'# file: /dev/kvm\n' in saved, 'KVM ACL snapshot must name only existing node')
+                snapshot=self.work/'kvm-original.acl'
+                with snapshot.open('xb') as f: f.write(saved)
+                restore=[sudo,'-n','--',setacl,'--restore='+str(snapshot)]
+                grant=[sudo,'-n','--',setacl,'-m','u:'+str(os.getuid())+':rw','--','/dev/kvm']
+                self.kvm_restore=dict(before=before,argv=restore,method='current-uid-acl',getacl=getacl,saved=saved)
+            else:
+                chmod=shutil.which('chmod'); require(chmod, 'KVM permission setup requires preinstalled chmod')
+                restore=[sudo,'-n','--',chmod,format(before['mode'],'04o'),'--','/dev/kvm']
+                grant=[sudo,'-n','--',chmod,format(before['mode']|0o006,'04o'),'--','/dev/kvm']
+                self.kvm_restore=dict(before=before,argv=restore,method='ephemeral-existing-node-other-rw')
+            # Arm restoration before the single grant, including failed/timed-out grants.
+            self.write('kvm-grant-intent.json',dict(method=self.kvm_restore['method'],uid=os.getuid(),before=before,grant=grant,restore=restore))
+            require(self.kvm_state()['identity']==before['identity'], 'KVM node changed before grant')
+            self.run('kvm-grant',grant,10)
+        after=self.kvm_state(); self.write('kvm-after.json',after)
+        require(after.get('identity')==before['identity'] and after['character'] and after['readable'] and after['writable'], 'KVM read/write unavailable; no download or TCG')
+    def restore_kvm(self):
+        if self.kvm_restore is None: return
+        saved=self.kvm_restore; current=self.kvm_state()
+        require(current.get('identity')==saved['before']['identity'] and current['character'], 'KVM node changed; refuse restoration of another node')
+        # Cleanup gets its own finite command allowance even after the runtime deadline.
+        deadline=self.deadline; self.deadline=max(deadline,time.monotonic()+25)
+        try:
+            self.run('kvm-restore',saved['argv'],10)
+            if saved['method']=='current-uid-acl':
+                actual=self.run('kvm-acl-restored',[saved['getacl'],'-p','--','/dev/kvm'],10,cap=65536)
+                require(actual==saved['saved'], 'KVM original ACL restoration mismatch')
+            after=self.kvm_state(); self.write('kvm-restored.json',after)
+            require(after.get('identity')==saved['before']['identity'] and after['mode']==saved['before']['mode'], 'KVM original mode restoration mismatch')
+            self.kvm_restore=None
+        finally: self.deadline=deadline
     def preflight(self, sdk):
         require(os.uname().machine == 'x86_64' and 'VERSION_ID="24.04"' in pathlib.Path('/etc/os-release').read_text() and self.env.get('RUNNER_ENVIRONMENT') == 'github-hosted', 'standard hosted Ubuntu24.04 x86_64 required')
-        require(pathlib.Path('/dev/kvm').exists() and stat.S_ISCHR(pathlib.Path('/dev/kvm').stat().st_mode) and os.access('/dev/kvm', os.R_OK|os.W_OK), 'KVM read/write unavailable; no download or TCG')
+        self.prepare_kvm()
         for comm in pathlib.Path('/proc').glob('[0-9]*/comm'):
             try: require(not re.fullmatch(r'(?:emulator|qemu-system.*)', comm.read_text().strip()), 'another emulator exists')
             except OSError: pass
@@ -251,6 +298,8 @@ class Runtime:
             if item[0] in self.completed: continue
             try: stop(item[0]); self.finish(item,1,check=False)
             except Exception as e: errors.append(type(e).__name__+': '+str(e))
+        try: self.restore_kvm()
+        except Exception as e: errors.append(type(e).__name__+': '+str(e))
         self.write('cleanup.json',dict(errors=errors,ownedPIDs=[x[0].pid for x in self.processes],allStopped=all(x[0].poll() is not None for x in self.processes)))
         return not errors and all(x[0].poll() is not None for x in self.processes)
 
