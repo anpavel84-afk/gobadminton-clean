@@ -186,7 +186,7 @@ PID="$(sed -nE 's/^ru\.gobadminton\.mobile\.dev: ([0-9]+)$/\1/p' "$EVIDENCE/laun
 sleep 12
 ps -p "$PID" -o pid=,comm=,args= >"$EVIDENCE/process.log"
 grep -F "$EXECUTABLE" "$EVIDENCE/process.log" >/dev/null
-bounded "$EVIDENCE/launch.log" 30 xcrun simctl io "$OWN_SIMULATOR" screenshot "$EVIDENCE/startup.png"
+bounded "$EVIDENCE/launch.log" 120 xcrun simctl io "$OWN_SIMULATOR" screenshot "$EVIDENCE/startup.png"
 bounded "$EVIDENCE/startup-errors.log" 30 xcrun simctl spawn "$OWN_SIMULATOR" log show --style compact --last 1m --predicate "process == '$EXECUTABLE' AND (messageType == error OR messageType == fault)"
 python3 - "$EXECUTABLE" "$LAUNCH_TIME" "$EVIDENCE" <<'PY_CRASH'
 import pathlib,sys

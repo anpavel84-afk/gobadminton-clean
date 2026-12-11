@@ -198,6 +198,7 @@ class SimulatorPolicy(unittest.TestCase):
 
     def test_actual_first_boot_wait_budgets_remain_finite(self):
         actual={name:re.findall(pattern,self.script,re.M) for name,pattern in {
+            'screenshot':r'^bounded "\$EVIDENCE/launch\.log" (\d+) xcrun simctl io "\$OWN_SIMULATOR" screenshot "\$EVIDENCE/startup\.png"$',
             'bootstatus':r'^bounded "\$EVIDENCE/launch\.log" (\d+) xcrun simctl bootstatus "\$OWN_SIMULATOR" -b$',
             'shutdown':r'^    bounded "\$EVIDENCE/cleanup\.log" (\d+) xcrun simctl shutdown "\$OWN_SIMULATOR"$',
             'delete':r'^    bounded "\$EVIDENCE/cleanup\.log" (\d+) xcrun simctl delete "\$OWN_SIMULATOR" \|\| cleanup=\$\?$',
@@ -209,7 +210,7 @@ class SimulatorPolicy(unittest.TestCase):
         startup_waits=sum(map(int,re.findall(r'^sleep (\d+)$',self.script,re.M)))
         actual['nominalLocalSeconds']=[str(local_waits+lipo_waits+startup_waits)]
         self.assertEqual(actual,{'bootstatus':['600'],'shutdown':['120'],'delete':['30'],
-                                 'compile':['2400'],'jobMinutes':['90'],'nominalLocalSeconds':['4752']})
+                                 'compile':['2400'],'screenshot':['120'],'jobMinutes':['90'],'nominalLocalSeconds':['4842']})
         self.assertLess(int(actual['nominalLocalSeconds'][0]),int(actual['jobMinutes'][0])*60)
 
     def test_actual_event_guard_accepts_only_closed_public_head(self):
