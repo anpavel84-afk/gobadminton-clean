@@ -1,3 +1,9 @@
+## Optional guest XCTest extension — source staged, native run pending
+
+The existing optional PR759 job is rebound to accepted native106 source. Its generated project gets one temporary UI-testing target and a separate GuestUI scheme after the existing unsigned app compile. One own fresh Simulator runs ordinary E Skip → manual Moscow → settled Games → Players keyboard/reset → guest Profile/Help → About. About is compared with the compiled CFBundleShortVersionString and CFBundleVersion; Android counter106 is not assumed to be the iOS build.
+
+This source change does not establish a successful Mac XCTest run or signed/physical iOS acceptance. It keeps the standard macos26/Xcode26.4.1 job at90minutes, one2400s app compile, one600s UI test, no retry/signing fallback/account/provider/private writes. Selected public PNGs (at most8), bounded hierarchy and the actual result are retained; the full xcresult/app/Pods are excluded. Existing startup crash/error diagnostics and own Simulator shutdown/delete exit records remain. The optional postdelete inventory check is omitted; nominal configured command budgets total5280s within5400s, with limited overhead/cleanup margin and no wall-time guarantee.
+
 # GoBadminton DEV на iPhone (iOS)
 
 Статус: конфигурация Expo (I1), навигация назад (I2), шрифты (I3), экраны/Modal (I4), медиа HEIC (I5), вход (I6) и polish (I7) в исходниках. iOS-сборка, подпись, установка на устройство и вход на устройстве **NOT_TESTED**. Android-конфигурация (`expo.android`, `versionCode`) не менялась этими шагами.

@@ -6,10 +6,10 @@ source_check() {
   python3 - "$ROOT" <<'PY_SOURCE'
 import hashlib,json,os,pathlib,re,subprocess,sys
 # PY_SOURCE_BEGIN
-BASE = '32290260b1817b68397935d98e2a4a2636518c1e'
-BASE_TREE = '1285991bf1df67b91274680c33cc6d989d61af8f'
-ALLOWED = {'.github/workflows/ios-simulator-smoke.yml','scripts/ci/ios-simulator-smoke.sh','scripts/ci/test_ios_simulator_smoke.py','apps/mobile/IOS.md'}
-PAYLOAD = {'package.json':'6cc359e6ae89f0c4b67ac8ba600bf71b985277cc2598beb584f946aad7fce1ed','pnpm-lock.yaml':'58d7f4bae15a834bc1d3746f77e914087b046f72a2fd04254ea65adaeeb23160','apps/mobile/package.json':'903ecf8139e05963a784903b188f68da64453f8392fe266a58985946b5ad47ba','apps/mobile/app.json':'5ed3d1c21d98d3af43c430dd0449b46e9003c068783ee4ab1dd72b37891746dc','.github/workflows/ci.yml':'5113da5c3dcdf943290da5a45e12c1571de59b8ff029845be28cc66c539226f0'}
+BASE = '0cd0783e52893d09ea7d69a2a64555041bbff8ad'
+BASE_TREE = 'eab1e40b9ad20f71c8382bbd715df00ae8211093'
+ALLOWED = {'.github/workflows/ios-simulator-smoke.yml','scripts/ci/ios-simulator-smoke.sh','scripts/ci/test_ios_simulator_smoke.py','apps/mobile/IOS.md','scripts/ci/ios-guest-ui-project.cjs','scripts/ci/ios-guest-route-ui-test.swift'}
+PAYLOAD = {'package.json':'6cc359e6ae89f0c4b67ac8ba600bf71b985277cc2598beb584f946aad7fce1ed','pnpm-lock.yaml':'58d7f4bae15a834bc1d3746f77e914087b046f72a2fd04254ea65adaeeb23160','apps/mobile/package.json':'903ecf8139e05963a784903b188f68da64453f8392fe266a58985946b5ad47ba','apps/mobile/app.json':'260979c4bb410dfadf5f0b6eede319faca2624ada962916d245e4fd02e379e63','.github/workflows/ci.yml':'5113da5c3dcdf943290da5a45e12c1571de59b8ff029845be28cc66c539226f0'}
 def require(value):
     if not value: raise ValueError('Unadmitted iOS simulator source/event')
 def validate_event(event, context):
@@ -24,7 +24,7 @@ def validate_event(event, context):
     return head['sha']
 def validate_snapshot(head, expected, base_tree, ancestor, changed, dirty, hashes):
     require(head==expected and re.fullmatch('[0-9a-f]{40}',head) is not None)
-    require(base_tree==BASE_TREE and ancestor and set(changed)==ALLOWED and len(changed)==4 and not dirty)
+    require(base_tree==BASE_TREE and ancestor and set(changed)==ALLOWED and len(changed)==6 and not dirty)
     require(hashes==PAYLOAD)
 # PY_SOURCE_END
 root=pathlib.Path(sys.argv[1])
@@ -33,7 +33,7 @@ expected=validate_event(event,os.environ)
 git=lambda *args:subprocess.check_output(['git','-C',str(root),*args],text=True).strip()
 hashes={p:hashlib.sha256((root/p).read_bytes()).hexdigest() for p in PAYLOAD}
 validate_snapshot(git('rev-parse','HEAD'),expected,git('rev-parse',BASE+'^{tree}'),subprocess.run(['git','-C',str(root),'merge-base','--is-ancestor',BASE,expected],stdout=subprocess.DEVNULL).returncode==0,git('diff','--name-only',BASE,expected).splitlines(),git('status','--porcelain'),hashes)
-print(json.dumps({'head':expected,'tree':git('rev-parse','HEAD^{tree}'),'base':BASE,'baseTree':BASE_TREE,'mobileTree':git('rev-parse','HEAD:apps/mobile'),'payloadSHA256':hashes,'workflowSHA256':hashlib.sha256((root/'.github/workflows/ios-simulator-smoke.yml').read_bytes()).hexdigest(),'scriptSHA256':hashlib.sha256((root/'scripts/ci/ios-simulator-smoke.sh').read_bytes()).hexdigest(),'run':os.environ.get('GITHUB_RUN_ID'),'attempt':os.environ.get('GITHUB_RUN_ATTEMPT'),'job':os.environ.get('GITHUB_JOB')}))
+print(json.dumps({'head':expected,'tree':git('rev-parse','HEAD^{tree}'),'base':BASE,'baseTree':BASE_TREE,'mobileTree':git('rev-parse','HEAD:apps/mobile'),'payloadSHA256':hashes,'helperSHA256':{p:hashlib.sha256((root/p).read_bytes()).hexdigest() for p in sorted(ALLOWED)},'workflowSHA256':hashlib.sha256((root/'.github/workflows/ios-simulator-smoke.yml').read_bytes()).hexdigest(),'scriptSHA256':hashlib.sha256((root/'scripts/ci/ios-simulator-smoke.sh').read_bytes()).hexdigest(),'run':os.environ.get('GITHUB_RUN_ID'),'attempt':os.environ.get('GITHUB_RUN_ATTEMPT'),'job':os.environ.get('GITHUB_JOB')}))
 PY_SOURCE
 }
 if [[ "${1:-}" == --source-check ]]; then source_check; exit; fi
@@ -70,20 +70,24 @@ finish() {
   if [[ "$OWN_SIMULATOR" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]]; then
     bounded "$EVIDENCE/cleanup.log" 120 xcrun simctl shutdown "$OWN_SIMULATOR"
     bounded "$EVIDENCE/cleanup.log" 30 xcrun simctl delete "$OWN_SIMULATOR" || cleanup=$?
+
   fi
   python3 - "$EVIDENCE" "$ARTIFACT" "$original" "$cleanup" <<'PY_PACK'
-import hashlib,json,os,pathlib,sys,tempfile,zipfile
+import hashlib,json,os,pathlib,re,sys,tempfile,zipfile
 evidence=pathlib.Path(sys.argv[1]);output=pathlib.Path(sys.argv[2]);original=int(sys.argv[3]);cleanup=int(sys.argv[4])
-allowed={'source.json','policy.log','inventory.log','resources.log','dependencies.log','prebuild.log','pods.log','workspace.json','workspace.stderr.log','xcodebuild.log','Podfile.lock','generated.json','launch.log','process.log','startup-errors.log','startup.png','crash.ips','cleanup.log','simulator.json'}
+allowed={'source.json','policy.log','inventory.log','resources.log','dependencies.log','prebuild.log','pods.log','workspace.json','workspace.stderr.log','xcodebuild.log','Podfile.lock','generated.json','launch.log','process.log','startup-errors.log','startup.png','crash.ips','cleanup.log','simulator.json','guest-project.log','guest-project.json','guest-settings.json','guest-settings.stderr.log','guest-xctest.log','guest-execution.json','guest-summary.json','guest-attachments-manifest.json','guest-export.log'}
 files=[]
+assert len(list(evidence.glob('guest-*.png')))<=8,'At most eight actual public screenshots'
 for p in sorted(evidence.iterdir()):
-    if p.name not in allowed or not p.is_file() or p.is_symlink(): raise ValueError('Unexpected evidence')
+    guest=re.fullmatch(r'guest-(?:0[1-7]-[a-z]+|08-failure)(?:-hierarchy)?\.(?:png|txt)',p.name) is not None
+    if (p.name not in allowed and not guest) or not p.is_file() or p.is_symlink(): raise ValueError('Unexpected evidence')
+    if p.suffix=='.txt' and p.stat().st_size>256*1024: raise ValueError('Hierarchy cap')
     if p.suffix=='.log':
         raw=p.read_bytes()
         if len(raw)>2*1024*1024:p.write_bytes(b'TRIMMED_TO_FINAL_2MIB\n'+raw[-2*1024*1024:])
     if p.stat().st_size>16*1024*1024: raise ValueError('Evidence file too large')
     files.append({'name':p.name,'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()})
-receipt={'schema':'UNSIGNED_IOS_SIMULATOR_SMOKE_V1','originalExit':original,'ownSimulatorCleanupExit':cleanup,'status':'COMPILE_INSTALL_LAUNCH_CAPTURED_VISUAL_REVIEW_PENDING' if original==cleanup==0 else 'FAILED_RETAINED_NO_RETRY','files':files,'visualReview':'PENDING' if original==cleanup==0 else 'NOT_EVALUATED','claims':'Unsigned Simulator only. Screenshot requires independent visual review; launch exit0 alone is not rendered UI PASS. No physical iPhone/signing/account/auth/APNs/store/OTA claim.'}
+receipt={'schema':'UNSIGNED_IOS_SIMULATOR_SMOKE_V1','originalExit':original,'ownSimulatorCleanupExit':cleanup,'status':'COMPILE_GUEST_XCTEST_CAPTURED_VISUAL_REVIEW_PENDING' if original==cleanup==0 else 'FAILED_RETAINED_NO_RETRY','files':files,'visualReview':'PENDING' if original==cleanup==0 else 'NOT_EVALUATED','claims':'Unsigned Simulator only. Screenshot requires independent visual review; launch exit0 alone is not rendered UI PASS. No physical iPhone/signing/account/auth/APNs/store/OTA claim.'}
 (evidence/'receipt.json').write_text(json.dumps(receipt,indent=2)+'\n')
 # The fixed upload path is published only after the complete archive passes its cap.
 # Own staging is removed on success and every failure; existing output is never replaced.
@@ -92,6 +96,8 @@ with tempfile.TemporaryDirectory(prefix=output.name+'.',dir=output.parent) as st
     with zipfile.ZipFile(staged,'x',compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:
         for p in sorted(evidence.iterdir()):z.write(p,p.name)
     if staged.stat().st_size>99*1024*1024: raise ValueError('Compressed evidence exceeds safe100MiB upload bound')
+    with zipfile.ZipFile(staged) as z:
+        if z.testzip() is not None:raise ValueError('Evidence ZIP CRC')
     os.link(staged,output)
 PY_PACK
   packed=$?
@@ -168,27 +174,86 @@ BUNDLE=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist"
 EXECUTABLE=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Info.plist")
 [[ "$BUNDLE" == ru.gobadminton.mobile.dev && "$EXECUTABLE" =~ ^[A-Za-z0-9_]+$ ]]
 python3 - "$APP" "$EXECUTABLE" "$BUNDLE" "$EVIDENCE/generated.json" <<'PY_GENERATED'
-import hashlib,json,pathlib,subprocess,sys
+import hashlib,json,pathlib,plistlib,re,subprocess,sys
 app=pathlib.Path(sys.argv[1])
 built_archs=subprocess.check_output(['xcrun','lipo','-archs',str(app/sys.argv[2])],text=True,timeout=30).split()
 assert built_archs==['arm64'],'Built executable must contain exactly arm64'
-pathlib.Path(sys.argv[4]).write_text(json.dumps({'bundleIdentifier':sys.argv[3],'executableSHA256':hashlib.sha256((app/sys.argv[2]).read_bytes()).hexdigest(),'InfoPlistSHA256':hashlib.sha256((app/'Info.plist').read_bytes()).hexdigest(),'platform':'iphonesimulator','configuration':'Release','arch':built_archs[0],'signed':False},indent=2)+'\n')
+info=plistlib.loads((app/'Info.plist').read_bytes())
+version,build=info['CFBundleShortVersionString'],info['CFBundleVersion']
+assert all(isinstance(v,str) and re.fullmatch(r'[0-9]+(?:\.[0-9]+){0,2}',v) for v in (version,build)),'Actual native version/build required'
+pathlib.Path(sys.argv[4]).write_text(json.dumps({'bundleIdentifier':sys.argv[3],'executableSHA256':hashlib.sha256((app/sys.argv[2]).read_bytes()).hexdigest(),'InfoPlistSHA256':hashlib.sha256((app/'Info.plist').read_bytes()).hexdigest(),'platform':'iphonesimulator','configuration':'Release','arch':built_archs[0],'signed':False,'nativeVersion':version,'nativeBuild':build},indent=2)+'\n')
 PY_GENERATED
+bounded "$EVIDENCE/guest-project.log" 30 node "$WORK/scripts/ci/ios-guest-ui-project.cjs" "$WORK" "$EVIDENCE/generated.json" "$EVIDENCE/guest-project.json"
+bounded "$EVIDENCE/guest-settings.json" 60 xcodebuild -workspace "$WORKSPACE" -scheme GuestUI -configuration Release -sdk iphonesimulator -showBuildSettings -json ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM=
+python3 - "$EVIDENCE/guest-settings.json" "$SCHEME" <<'PY_UI_SETTINGS'
+import json,sys
+rows=[r['buildSettings'] for r in json.load(open(sys.argv[1])) if r['target']=='GuestUITests']
+assert len(rows)==1,'One actual UI target settings record'
+s=rows[0]
+assert s['PRODUCT_TYPE']=='com.apple.product-type.bundle.ui-testing' and s['TEST_TARGET_NAME']==sys.argv[2]
+assert s.get('TEST_HOST','')==s.get('BUNDLE_LOADER','')=='' and s['CODE_SIGNING_ALLOWED']=='NO' and s['CODE_SIGNING_REQUIRED']=='NO'
+assert s['ARCHS']=='arm64' and s['PLATFORM_NAME']=='iphonesimulator' and s['TARGETED_DEVICE_FAMILY']=='1,2'
+PY_UI_SETTINGS
 OWN_SIMULATOR="$(xcrun simctl create "GoBadminton-522-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$RUNTIME")"
 [[ "$OWN_SIMULATOR" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]]
 bounded "$EVIDENCE/launch.log" 30 xcrun simctl boot "$OWN_SIMULATOR"
 bounded "$EVIDENCE/launch.log" 600 xcrun simctl bootstatus "$OWN_SIMULATOR" -b
-bounded "$EVIDENCE/launch.log" 120 xcrun simctl install "$OWN_SIMULATOR" "$APP"
 LAUNCH_TIME="$(date +%s)"
-bounded "$EVIDENCE/launch.log" 30 xcrun simctl launch "$OWN_SIMULATOR" "$BUNDLE"
-PID="$(sed -nE 's/^ru\.gobadminton\.mobile\.dev: ([0-9]+)$/\1/p' "$EVIDENCE/launch.log")"
-[[ "$PID" =~ ^[0-9]+$ ]]
-sleep 12
-ps -p "$PID" -o pid=,comm=,args= >"$EVIDENCE/process.log"
-grep -F "$EXECUTABLE" "$EVIDENCE/process.log" >/dev/null
-bounded "$EVIDENCE/launch.log" 120 xcrun simctl io "$OWN_SIMULATOR" screenshot "$EVIDENCE/startup.png"
-bounded "$EVIDENCE/startup-errors.log" 30 xcrun simctl spawn "$OWN_SIMULATOR" log show --style compact --last 1m --predicate "process == '$EXECUTABLE' AND (messageType == error OR messageType == fault)"
-python3 - "$EXECUTABLE" "$LAUNCH_TIME" "$EVIDENCE" <<'PY_CRASH'
+UI_EXIT=0
+bounded "$EVIDENCE/guest-xctest.log" 600 xcodebuild -workspace "$WORKSPACE" -scheme GuestUI -configuration Release -sdk iphonesimulator -destination "id=$OWN_SIMULATOR" -derivedDataPath "$DERIVED" -jobs 2 ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM= -parallel-testing-enabled NO -only-testing:GuestUITests/GuestRoute/testGuestRoute -resultBundlePath "$TMP_ROOT/Guest.xcresult" test || UI_EXIT=$?
+printf '{"nativeTestExit":%s,"ownSimulator":"%s","retryCount":0}\n' "$UI_EXIT" "$OWN_SIMULATOR" >"$EVIDENCE/guest-execution.json"
+EXPORT_EXIT=0
+bounded "$EVIDENCE/guest-export.log" 30 python3 - "$TMP_ROOT/Guest.xcresult" "$TMP_ROOT/attachments" "$EVIDENCE" "$UI_EXIT" <<'PY_GUEST_EXPORT' || EXPORT_EXIT=$?
+import json,pathlib,re,shutil,subprocess,sys,time
+result,out,evidence=map(pathlib.Path,sys.argv[1:4]);native=int(sys.argv[4]);deadline=time.monotonic()+26
+assert result.is_dir() and not out.exists(),'Own result bundle required/no retry'
+def call(args,cap=2*1024*1024):
+    p=subprocess.run(['xcrun','xcresulttool',*args],capture_output=True,timeout=max(.1,deadline-time.monotonic()))
+    assert len(p.stdout)+len(p.stderr)<=cap,'Result tool output cap'
+    print(p.stdout.decode(errors='replace'));print(p.stderr.decode(errors='replace'),file=sys.stderr)
+    if p.returncode:raise ValueError('Actual xcresulttool refused supported command: '+str(p.returncode))
+    return p.stdout
+for command,flags in [(['help','export','attachments'],['--path','--output-path']),(['help','get','test-results','summary'],['--path'])]:
+    helptext=call(command).decode()
+    assert all(f in helptext for f in flags),'Actual built-in result help flags unavailable'
+call(['export','attachments','--path',str(result),'--output-path',str(out)])
+summary=call(['get','test-results','summary','--path',str(result)])
+assert len(summary)<=1024*1024
+(evidence/'guest-summary.json').write_bytes(summary)
+manifest=out/'manifest.json';assert manifest.is_file() and manifest.stat().st_size<=1024*1024,'Bounded attachments manifest'
+raw=manifest.read_bytes();data=json.loads(raw);(evidence/'guest-attachments-manifest.json').write_bytes(raw)
+records=[]
+def visit(value):
+    if isinstance(value,dict):
+        file=value.get('exportedFileName',value.get('fileName'));name=value.get('suggestedHumanReadableName',value.get('name'))
+        if isinstance(file,str) and isinstance(name,str):records.append((file,name))
+        for v in value.values():visit(v)
+    elif isinstance(value,list):
+        for v in value:visit(v)
+visit(data)
+expected={'01-entry','02-city','03-games','04-keyboard','05-reset','06-help','07-about','08-failure'};selected=set();screens=0
+for filename,name in records:
+    labels=[label for label in expected if name==label or name.startswith(label+'.') or name.startswith(label+'-hierarchy')]
+    if not labels:continue
+    assert len(labels)==1
+    part=pathlib.PurePosixPath(filename);assert not part.is_absolute() and '..' not in part.parts and '\\' not in filename
+    source=out.joinpath(*part.parts);assert source.is_file() and not source.is_symlink() and source.resolve().is_relative_to(out.resolve())
+    hierarchy='-hierarchy' in name
+    suffix='.txt' if hierarchy else '.png';target='guest-'+labels[0]+('-hierarchy' if hierarchy else '')+suffix
+    assert target not in selected,'Ambiguous exported milestone';selected.add(target)
+    assert source.stat().st_size<=(256*1024 if hierarchy else 16*1024*1024),'Selected attachment size cap'
+    b=source.read_bytes()
+    if not hierarchy:
+        assert b.startswith(b'\x89PNG\r\n\x1a\n') and len(b)>1024,'Actual PNG required';screens+=1;assert screens<=8
+    (evidence/target).write_bytes(b)
+if native==0:
+    j=json.loads(summary)
+    assert j['totalTestCount']==j['passedTests']==1 and j['failedTests']==j['skippedTests']==0,'One actual passing test required'
+    assert all('guest-'+n+'.png' in selected for n in expected if n!='08-failure'),'Seven actual route milestone PNGs required'
+PY_GUEST_EXPORT
+DIAGNOSTIC_EXIT=0
+bounded "$EVIDENCE/startup-errors.log" 30 xcrun simctl spawn "$OWN_SIMULATOR" log show --style compact --last 1m --predicate "process == '$EXECUTABLE' AND (messageType == error OR messageType == fault)" || DIAGNOSTIC_EXIT=$?
+python3 - "$EXECUTABLE" "$LAUNCH_TIME" "$EVIDENCE" <<'PY_CRASH' || DIAGNOSTIC_EXIT=$?
 import pathlib,sys
 name,start,evidence=sys.argv[1],int(sys.argv[2]),pathlib.Path(sys.argv[3])
 reports=pathlib.Path.home()/'Library/Logs/DiagnosticReports'
@@ -197,6 +262,7 @@ if crashes:
     latest=max(crashes,key=lambda p:p.stat().st_mtime)
     (evidence/'crash.ips').write_bytes(latest.read_bytes()[:2*1024*1024])
     raise SystemExit('Owned app startup crash; preserve evidence, no retry')
-png=(evidence/'startup.png').read_bytes()
-assert png.startswith(b'\x89PNG\r\n\x1a\n') and len(png)>1024,'Missing actual startup screenshot'
 PY_CRASH
+[[ "$UI_EXIT" == 0 ]] || exit "$UI_EXIT"
+[[ "$EXPORT_EXIT" == 0 ]] || exit "$EXPORT_EXIT"
+[[ "$DIAGNOSTIC_EXIT" == 0 ]] || exit "$DIAGNOSTIC_EXIT"

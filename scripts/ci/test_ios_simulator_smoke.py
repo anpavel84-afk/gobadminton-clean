@@ -4,6 +4,9 @@ import ast
 import copy
 import json
 import pathlib
+import plistlib
+import shutil
+import xml.etree.ElementTree as ET
 import re
 import shlex
 import subprocess
@@ -64,17 +67,31 @@ def validate_script(text):
                   'resources before-pods 6','resources before-compile 6',
                   'export DEVELOPER_DIR=/Applications/Xcode_26.4.1.app/Contents/Developer',
                   'git -C "$ROOT" archive HEAD','pnpm install --frozen-lockfile --filter @gobadminton/mobile...',
-                  'pnpm exec expo prebuild --platform ios --no-install','ps -p "$PID"','sleep 12',
-                  'COMPILE_INSTALL_LAUNCH_CAPTURED_VISUAL_REVIEW_PENDING','xcrun simctl shutdown "$OWN_SIMULATOR"',
+                  'pnpm exec expo prebuild --platform ios --no-install','-only-testing:GuestUITests/GuestRoute/testGuestRoute',
+                  'COMPILE_GUEST_XCTEST_CAPTURED_VISUAL_REVIEW_PENDING','xcrun simctl shutdown "$OWN_SIMULATOR"',
                   'xcrun simctl delete "$OWN_SIMULATOR"','rm -rf -- "$TMP_ROOT"',"zipfile.ZipFile(staged,'x'",'os.link(staged,output)','99*1024*1024']:
         require(token in text)
-    for command in [r'\bpod install\b',r'^bounded "\$EVIDENCE/xcodebuild.log" 2400 xcodebuild -workspace ',r'^OWN_SIMULATOR="\$\(xcrun simctl create ',r'120 xcrun simctl install ',r'30 xcrun simctl launch ']:
+    for command in [r'\bpod install\b',r'^bounded "\$EVIDENCE/xcodebuild.log" 2400 xcodebuild -workspace ',r'^OWN_SIMULATOR="\$\(xcrun simctl create ',r'^bounded "\$EVIDENCE/guest-xctest.log" 600 xcodebuild -workspace ']:
         require(len(re.findall(command,text,re.M)) == 1)
     build=[line for line in text.splitlines() if line.startswith('bounded "$EVIDENCE/xcodebuild.log" 2400 xcodebuild -workspace ')]
     require(len(build)==1)
     argv=shlex.split(build[0])
     require('-arch' not in argv and [x for x in argv if x.startswith('ARCHS=')]==['ARCHS=arm64'])
     require('-destination' in argv and argv[argv.index('-destination')+1]=='generic/platform=iOS Simulator')
+    commands=[shlex.split(line.split(' || ',1)[0]) for line in text.splitlines() if line.startswith('bounded ') and ' xcodebuild ' in line]
+    require(len(commands)==4)
+    configured=[args for args in commands if '-configuration' in args]
+    require(len(configured)==3)
+    inventory=[args for args in commands if '-configuration' not in args]
+    require(len(inventory)==1 and '-list' in inventory[0] and '-json' in inventory[0])
+    for args in configured:
+        require(args[args.index('-configuration')+1]=='Release' and args[args.index('-sdk')+1]=='iphonesimulator')
+        require('-arch' not in args and [v for v in args if v.startswith('ARCHS=')]==['ARCHS=arm64'])
+        for name,value in [('CODE_SIGNING_ALLOWED','NO'),('CODE_SIGNING_REQUIRED','NO'),('CODE_SIGN_IDENTITY',''),('DEVELOPMENT_TEAM','')]:
+            require([v for v in args if v.startswith(name+'=')]==[name+'='+value])
+        if '-jobs' in args:require(args[args.index('-jobs')+1]=='2')
+    require('simctl install ' not in text and 'simctl launch ' not in text)
+    require('-parallel-testing-enabled NO' in text and 'DIAGNOSTIC_EXIT' in text and 'UI_EXIT' in text and 'EXPORT_EXIT' in text)
     require(text.index('xcrun simctl list --json') < text.index('pnpm install --frozen-lockfile'))
     require(not re.search(r'-allowProvisioning|xcodebuild[^\n]*\barchive\b|security (?:find|import)|eas build|simctl (?:erase|delete) all|sudo |--device|HOME=|CODEX_HOME=',text))
 
@@ -167,6 +184,15 @@ class SimulatorPolicy(unittest.TestCase):
             with self.subTest(after=after),self.assertRaises(ValueError):
                 validate_script(self.script.replace(before,after,1))
 
+    def test_guest_test_argv_is_single_owned_unsigned_and_no_retries(self):
+        line=[x for x in self.script.splitlines() if x.startswith('bounded "$EVIDENCE/guest-xctest.log" 600 xcodebuild ')]
+        self.assertEqual(len(line),1);argv=shlex.split(line[0].split(' || UI_EXIT=$?')[0])
+        self.assertEqual(argv[argv.index('-destination')+1],'id=$OWN_SIMULATOR')
+        self.assertIn('-only-testing:GuestUITests/GuestRoute/testGuestRoute',argv)
+        self.assertEqual(argv[argv.index('-parallel-testing-enabled')+1],'NO')
+        self.assertEqual(argv[-1],'test');self.assertIn('CODE_SIGNING_ALLOWED=NO',argv)
+        self.assertNotIn('-retry-tests-on-failure',argv);self.assertNotIn('-test-iterations',argv)
+
     def test_actual_generated_architecture_requires_observed_macho_arm64(self):
         code=self.script.split("<<'PY_GENERATED'\n",1)[1].split('\nPY_GENERATED',1)[0]
         # Controlled lipo responses exercise evidence/guard policy, not native compilation.
@@ -174,7 +200,7 @@ class SimulatorPolicy(unittest.TestCase):
             app=pathlib.Path(directory)/'Synthetic.app'
             app.mkdir()
             (app/'Synthetic').write_bytes(b'synthetic executable fixture, not MachO')
-            (app/'Info.plist').write_bytes(b'synthetic plist fixture')
+            (app/'Info.plist').write_bytes(plistlib.dumps(dict(CFBundleShortVersionString='0.1.0',CFBundleVersion='1')))
             output=pathlib.Path(directory)/'generated.json'
             args=['inline-generated',str(app),'Synthetic','ru.gobadminton.mobile.dev',str(output)]
             command=['xcrun','lipo','-archs',str(app/'Synthetic')]
@@ -198,7 +224,7 @@ class SimulatorPolicy(unittest.TestCase):
 
     def test_actual_first_boot_wait_budgets_remain_finite(self):
         actual={name:re.findall(pattern,self.script,re.M) for name,pattern in {
-            'screenshot':r'^bounded "\$EVIDENCE/launch\.log" (\d+) xcrun simctl io "\$OWN_SIMULATOR" screenshot "\$EVIDENCE/startup\.png"$',
+            'UITest':r'^bounded "\$EVIDENCE/guest-xctest\.log" (\d+) xcodebuild -workspace ',
             'bootstatus':r'^bounded "\$EVIDENCE/launch\.log" (\d+) xcrun simctl bootstatus "\$OWN_SIMULATOR" -b$',
             'shutdown':r'^    bounded "\$EVIDENCE/cleanup\.log" (\d+) xcrun simctl shutdown "\$OWN_SIMULATOR"$',
             'delete':r'^    bounded "\$EVIDENCE/cleanup\.log" (\d+) xcrun simctl delete "\$OWN_SIMULATOR" \|\| cleanup=\$\?$',
@@ -210,7 +236,7 @@ class SimulatorPolicy(unittest.TestCase):
         startup_waits=sum(map(int,re.findall(r'^sleep (\d+)$',self.script,re.M)))
         actual['nominalLocalSeconds']=[str(local_waits+lipo_waits+startup_waits)]
         self.assertEqual(actual,{'bootstatus':['600'],'shutdown':['120'],'delete':['30'],
-                                 'compile':['2400'],'screenshot':['120'],'jobMinutes':['90'],'nominalLocalSeconds':['4842']})
+                                 'compile':['2400'],'UITest':['600'],'jobMinutes':['90'],'nominalLocalSeconds':['5280']})
         self.assertLess(int(actual['nominalLocalSeconds'][0]),int(actual['jobMinutes'][0])*60)
 
     def test_actual_event_guard_accepts_only_closed_public_head(self):
@@ -233,11 +259,11 @@ class SimulatorPolicy(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.guards['validate_event'](fixture_event(),{**CONTEXT,'GITHUB_EVENT_NAME':'push'})
 
-    def test_actual_snapshot_guard_fixed_base_exact4_and_payload(self):
+    def test_actual_snapshot_guard_fixed_base_exact6_and_payload(self):
         g=self.guards
         g['validate_snapshot']('a'*40,'a'*40,g['BASE_TREE'],True,list(g['ALLOWED']),'',dict(g['PAYLOAD']))
-        self.assertEqual(len(g['ALLOWED']),4)
-        self.assertEqual(g['BASE'],'32290260b1817b68397935d98e2a4a2636518c1e')
+        self.assertEqual(len(g['ALLOWED']),6)
+        self.assertEqual(g['BASE'],'0cd0783e52893d09ea7d69a2a64555041bbff8ad')
 
     def test_actual_snapshot_guard_rejects_extra_missing_dirty_or_changed_app(self):
         g=self.guards
@@ -326,6 +352,58 @@ class SimulatorPolicy(unittest.TestCase):
             self.assertNotEqual(refused.returncode,0)
             self.assertEqual(output.read_bytes(),b'preexisting-owned-control')
             self.assertEqual(list(root.glob(output.name+'.*')),[])
+
+    def test_guest_project_constructor_and_scheme_are_test_to_app_only(self):
+        helper=ROOT/'scripts/ci/ios-guest-ui-project.cjs'
+        code="""const h=require(process.argv[1]);
+const app='13B07F861A680F5B00A75B9A',root='83CBB9F71A601CBA00E9B192';
+const o={PBXNativeTarget:{[app]:{isa:'PBXNativeTarget',name:'GoBadmintonDEV',productType:'"com.apple.product-type.application"',buildConfigurationList:'CFG',dependencies:[]}},PBXProject:{[root]:{mainGroup:'MAIN',productRefGroup:'PRODUCTS',targets:[{value:app}],attributes:{}}},PBXGroup:{MAIN:{children:[]},PRODUCTS:{children:[]}},XCConfigurationList:{CFG:{buildConfigurations:[{value:'RELEASE'}]}},XCBuildConfiguration:{RELEASE:{buildSettings:{IPHONEOS_DEPLOYMENT_TARGET:'16.4'}}}};
+const before=JSON.stringify(o.PBXNativeTarget[app]);const project={hash:{project:{objects:o}},getFirstProject:()=>({uuid:root}),writeSync:()=>JSON.stringify(o)};
+const result=h.assemble(project,{bundleIdentifier:'ru.gobadminton.mobile.dev',nativeVersion:'0.1.0',nativeBuild:'1'});
+let refused=false;try{h.assemble(project,{bundleIdentifier:'ru.gobadminton.mobile.dev',nativeVersion:'0.1.0',nativeBuild:'1'});}catch(e){refused=true;}
+console.log(JSON.stringify({result,objects:o,appID:app,appUnchanged:before===JSON.stringify(o.PBXNativeTarget[app]),duplicateRefused:refused,scheme:h.scheme(result,'GoBadmintonDEV.xcodeproj')}));"""
+        observed=json.loads(subprocess.check_output([shutil.which('node') or '/missing-node','-e',code,str(helper)],timeout=15))
+        self.assertTrue(observed['appUnchanged']);self.assertTrue(observed['duplicateRefused']);self.assertEqual(len(observed['result']['additions']),12)
+        o=observed['objects'];ui=observed['result']['uiID'];app=observed['appID'];target=o['PBXNativeTarget'][ui]
+        self.assertEqual(target['productType'],'"com.apple.product-type.bundle.ui-testing"');self.assertEqual(len(target['buildPhases']),3)
+        dependencies=target['dependencies'];self.assertEqual(len(dependencies),1)
+        self.assertEqual(o['PBXTargetDependency'][dependencies[0]['value']]['target'],app);self.assertEqual(o['PBXNativeTarget'][app]['dependencies'],[])
+        for identifier in ('F52200000000000000000009','F52200000000000000000010'):
+            settings=o['XCBuildConfiguration'][identifier]['buildSettings'];self.assertEqual(settings['TEST_TARGET_NAME'],'"GoBadmintonDEV"');self.assertNotIn('TEST_HOST',settings);self.assertNotIn('BUNDLE_LOADER',settings)
+        scheme=ET.fromstring(observed['scheme']);self.assertEqual(len(scheme.findall('.//TestableReference')),1)
+        self.assertEqual(scheme.find('TestAction').get('buildConfiguration'),'Release');self.assertEqual(scheme.find('TestAction').get('shouldUseLaunchSchemeArgsEnv'),'NO')
+        self.assertEqual({e.get('key'):e.get('value') for e in scheme.findall('.//EnvironmentVariable')},{'EXPECTED_NATIVE_VERSION':'0.1.0','EXPECTED_NATIVE_BUILD':'1'})
+        self.assertIsNone(scheme.find('.//CommandLineArguments'))
+
+    def test_swift_guest_route_keeps_native_queries_and_actual_build_only(self):
+        swift=(ROOT/'scripts/ci/ios-guest-route-ui-test.swift').read_text()
+        for token in ['import XCTest','func testGuestRoute() throws','continueAfterFailure = false','app.launch()','isHittable','Ambiguous scroll','EXPECTED_NATIVE_VERSION','EXPECTED_NATIVE_BUILD','Пропустить','Выбрать Москва','Имя игрока','UITest522Z','Сбросить фильтры','Профиль','Помощь','О сервисе →','XCTAttachment(screenshot:','XCTAttachment(string:','prefix(65536)','captures < (failure ? 8 : 7)']:
+            self.assertIn(token,swift)
+        self.assertEqual(swift.count('func testGuestRoute()'),1);self.assertEqual(swift.count('app.launch()'),1)
+        for forbidden in ['launchArguments','launchEnvironment','coordinate(', 'openURL(', 'terminate()', 'removePersistentDomain','(106)']:
+            self.assertNotIn(forbidden,swift)
+        self.assertIn(r'\(version) (\(build))',swift)
+
+    def test_actual_guest_export_is_bounded_selected_and_checks_one_real_result(self):
+        code=self.script.split("<<'PY_GUEST_EXPORT' || EXPORT_EXIT=$?\n",1)[1].split('\nPY_GUEST_EXPORT',1)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            root=pathlib.Path(directory);result=root/'Guest.xcresult';result.mkdir()
+            for total in (1,0):
+                out=root/('attachments'+str(total));evidence=root/('evidence'+str(total));evidence.mkdir()
+                def run(argv,**kwargs):
+                    if 'help' in argv:return subprocess.CompletedProcess(argv,0,b'--path --output-path',b'')
+                    if 'export' in argv:
+                        out.mkdir();records=[]
+                        for name in ['01-entry','02-city','03-games','04-keyboard','05-reset','06-help','07-about']:
+                            filename=name+'.png';(out/filename).write_bytes(b'\x89PNG\r\n\x1a\n'+b'x'*1100);records.append(dict(exportedFileName=filename,suggestedHumanReadableName=filename))
+                        (out/'manifest.json').write_text(json.dumps([dict(attachments=records)]));return subprocess.CompletedProcess(argv,0,b'exported',b'')
+                    return subprocess.CompletedProcess(argv,0,json.dumps(dict(totalTestCount=total,passedTests=total,failedTests=0,skippedTests=0)).encode(),b'')
+                args=['inline-export',str(result),str(out),str(evidence),'0']
+                with mock.patch.object(sys,'argv',args),mock.patch.object(subprocess,'run',side_effect=run):
+                    if total:exec(compile(code,'<actual guest export>','exec'),{})
+                    else:
+                        with self.assertRaisesRegex(AssertionError,'One actual passing test'):exec(compile(code,'<actual guest export>','exec'),{})
+                self.assertEqual(len(list(evidence.glob('guest-*.png'))),7)
 
     def test_actual_owned_command_timeout_and_exit_preservation(self):
         code=self.script.split("<<'PY_BOUNDED'\n",1)[1].split('\nPY_BOUNDED',1)[0]
