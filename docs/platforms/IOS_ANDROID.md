@@ -1,3 +1,11 @@
+## #522 · native107 Finder opacity ownership · SOURCE ONLY / PARTIAL · 2026-12-11
+
+Android source `versionCode: 107` packages Finder candidate `7b7d3c751545e7c3e8521bbfe5e85f1991357d11`; independent source QA `04e2f9d432dbabaafe292442f6781960fb6965e7a45c94edf5c2dc905c552d36` is PASS with no remaining findings. Outgoing and incoming cards own separate opacity bindings; the incoming 160 ms fade waits for its matched native layout. Pre-focus geometry is measured without granting action or reveal authority.
+
+This metadata checkpoint changes only the Android counter and 18 existing numeric expectations across 16 fixtures. Those executions overlap existing cases. The two reviewed feature files, Android package/version name, SDK, dependencies, assets, intent filters and iOS configuration remain unchanged.
+
+SOURCE ONLY / PARTIAL: final metadata QA, current Product CI/M107/DEV/owned APK/device evidence remain UNBOUND. The actual106 outgoing-card recenter movie FAIL remains retained; source tests do not establish native107 visual acceptance. Full native parity remains mandatory; historical suffixes below keep their exact scope and FAIL history.
+
 ## #522 · native106 Finder/About release metadata · SOURCE ONLY / PARTIAL · 2026-12-11
 
 Android source `versionCode: 106` packages reviewed candidate `fff96169c38d5d69d0ba52d21b53f8711c36b124`; independent source QA `75d3d18cb959ef5ca092dca9450b95b6ebd5cdba4129899ec426ba4e96474705` is PASS with no findings. Guest skip reuses the existing masked next-card handoff, preserving the outgoing RIGHT command guards. About reads the native iOS build number before its existing Expo fallback; actual iOS UI proof is separate.
