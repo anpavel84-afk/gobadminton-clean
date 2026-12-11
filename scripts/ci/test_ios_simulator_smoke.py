@@ -3,6 +3,7 @@
 import ast
 import copy
 import json
+import os
 import pathlib
 import plistlib
 import shutil
@@ -409,9 +410,13 @@ console.log(JSON.stringify({result,objects:o,appID:app,appUnchanged:before===JSO
         for forbidden in ['launchArguments','launchEnvironment','coordinate(', 'openURL(', 'terminate()', 'removePersistentDomain','(106)']:
             self.assertNotIn(forbidden,swift)
         self.assertIn(r'\(version) (\(build))',swift)
+        city=swift.split('city.typeText("Москва")',1)[1].split('capture("02-city")',1)[0]
+        self.assertIn('for attempt in 0..<3',city);self.assertIn('try scroll().swipeUp()',city)
+        self.assertIn('results.filter { $0.exists && $0.isEnabled }.count == 1',city)
+        self.assertIn('matches("Выбрать Москва").count == 1',city)
 
     def test_actual_guest_export_is_bounded_selected_and_checks_one_real_result(self):
-        code=self.script.split("<<'PY_GUEST_EXPORT' || EXPORT_EXIT=$?\n",1)[1].split('\nPY_GUEST_EXPORT',1)[0]
+        code=self.script.split("<<'PY_GUEST_EXPORT'\n",1)[1].split('\nPY_GUEST_EXPORT',1)[0]
         with tempfile.TemporaryDirectory() as directory:
             root=pathlib.Path(directory);result=root/'Guest.xcresult';result.mkdir()
             for total in (1,0):
@@ -430,6 +435,46 @@ console.log(JSON.stringify({result,objects:o,appID:app,appUnchanged:before===JSO
                     else:
                         with self.assertRaisesRegex(AssertionError,'One actual passing test'):exec(compile(code,'<actual guest export>','exec'),{})
                 self.assertEqual(len(list(evidence.glob('guest-*.png'))),7)
+
+    def test_actual_export_stage_runs_through_bounded_and_preserves_validation_failure(self):
+        # Execute the real shell wrapper plus the real export stage. A direct exec of
+        # the Python body cannot catch stdin being consumed by the wrapper itself.
+        wrapper=self.script.split('bounded() {\n',1)[1].split('\n}\nfinish()',1)[0]
+        stage=self.script.split('EXPORT_EXIT=0\n',1)[1].split('\nDIAGNOSTIC_EXIT=0',1)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            root=pathlib.Path(directory);tools=root/'bin';tools.mkdir()
+            xcrun=tools/'xcrun'
+            xcrun.write_text("""#!/usr/bin/env python3
+import json,pathlib,sys
+root=pathlib.Path(__file__).parent
+(root/'executed').write_text('actual child executed')
+if (root/'refuse').exists():raise SystemExit(17)
+if 'help' in sys.argv:print('--path --output-path')
+elif 'export' in sys.argv:
+    out=pathlib.Path(sys.argv[sys.argv.index('--output-path')+1]);out.mkdir();records=[]
+    for name in ['01-entry','02-city','03-games','04-keyboard','05-reset','06-help','07-about']:
+        filename=name+'.png';(out/filename).write_bytes(b'\\x89PNG\\r\\n\\x1a\\n'+b'x'*1100)
+        records.append(dict(exportedFileName=filename,suggestedHumanReadableName=filename))
+    (out/'manifest.json').write_text(json.dumps([dict(attachments=records)]))
+else:print((root/'summary.json').read_text())
+""")
+            xcrun.chmod(0o700)
+            for mode in ['pass','wrong-summary','tool-refused']:
+                with self.subTest(mode=mode):
+                    own=root/mode;own.mkdir();(own/'Guest.xcresult').mkdir();evidence=own/'evidence';evidence.mkdir()
+                    (tools/'summary.json').write_text(json.dumps(dict(totalTestCount=1,passedTests=1,failedTests=0,skippedTests=0) if mode=='pass' else dict(totalTestCount=0,passedTests=0,failedTests=0,skippedTests=0)))
+                    (tools/'executed').unlink(missing_ok=True)
+                    if mode=='tool-refused':(tools/'refuse').write_text('mock tool exit17')
+                    shell='set -euo pipefail\nTMP_ROOT='+shlex.quote(str(own))+'\nEVIDENCE='+shlex.quote(str(evidence))+'\nUI_EXIT=0\nbounded() {\n'+wrapper+'\n}\nEXPORT_EXIT=0\n'+stage+'\nexit "$EXPORT_EXIT"\n'
+                    completed=subprocess.run(['bash','-c',shell],capture_output=True,env={**os.environ,'PATH':str(tools)+os.pathsep+os.defpath},timeout=10)
+                    self.assertTrue((tools/'executed').is_file(),'bounded must actually execute the exporter body, not return0 after EOF')
+                    if mode=='pass':
+                        self.assertEqual(completed.returncode,0,completed.stderr)
+                        self.assertEqual(len(list(evidence.glob('guest-*.png'))),7)
+                        self.assertEqual(json.loads((evidence/'guest-summary.json').read_text())['passedTests'],1)
+                    else:
+                        self.assertNotEqual(completed.returncode,0,'export/tool validation failure must propagate through bounded')
+                        self.assertIn(b'One actual passing test' if mode=='wrong-summary' else b'Actual xcresulttool refused supported command', (evidence/'guest-export.log').read_bytes())
 
     def test_actual_owned_command_timeout_and_exit_preservation(self):
         code=self.script.split("<<'PY_BOUNDED'\n",1)[1].split('\nPY_BOUNDED',1)[0]

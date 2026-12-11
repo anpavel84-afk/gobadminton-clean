@@ -211,7 +211,8 @@ UI_EXIT=0
 bounded "$EVIDENCE/guest-xctest.log" 600 xcodebuild -workspace "$WORKSPACE" -scheme GuestUI -configuration Release -sdk iphonesimulator -destination "id=$OWN_SIMULATOR" -derivedDataPath "$DERIVED" -jobs 2 ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM= -parallel-testing-enabled NO -only-testing:GuestUITests/GuestRoute/testGuestRoute -resultBundlePath "$TMP_ROOT/Guest.xcresult" test || UI_EXIT=$?
 printf '{"nativeTestExit":%s,"ownSimulator":"%s","retryCount":0}\n' "$UI_EXIT" "$OWN_SIMULATOR" >"$EVIDENCE/guest-execution.json"
 EXPORT_EXIT=0
-bounded "$EVIDENCE/guest-export.log" 30 python3 - "$TMP_ROOT/Guest.xcresult" "$TMP_ROOT/attachments" "$EVIDENCE" "$UI_EXIT" <<'PY_GUEST_EXPORT' || EXPORT_EXIT=$?
+# bounded owns stdin; materialize this owned program before launching its child.
+cat >"$TMP_ROOT/guest-export.py" <<'PY_GUEST_EXPORT'
 import json,pathlib,re,shutil,subprocess,sys,time
 result,out,evidence=map(pathlib.Path,sys.argv[1:4]);native=int(sys.argv[4]);deadline=time.monotonic()+26
 assert result.is_dir() and not out.exists(),'Own result bundle required/no retry'
@@ -259,6 +260,7 @@ if native==0:
     assert j['totalTestCount']==j['passedTests']==1 and j['failedTests']==j['skippedTests']==0,'One actual passing test required'
     assert all('guest-'+n+'.png' in selected for n in expected if n!='08-failure'),'Seven actual route milestone PNGs required'
 PY_GUEST_EXPORT
+bounded "$EVIDENCE/guest-export.log" 30 python3 -B "$TMP_ROOT/guest-export.py" "$TMP_ROOT/Guest.xcresult" "$TMP_ROOT/attachments" "$EVIDENCE" "$UI_EXIT" || EXPORT_EXIT=$?
 DIAGNOSTIC_EXIT=0
 bounded "$EVIDENCE/startup-errors.log" 30 xcrun simctl spawn "$OWN_SIMULATOR" log show --style compact --last 1m --predicate "process == '$EXECUTABLE' AND (messageType == error OR messageType == fault)" || DIAGNOSTIC_EXIT=$?
 python3 - "$EXECUTABLE" "$LAUNCH_TIME" "$EVIDENCE" <<'PY_CRASH' || DIAGNOSTIC_EXIT=$?

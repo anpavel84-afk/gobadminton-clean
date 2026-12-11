@@ -90,7 +90,18 @@ final class GuestRoute: XCTestCase {
         let city = try field("Название города")
         city.tap()
         city.typeText("Москва")
-        _ = try action("Выбрать Москва", seconds: 45)
+        try wait("One enabled Moscow result", seconds: 45) {
+            let results = self.app.buttons.matching(NSPredicate(format: "label == %@", "Выбрать Москва")).allElementsBoundByIndex
+            return results.filter { $0.exists && $0.isEnabled }.count == 1
+        }
+        // The exact result can exist below the keyboard/viewport. Use the ordinary
+        // unique ScrollView; its on-drag policy dismisses the keyboard naturally.
+        for attempt in 0..<3 {
+            if matches("Выбрать Москва").count == 1 { break }
+            try scroll().swipeUp()
+            if attempt == 2 { _ = try action("Выбрать Москва") }
+        }
+        _ = try action("Выбрать Москва")
         capture("02-city")
         try tap("Выбрать Москва")
         try wait("Settled Moscow Games", seconds: 45) {
