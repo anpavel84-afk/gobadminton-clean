@@ -1200,12 +1200,12 @@ test('mounted interest runtime → real AuthCoordinator → native API; Close/ba
 
 // Execute the actual component's hook/event body. React Native layout/animation are host stubs;
 // auth, packet owner, closed ports, HTTP parsing and business results are the real source.
-async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:boolean;tutorial?:boolean;profileMissing?:boolean;trace?:boolean;queued?:boolean;reduced?:boolean}={}) {
+async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:boolean;tutorial?:boolean;profileMissing?:boolean;trace?:boolean;queued?:boolean;reduced?:boolean;deferNativeLayout?:boolean}={}) {
   const pure=await import('../src/player-browse.ts');
   const trace=await import('../src/right-gesture-trace.ts');
   const source=readFileSync(new URL('../src/components/player-browse.tsx',import.meta.url),'utf8');
   const body=source.slice(source.indexOf('export function PlayerBrowse('),source.indexOf('  return <ScreenFrame>')).replace('export function','function')+
-    '  return {handlers,action,confirmWithdraw,vertical,undo,finishTutorial,setSize,info,tutorial,blocked,card,view,intent,reopenTutorial,requestStatus,requestTitle,actionNotice};\n}';
+    '  return {handlers,action,confirmWithdraw,vertical,undo,finishTutorial,setSize,info,tutorial,blocked,card,view,intent,reopenTutorial,requestStatus,requestTitle,actionNotice,entryOpacity,size,onCardLayout:typeof onCardLayout==="function"?onCardLayout:undefined};\n}';
   const cells:unknown[]=[],effects:{deps:unknown[];cleanup?:()=>void}[]=[];
   const jobs:(()=>void)[]=[],writes:{key:string;value:string}[]=[],details:string[]=[];
   const announcements:string[]=[];
@@ -1216,6 +1216,11 @@ async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:
     return [cells[n],(value:unknown)=>{cells[n]=typeof value==='function'?(value as (previous:unknown)=>unknown)(cells[n]):value;}];
   };
   const useRef=(value:unknown)=>{const n=cursor++;if(!(n in cells))cells[n]={current:value};return cells[n];};
+  const useMemo=(factory:()=>unknown,deps:unknown[])=>{
+    const n=cursor++,old=cells[n] as {deps:unknown[];value:unknown}|undefined;
+    if(!old || deps.length!==old.deps.length || deps.some((v,i)=>!Object.is(v,old.deps[i])))cells[n]={deps,value:factory()};
+    return (cells[n] as {value:unknown}).value;
+  };
   const effect=(fn:()=>void|(()=>void),deps:unknown[])=>{
     const n=cursor++,old=effects[n];
     if(old && deps.length===old.deps.length && deps.every((v,i)=>Object.is(v,old.deps[i])))return;
@@ -1227,9 +1232,9 @@ async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:
   let opacity=1,selected=owner.getSnapshot().selected;
   const unsubscribe=owner.subscribe(()=>{const next=owner.getSnapshot().selected;if(next!==selected){selected=next;motionEvents.push({kind:'select',value:next,opacity});}});
   class ValueXY { x={interpolate:()=>0};setValue(v:unknown){positions.push(v);motionEvents.push({kind:'pose',value:v,opacity});}stopAnimation(){}getTranslateTransform(){return [];} }
-  class Value {constructor(initial:number){opacity=initial;}setValue(v:unknown){assert.equal(typeof v,'number');opacity=v as number;motionEvents.push({kind:'opacity',value:v,opacity});}stopAnimation(){}}
+  class Value {currentValue:number;constructor(initial:number){this.currentValue=initial;opacity=initial;}setValue(v:unknown){assert.equal(typeof v,'number');this.currentValue=v as number;opacity=this.currentValue;motionEvents.push({kind:'opacity',value:v,opacity});}stopAnimation(){}}
   const renderBody=runInNewContext(`(${stripTypeScriptTypes(body)})`,{
-    ...pure,...trace,Constants:{expoConfig:{extra:{rightGestureTrace:options.trace===true},android:{package:'ru.gobadminton.mobile.dev'},slug:'gobadminton-mobile-dev'}},Platform:{OS:'android'},API_ORIGIN:'https://dev.gobadminton.ru',useState,useRef,useEffect:effect,useLayoutEffect:effect,useRouter:()=>({push:()=>{throw Error('Unexpected navigation');}}),
+    ...pure,...trace,Constants:{expoConfig:{extra:{rightGestureTrace:options.trace===true},android:{package:'ru.gobadminton.mobile.dev'},slug:'gobadminton-mobile-dev'}},Platform:{OS:'android'},API_ORIGIN:'https://dev.gobadminton.ru',useState,useRef,useMemo,useEffect:effect,useLayoutEffect:effect,useRouter:()=>({push:()=>{throw Error('Unexpected navigation');}}),
     useReduceMotion:()=>options.reduced===true,useSafeAreaInsets:()=>({bottom:16}),useWindowDimensions:()=>({height:780,width:360,fontScale:1}),playerMediaUrl:()=>null,
     Alert:{alert:(_title:string,_message:string,buttons:{text:string;onPress?:()=>void}[])=>alerts.push(buttons)},
     findNodeHandle:()=>null,AccessibilityInfo:{announceForAccessibility:(line:string)=>announcements.push(line),setAccessibilityFocus:()=>{}},
@@ -1238,18 +1243,22 @@ async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:
     BackHandler:{addEventListener:(_name:string,fn:()=>boolean)=>{back=fn;return {remove:()=>{back=undefined;}};}},
     AsyncStorage:{getItem:async()=>options.tutorial?null:'complete',setItem:async(key:string,value:string)=>{writes.push({key,value});}},
   }) as (props:object)=>{handlers:Record<string,(event:unknown,gesture?:unknown)=>unknown>;action:(kind:string)=>void;confirmWithdraw:()=>void;
-    vertical:(up:boolean)=>void;undo:()=>void;finishTutorial:()=>void;setSize:(size:object)=>void;info:number|null;tutorial:number;blocked:boolean;card?:string;view?:{relationship:string;capabilities:{canWithdraw:boolean}};intent:string|null;reopenTutorial:()=>void;requestStatus:string|null;requestTitle:string;actionNotice:string|null};
-  const render=()=>{
+    vertical:(up:boolean)=>void;undo:()=>void;finishTutorial:()=>void;setSize:(size:object)=>void;info:number|null;tutorial:number;blocked:boolean;card?:string;view?:{relationship:string;capabilities:{canWithdraw:boolean}};intent:string|null;reopenTutorial:()=>void;requestStatus:string|null;requestTitle:string;actionNotice:string|null;entryOpacity:Value;size:{width:number;height:number};onCardLayout?: (event:{nativeEvent:{layout:{width:number;height:number}}})=>void};
+  let renderedOpacity:Value;
+  const render=(snapshot=owner.getSnapshot())=>{
     cursor=0;
-    const value=renderBody({owner,state:owner.getSnapshot(),self:options.guest || options.profileMissing?null:{publicPlayerId:'self',displayName:'Мой профиль'},focused:true,
+    const value=renderBody({owner,state:snapshot,self:options.guest || options.profileMissing?null:{publicPlayerId:'self',displayName:'Мой профиль'},focused:true,
       status:'ready',loadingMore:false,moreError:false,onMore:()=>{},onRetry:()=>{},onClose:()=>{close++;owner.exit();},
       onLogin:()=>{login++;},onProfileRetry:()=>{profileRetries++;},onDetail:(id:string)=>details.push(id),detail:{id:'',status:'idle',data:null,error:null}});
-    jobs.splice(0).forEach(fn=>fn());return value;
+    renderedOpacity=value.entryOpacity;
+    jobs.splice(0).forEach(fn=>fn());
+    if(!options.deferNativeLayout && value.size.width>0 && value.size.height>0)value.onCardLayout?.({nativeEvent:{layout:value.size}});
+    return value;
   };
   let value=render();await new Promise(done=>setImmediate(done));value=render();
   value.setSize({width:360,height:500});value=render();
   return {render,writes,details,announcements,alerts,animations,positions,profileRetries:()=>profileRetries,login:()=>login,close:()=>close,back:()=>back!(),
-    motionEvents,opacity:()=>opacity,
+    motionEvents,opacity:()=>renderedOpacity.currentValue,
     complete:(index:number,finished=true)=>{const animation=animations[index];assert.ok(animation);if(finished)animation.value.setValue(animation.toValue);animation.done?.({finished});},
     cleanup:()=>{unsubscribe();effects.forEach(e=>e.cleanup?.());}};
 }
@@ -3491,18 +3500,41 @@ test('native trace hook failure cannot prevent an actual RIGHT reservation',asyn
 
 
 // Use the existing actual-component harness: native rendering is still qualified separately.
-async function guestSkipMotion(count=2,options:{reduced?:boolean}={}) {
+async function guestSkipMotion(count=2,options:{reduced?:boolean;deferNativeLayout?:boolean}={}) {
   const calls={read:0,send:0,act:0};
   const owner=new PlayInterestCoordinator({read:async()=>{calls.read++;throw Error('Guest private read');},send:async()=>{calls.send++;throw Error('Guest send');},random:()=> 'unused-guest-key'});
   const original=owner.act.bind(owner);owner.act=(...args:Parameters<typeof owner.act>)=>{calls.act++;return original(...args);};
   const peer={publicPlayerId:'peer',displayName:'Первый',cityId:null,areaKey:null,level:null,bio:null,trainer:false,lookingForGame:true};
   const filters={cityId:null,name:'',looking:false,trainer:false};
   owner.stage(filters,{items:[peer,...(count>1?[{...peer,publicPlayerId:'other',displayName:'Второй'}]:[])],nextCursor:null});owner.enter();
-  const settings={guest:true,queued:true,reduced:options.reduced===true};
+  const settings={guest:true,queued:true,reduced:options.reduced===true,deferNativeLayout:options.deferNativeLayout===true};
   const ui=await mountBrowseEvents(owner,settings);
   const left=()=>{const card=ui.render();card.handlers.onStartShouldSetPanResponder!({nativeEvent:{timestamp:1000}});card.handlers.onMoveShouldSetPanResponder!({nativeEvent:{timestamp:1080}},{dx:-130,dy:0});card.handlers.onPanResponderMove!({nativeEvent:{timestamp:1080}},{dx:-130,dy:0});ui.motionEvents.length=0;card.handlers.onPanResponderRelease!({nativeEvent:{timestamp:1081}},{dx:-130,dy:0});};
   return {owner,ui,calls,settings,peer,filters,left};
 }
+
+test('B106 delayed native card replacement never reveals the outgoing identity during incoming entry',async()=>{
+  const {owner,ui,calls,left}=await guestSkipMotion(2,{deferNativeLayout:true});
+  try {
+    const outgoing=ui.render();left();ui.complete(0);
+    assert.equal(owner.getSnapshot().selected,'other');assert.equal(outgoing.entryOpacity.currentValue,0);
+    const incoming=ui.render();assert.equal(incoming.card,'other');
+    // React has rendered the next identity, but the outgoing native view still holds its
+    // original animated binding. Simulate any entry queued before native replacement.
+    for(let i=1;i<ui.animations.length;i++)ui.complete(i);
+    assert.equal(outgoing.entryOpacity.currentValue,0,'entry cannot fade the retained outgoing native identity back in');
+    assert.notEqual(incoming.entryOpacity,outgoing.entryOpacity,'native surfaces own independent opacity bindings');
+    assert.equal(incoming.entryOpacity.currentValue,0);assert.equal(ui.animations.length,1,'wait for incoming native layout, not a timer');
+    outgoing.onCardLayout?.({nativeEvent:{layout:{width:360,height:500}}});
+    assert.equal(ui.animations.length,1,'late outgoing layout cannot reveal a card');
+    incoming.onCardLayout!({nativeEvent:{layout:{width:360,height:500}}});
+    assert.equal(ui.animations.length,2);assert.equal(ui.animations[1]!.duration,160);
+    ui.complete(1);assert.equal(incoming.entryOpacity.currentValue,1);assert.equal(outgoing.entryOpacity.currentValue,0);
+    incoming.onCardLayout!({nativeEvent:{layout:{width:360,height:500}}});
+    assert.equal(ui.animations.length,2,'repeat layout does not restart entry');
+    assert.equal(ui.motionEvents.filter(e=>e.kind==='select').length,1);assert.deepEqual(calls,{read:0,send:0,act:0});
+  } finally {ui.cleanup();}
+});
 
 test('B105 guest skip masks the outgoing card before selection and pose reset, then reveals only the next card',async()=>{
   for(const control of ['gesture','button'] as const){
