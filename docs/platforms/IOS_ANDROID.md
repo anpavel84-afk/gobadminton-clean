@@ -1,3 +1,11 @@
+## #522 · native106 Finder/About release metadata · SOURCE ONLY / PARTIAL · 2026-12-11
+
+Android source `versionCode: 106` packages reviewed candidate `fff96169c38d5d69d0ba52d21b53f8711c36b124`; independent source QA `75d3d18cb959ef5ca092dca9450b95b6ebd5cdba4129899ec426ba4e96474705` is PASS with no findings. Guest skip reuses the existing masked next-card handoff, preserving the outgoing RIGHT command guards. About reads the native iOS build number before its existing Expo fallback; actual iOS UI proof is separate.
+
+This metadata checkpoint changes only the Android counter and 18 existing numeric expectations across 16 fixtures. Those executions are overlap, not new product cases. The three reviewed feature files, Android package/version name, SDK, dependencies, assets, intent filters and iOS configuration remain unchanged.
+
+SOURCE ONLY / PARTIAL: final metadata QA, current Product CI/M106/DEV/owned APK/device evidence remain UNBOUND. The original105 motion finding stays retained until a new binary is visually checked. Full native parity remains mandatory; historical checkpoints and FAILs below retain their exact scope.
+
 ## #522 · native105 notification preference release metadata · SOURCE ONLY / PARTIAL · 2026-12-11
 
 Android counter105 packages the reviewed account-wide notification preference source `d5501cce38444d28b9d023bdd108e2c0bcbea023`; addressed independent QA `4383f1dc97dc01e10f540d2b4169357c33823a5247dbd5eb71f86441fb93dade` closes the original cleanup/remount P2. Current native accepted union is177 distinct (175 plus2); metadata18 owning executions are not new distinct functionality.
