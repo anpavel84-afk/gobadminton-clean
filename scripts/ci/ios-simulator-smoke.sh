@@ -6,10 +6,10 @@ source_check() {
   python3 - "$ROOT" <<'PY_SOURCE'
 import hashlib,json,os,pathlib,re,subprocess,sys
 # PY_SOURCE_BEGIN
-BASE = '0cd0783e52893d09ea7d69a2a64555041bbff8ad'
-BASE_TREE = 'eab1e40b9ad20f71c8382bbd715df00ae8211093'
+BASE = '8a355105688ca3e31cdb6a94b7c9a6def79d6c7f'
+BASE_TREE = 'c0ded93ae9a1d41efc2ea57191775394d6bf3380'
 ALLOWED = {'.github/workflows/ios-simulator-smoke.yml','scripts/ci/ios-simulator-smoke.sh','scripts/ci/test_ios_simulator_smoke.py','apps/mobile/IOS.md','scripts/ci/ios-guest-ui-project.cjs','scripts/ci/ios-guest-route-ui-test.swift'}
-PAYLOAD = {'package.json':'6cc359e6ae89f0c4b67ac8ba600bf71b985277cc2598beb584f946aad7fce1ed','pnpm-lock.yaml':'58d7f4bae15a834bc1d3746f77e914087b046f72a2fd04254ea65adaeeb23160','apps/mobile/package.json':'903ecf8139e05963a784903b188f68da64453f8392fe266a58985946b5ad47ba','apps/mobile/app.json':'260979c4bb410dfadf5f0b6eede319faca2624ada962916d245e4fd02e379e63','.github/workflows/ci.yml':'5113da5c3dcdf943290da5a45e12c1571de59b8ff029845be28cc66c539226f0'}
+PAYLOAD = {'package.json':'6cc359e6ae89f0c4b67ac8ba600bf71b985277cc2598beb584f946aad7fce1ed','pnpm-lock.yaml':'58d7f4bae15a834bc1d3746f77e914087b046f72a2fd04254ea65adaeeb23160','apps/mobile/package.json':'903ecf8139e05963a784903b188f68da64453f8392fe266a58985946b5ad47ba','apps/mobile/app.json':'426adfbb15bff56b6027a7016cf8e8ffb7e16223041bbd8f495fddebca5eac9b','.github/workflows/ci.yml':'5113da5c3dcdf943290da5a45e12c1571de59b8ff029845be28cc66c539226f0'}
 def require(value):
     if not value: raise ValueError('Unadmitted iOS simulator source/event')
 def validate_event(event, context):
@@ -242,7 +242,8 @@ def visit(value):
 visit(data)
 expected={'01-entry','02-city','03-games','04-keyboard','05-reset','06-help','07-about','08-failure'};selected=set();screens=0
 for filename,name in records:
-    labels=[label for label in expected if name==label or name.startswith(label+'.') or name.startswith(label+'-hierarchy')]
+    ordinal=r'(?:_[0-9]+_[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})?'
+    labels=[label for label in expected if re.fullmatch(re.escape(label)+r'(?:'+ordinal+r'\.png|-hierarchy(?:'+ordinal+r'\.txt)?)?',name)]
     if not labels:continue
     assert len(labels)==1
     part=pathlib.PurePosixPath(filename);assert not part.is_absolute() and '..' not in part.parts and '\\' not in filename

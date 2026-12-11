@@ -290,7 +290,7 @@ class SimulatorPolicy(unittest.TestCase):
         g=self.guards
         g['validate_snapshot']('a'*40,'a'*40,g['BASE_TREE'],True,list(g['ALLOWED']),'',dict(g['PAYLOAD']))
         self.assertEqual(len(g['ALLOWED']),6)
-        self.assertEqual(g['BASE'],'0cd0783e52893d09ea7d69a2a64555041bbff8ad')
+        self.assertEqual(g['BASE'],'8a355105688ca3e31cdb6a94b7c9a6def79d6c7f')
 
     def test_actual_snapshot_guard_rejects_extra_missing_dirty_or_changed_app(self):
         g=self.guards
@@ -475,6 +475,64 @@ else:print((root/'summary.json').read_text())
                     else:
                         self.assertNotEqual(completed.returncode,0,'export/tool validation failure must propagate through bounded')
                         self.assertIn(b'One actual passing test' if mode=='wrong-summary' else b'Actual xcresulttool refused supported command', (evidence/'guest-export.log').read_bytes())
+
+
+    def test_actual_moscow_games_hierarchy_without_standalone_city_qualifies(self):
+        # Relevant labels and 9 actions from actual48722227842/f07 retained hierarchy.
+        # Evaluate the real simple return expression offline; this is not XCTest proof.
+        swift=(ROOT/'scripts/ci/ios-guest-route-ui-test.swift').read_text()
+        guard=swift.split('try wait("Settled Moscow Games", seconds: 45) {',1)[1].split('capture("03-games")',1)[0]
+        expression=guard.split('return ',1)[1].rsplit('}',1)[0].strip()
+        def qualifies(labels, cards):
+            catalogue=cards>0 or 'Пока нет игр' in labels or 'По этим условиям игр пока нет' in labels
+            value=re.sub(r'self\.text\("([^"\n]+)"\)',lambda m:str(m[1] in labels),expression)
+            value=value.replace('catalogue',str(catalogue)).replace('&&',' and ').replace('||',' or ').replace('!',' not ')
+            self.assertRegex(value,r'^[\s()TrueFalsandorot]+$')
+            return eval(' '.join(value.split()),{'__builtins__':{}},{})
+        labels={'Игры в Москве.','Игры в Москве','Найдено: 9','ИГРЫ РЯДОМ · МОСКВА'}
+        self.assertNotIn('Москва',labels);self.assertTrue(qualifies(labels,9))
+        self.assertFalse(qualifies(labels-{'Игры в Москве.'},9))
+        self.assertFalse(qualifies(labels,0))
+        for blocked in ['Загружаем игры…','Не удалось загрузить','Сервис временно недоступен','Недоступно']:
+            with self.subTest(blocked=blocked):self.assertFalse(qualifies(labels|{blocked},9))
+        self.assertTrue(qualifies({'Игры в Москве.','Пока нет игр'},0))
+        self.assertTrue(qualifies({'Игры в Москве.','По этим условиям игр пока нет'},0))
+
+    def test_actual_export_manifest_ordinals_select_only_closed_milestones(self):
+        # Exact filename/name pairs from actual f07 guest-attachments-manifest.json;
+        # PNG bytes below are controlled fixtures: actual failed upload retained no PNGs.
+        code=self.script.split("<<'PY_GUEST_EXPORT'\n",1)[1].split('\nPY_GUEST_EXPORT',1)[0]
+        actual=[('976F47FF-FE8A-4633-B2E0-3FBB9D1BC719.png','08-failure_0_C6F22633-9857-4255-BECF-749C8F9F204A.png'),
+                ('AB4166F9-5129-4A2C-A747-CD1D7E1C32D6.png','02-city_0_C4736D7C-A5D4-43C2-8BB3-01DACFD7361B.png'),
+                ('18629734-4D1A-4F68-AEB6-D4C06D1CAF20.png','01-entry_0_91D1D9D9-165D-4790-90F6-117CF6977456.png'),
+                ('D590C082-F20F-43E8-926D-B09779A18322.txt','08-failure-hierarchy_1_C6F22633-9857-4255-BECF-749C8F9F204A.txt'),
+                ('17AFC193-AA69-4307-97C4-A5EAF02CB70C.txt','01-entry-hierarchy_1_91D1D9D9-165D-4790-90F6-117CF6977456.txt')]
+        with tempfile.TemporaryDirectory() as t:
+            root=pathlib.Path(t);result=root/'Guest.xcresult';result.mkdir()
+            for mode in ['actual','unrelated','duplicate','unsafe','bad-png']:
+                with self.subTest(mode=mode):
+                    out=root/(mode+'-attachments');evidence=root/mode;evidence.mkdir()
+                    records=[dict(exportedFileName=f,suggestedHumanReadableName=n) for f,n in actual]
+                    if mode=='unrelated':records += [dict(exportedFileName='unrelated',suggestedHumanReadableName=n) for n in ['UI Snapshot 2026-12-11','01-entry_private.png','01-entry-hierarchy-private.txt','01-entry_0_not-uuid.png','09-private_0_91D1D9D9-165D-4790-90F6-117CF6977456.png']]
+                    if mode=='duplicate':records.append(dict(records[0]))
+                    if mode=='unsafe':records[0]['exportedFileName']='../outside.png'
+                    def run(argv,**kwargs):
+                        if 'help' in argv:return subprocess.CompletedProcess(argv,0,b'--path --output-path',b'')
+                        if 'export' in argv:
+                            out.mkdir()
+                            for f,n in actual:(out/f).write_bytes(b'actual-shaped hierarchy fixture' if f.endswith('.txt') else b'\x89PNG\r\n\x1a\n'+b'x'*1100)
+                            if mode=='bad-png':(out/actual[0][0]).write_bytes(b'not an actual PNG'+b'x'*1100)
+                            (out/'manifest.json').write_text(json.dumps([dict(attachments=records)]));return subprocess.CompletedProcess(argv,0,b'exported',b'')
+                        return subprocess.CompletedProcess(argv,0,b'{"totalTestCount":1,"passedTests":0,"failedTests":1,"skippedTests":0}',b'')
+                    args=['inline-export',str(result),str(out),str(evidence),'65']
+                    with mock.patch.object(sys,'argv',args),mock.patch.object(subprocess,'run',side_effect=run):
+                        if mode in ['duplicate','unsafe','bad-png']:
+                            with self.assertRaises(AssertionError):exec(compile(code,'<actual f07 manifest export>','exec'),{})
+                        else:
+                            exec(compile(code,'<actual f07 manifest export>','exec'),{})
+                            self.assertEqual(sorted(f.name for f in evidence.glob('guest-*.png')),['guest-01-entry.png','guest-02-city.png','guest-08-failure.png'])
+                            self.assertEqual(len(list(evidence.glob('guest-*-hierarchy.txt'))),2)
+                            self.assertEqual(json.loads((evidence/'guest-summary.json').read_text())['failedTests'],1)
 
     def test_actual_owned_command_timeout_and_exit_preservation(self):
         code=self.script.split("<<'PY_BOUNDED'\n",1)[1].split('\nPY_BOUNDED',1)[0]

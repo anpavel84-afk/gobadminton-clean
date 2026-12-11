@@ -106,7 +106,7 @@ final class GuestRoute: XCTestCase {
         try tap("Выбрать Москва")
         try wait("Settled Moscow Games", seconds: 45) {
             let catalogue = self.app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Подробнее: ")).count > 0 || self.text("Пока нет игр") || self.text("По этим условиям игр пока нет")
-            return self.text("Москва") && self.text("Игры в Москве.") && catalogue &&
+            return self.text("Игры в Москве.") && catalogue &&
             !self.text("Загружаем игры…") && !self.text("Не удалось загрузить") && !self.text("Сервис временно недоступен") && !self.text("Недоступно")
         }
         capture("03-games")
