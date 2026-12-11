@@ -463,6 +463,110 @@ class UI:
         require(re.fullmatch(r'\d+',after) and after!=before,'new cold app PID not proven')
         r.write('cold-relaunch.json',dict(status='CAPTURED_INDEPENDENT_REVIEW_PENDING',beforePID=before,afterPID=after,launcher=activity,city='Москва',route='Games',settledOnboardingVisible=False,settledFinderVisible=False,source=M107,utc=time.time()))
         return after
+    def layout_snapshot(self, name):
+        r=self.r;settings={}
+        for key in ('font_scale','user_rotation','accelerometer_rotation'):
+            raw=r.adb(name+'-'+key,'shell','settings','get','system',key).decode().strip()
+            require(raw=='null' or re.fullmatch(r'\d+(?:\.\d+)?',raw),'unknown setting baseline: '+key)
+            if key=='user_rotation':require(raw in ('null','0','1','2','3'),'rotation baseline')
+            if key=='accelerometer_rotation':require(raw in ('null','0','1'),'accelerometer baseline')
+            settings[key]=None if raw=='null' else raw
+        raw=r.adb(name+'-density','shell','wm','density').decode().strip()
+        lines=raw.splitlines();physical=re.findall(r'^Physical density: (\d+)$',raw,re.M);override=re.findall(r'^Override density: (\d+)$',raw,re.M)
+        require(len(physical)==1 and len(override)<=1 and len(lines)==1+len(override),'unknown density baseline; no settings changes')
+        result=dict(settings=settings,physicalDensity=int(physical[0]),overrideDensity=int(override[0]) if override else None)
+        r.write(name+'.json',result);return result
+    def restore_layout(self, baseline):
+        r=self.r;deadline=r.deadline;r.deadline=max(deadline,time.monotonic()+60)
+        try:
+            errors=[]
+            for key,value in baseline['settings'].items():
+                try:r.adb('layout-restore-'+key,'shell','settings','delete' if value is None else 'put','system',key,*(() if value is None else (value,)))
+                except Exception as exc:errors.append(key+': '+str(exc))
+            value=baseline['overrideDensity']
+            try:r.adb('layout-restore-density','shell','wm','density','reset' if value is None else str(value))
+            except Exception as exc:errors.append('density: '+str(exc))
+            restored=None
+            try:restored=self.layout_snapshot('layout-restored-readback')
+            except Exception as exc:errors.append('readback: '+str(exc))
+            r.write('layout-restoration.json',dict(baseline=baseline,actual=restored,errors=errors,exact=not errors and restored==baseline))
+            require(not errors and restored==baseline,'layout settings exact restoration failed')
+        finally:r.deadline=deadline
+    def portrait_window(self, raw):
+        # Only the focused owned application's WindowState frame qualifies. A display
+        # rotation/physical wm size, or another window's frame, cannot prove this.
+        focus=re.findall(r'mCurrentFocus=Window\{([0-9a-f]+) u\d+ '+re.escape(PACKAGE)+r'/[A-Za-z0-9._]+\}',raw)
+        if len(focus)!=1:return None
+        blocks=re.split(r'(?m)^\s*Window #\d+ ',raw)[1:]
+        owned=[b for b in blocks if re.match(r'Window\{'+focus[0]+r' u\d+ '+re.escape(PACKAGE)+r'/[A-Za-z0-9._]+\}',b)]
+        if len(owned)!=1:return None
+        frames=re.findall(r'(?m)^\s*mFrame=\[(\d+),(\d+)\]\[(\d+),(\d+)\]',owned[0])
+        frames+=re.findall(r'(?m)^\s*Frames:[^\n]*?\bframe=\[(\d+),(\d+)\]\[(\d+),(\d+)\]',owned[0])
+        unique={tuple(map(int,f)) for f in frames}
+        if len(unique)!=1:return None
+        a,b,c,d=unique.pop()
+        if not (0<=a<c and 0<=b<d):return None
+        return dict(focus=focus[0],frame=[a,b,c,d],width=c-a,height=d-b)
+    def png_size(self, name):
+        raw=(self.r.evidence/(name+'.png')).read_bytes()
+        require(len(raw)>24 and raw[:8]==b'\x89PNG\r\n\x1a\n' and raw[12:16]==b'IHDR','actual PNG dimensions unavailable')
+        width,height=int.from_bytes(raw[16:20],'big'),int.from_bytes(raw[20:24],'big')
+        require(0<width<10000 and 0<height<10000,'PNG dimensions invalid');return width,height
+    def portrait_probe(self):
+        r=self.r
+        r.adb('portrait-auto-off','shell','settings','put','system','accelerometer_rotation','0')
+        r.adb('portrait-landscape-request','shell','settings','put','system','user_rotation','1')
+        require(r.adb('portrait-request-readback','shell','settings','get','system','user_rotation').strip()==b'1','landscape request not applied')
+        require(r.adb('portrait-auto-readback','shell','settings','get','system','accelerometer_rotation').strip()==b'0','manual rotation request not qualified')
+        self.wait('cold-games','15-portrait-games')
+        raw=r.adb('portrait-window','shell','dumpsys','window','windows').decode(errors='replace');window=self.portrait_window(raw);width,height=self.png_size('15-portrait-games')
+        if window is None:
+            r.write('portrait.json',dict(status='HOLD_NOT_TESTED_WINDOW_SELECTOR_UNAVAILABLE',requestedRotation=1,autoRotation=0,png=[width,height],windowQualified=False,physicalSizeNotProof=True));return
+        qualified=window['width']<window['height'] and width<height and window['frame'][2]<=width and window['frame'][3]<=height
+        r.write('portrait.json',dict(status='CAPTURED_PORTRAIT_GEOMETRY_REVIEW_PENDING' if qualified else 'FAIL_WINDOW_GEOMETRY_MISMATCH',requestedRotation=1,autoRotation=0,window=window,png=[width,height],physicalSizeNotProof=True))
+        require(qualified,'actual app window/PNG not portrait after landscape request')
+    def compact_geometry(self, root, kind):
+        nav=[n for n in root.iter('node') if visible(n) and n.get('content-desc')=='Основная навигация']
+        require(len(nav)==1,'one actual bottom navigation region required');navigation=bounds(nav[0])
+        def inside(a,b):return b[0]<=a[0]<a[2]<=b[2] and b[1]<=a[1]<a[3]<=b[3]
+        active={name:target(root,name) for name in ('Игры','Мои игры','Сообщения')}
+        require(all(inside(b,navigation) for b in active.values()),'active bottom navigation outside its actual region')
+        dock=target(root,'Свайп — просмотр игроков карточками' if kind=='players' else 'Показать на карте')
+        require(dock[3]<=navigation[1],'fixed action overlaps bottom navigation')
+        if kind=='players':
+            fields=[n for n in root.iter('node') if visible(n) and n.get('class')=='android.widget.EditText' and n.get('content-desc')=='Имя игрока' and n.get('enabled')=='true']
+            require(len(fields)==1,'one active visible search field required');field=bounds(fields[0]);require(field[3]<=dock[1],'search field obscured by fixed action')
+        else:field=target(root,'Выбрать другой город');require(field[3]<=dock[1],'city action obscured by map action')
+        return dict(navigation=navigation,active=active,dock=dock,field=field,geometryOnly=True)
+    def compact_probe(self):
+        r=self.r
+        r.adb('compact-density','shell','wm','density','480');r.adb('compact-font','shell','settings','put','system','font_scale','1.3')
+        state=self.layout_snapshot('compact-state');require(state['overrideDensity']==480 and state['settings']['font_scale']=='1.3','compact state not applied')
+        ime=r.adb('compact-ime','shell','dumpsys','input_method').decode(errors='replace');require(set(re.findall(r'\bmInputShown\s*[=:]\s*(true|false)\b',ime))=={'false'},'compact unobscured state requires actual hidden IME')
+        root=self.wait('games','16-compact-games');games=self.compact_geometry(root,'games');require(self.png_size('16-compact-games')==(1080,2340),'actual compact screenshot dimensions')
+        self.tap('games','Игроки','compact-players');root=self.wait('players','17-compact-players');players=self.compact_geometry(root,'players');require(self.png_size('17-compact-players')==(1080,2340),'actual compact Players screenshot dimensions')
+        r.write('compact.json',dict(status='CAPTURED_CONTROL_GEOMETRY_REVIEW_PENDING',widthPixels=1080,density=480,nominalWidthDp=360,fontScale=1.3,games=games,players=players,visualReview='PENDING_NOT_PIXEL_PARITY'))
+    def layout_checks(self, expected_pid):
+        r=self.r;require(r.installed and r.bridge,'owned verified installed package required before layout settings')
+        pid=r.adb('layout-owned-pid','shell','pidof',PACKAGE).decode().strip();require(re.fullmatch(r'\d+',pid) and pid==expected_pid,'owned current PID changed before layout phase')
+        require(r.adb('layout-owned-user','shell','am','get-current-user').strip()==b'0','owned fresh emulator user required')
+        baseline=self.layout_snapshot('layout-baseline');r.adb('layout-baseline-window','shell','dumpsys','window','windows')
+        try:
+            self.portrait_probe()
+            # Restore rotation before compact layout so a failed/ignored landscape request
+            # cannot silently change the compact fixture's intended portrait geometry.
+            for key in ('user_rotation','accelerometer_rotation'):
+                value=baseline['settings'][key];r.adb('compact-restore-'+key,'shell','settings','delete' if value is None else 'put','system',key,*(() if value is None else (value,)))
+            self.compact_probe()
+        except Exception as exc:
+            r.write('layout-primary-failure.json',dict(type=type(exc).__name__,error=str(exc)));raise
+        finally:self.restore_layout(baseline)
+        root=self.read('layout-return-before')
+        if route(root,'players'):self.tap('players','Игры','layout-games')
+        else:require(route(root,'games'),'unexpected route after exact settings restoration')
+        self.wait('cold-games','18-restored-games')
+        final_pid=r.adb('layout-final-pid','shell','pidof',PACKAGE).decode().strip();require(re.fullmatch(r'\d+',final_pid),'owned app not alive after layout restoration')
+        r.write('layout-final.json',dict(beforePID=expected_pid,afterPID=final_pid,settingsExact=True,settledGamesMoscow=True));return final_pid
     def guest(self):
         r=self.r;require(r.adb('font','shell','settings','get','system','font_scale').strip()==b'1.0','default font required; no settings changes')
         require(b'1080x2340' in r.adb('viewport','shell','wm','size'),'actual viewport mismatch')
@@ -479,6 +583,7 @@ class UI:
         self.motion(before)
         self.tap('finder','Закрыть свайп и вернуться к игрокам','finder-close');self.wait('players','13-players-final')
         r.adb('pre-cold-app-log','logcat','-d','--pid='+pid,'-v','threadtime','-t','400');pid=self.cold_relaunch()
+        pid=self.layout_checks(pid)
         r.adb('app-log','logcat','-d','--pid='+pid,'-v','threadtime','-t','400');r.adb('crash-log','logcat','-d','-b','crash','-t','100')
 
 def pack(evidence, output, status, error, cleanup):
@@ -488,7 +593,13 @@ def pack(evidence, output, status, error, cleanup):
         require(p.stat().st_size <= (LOG_CAP if p.suffix=='.log' else 16*MIB),'artifact file cap')
         files.append(dict(name=p.name,bytes=p.stat().st_size,sha256=sha(p)))
     require(sum(x['bytes'] for x in files)<99*MIB,'artifact raw cap')
-    (evidence/'receipt.json').write_text(json.dumps(dict(schema='OPTIONAL_ANDROID107_HOSTED_GUEST_CAPTURE_V1',status=status,error=error,cleanup=cleanup,files=files,claims='Fresh hosted emulator only; host meta is not device HTTP trace. Native render/motion requires independent PNG/movie review. No upgrade/phone/private auth/store/OTA/fullparity claim.'),indent=2)+'\n')
+    cases={}
+    for key,name,intent in [('coldRelaunch','cold-relaunch.json','cold-relaunch-intent.json'),('portrait','portrait.json','portrait-auto-off-command.json'),('compact360Font130','compact.json','compact-density-command.json'),('settingsRestore','layout-restoration.json','layout-baseline.json')]:
+        path=evidence/name
+        if path.is_file():
+            value=json.loads(path.read_bytes());cases[key]=('EXACT_RESTORED' if value['exact'] is True else 'FAILED_RESTORE') if key=='settingsRestore' else value['status']
+        else:cases[key]='ATTEMPTED_NO_QUALIFIED_RESULT' if (evidence/intent).is_file() else 'NOT_REACHED'
+    (evidence/'receipt.json').write_text(json.dumps(dict(schema='OPTIONAL_ANDROID107_HOSTED_GUEST_CAPTURE_V1',status=status,error=error,cleanup=cleanup,cases=cases,caseLimits='Per-case HOLD/NOT_REACHED is retained; capture exit0 does not mean all scenarios passed.',files=files,claims='Fresh hosted emulator only; host meta is not device HTTP trace. Native render/motion requires independent PNG/movie review. No upgrade/phone/private auth/store/OTA/fullparity claim.'),indent=2)+'\n')
     require(not output.exists() and not output.is_symlink(),'artifact already exists')
     staged=evidence.parent/'evidence.zip'
     with zipfile.ZipFile(staged,'x',zipfile.ZIP_DEFLATED) as z:

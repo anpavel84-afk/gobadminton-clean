@@ -353,6 +353,116 @@ class PolicyTests(unittest.TestCase):
             if extra[1]=='Закрыть свайп и вернуться к игрокам':root.append(self.node('Пропустить игрока'))
             self.assertFalse(smoke.route(root,'cold-games'),extra)
         root=self.cold_games();root.remove(root[2]);self.assertFalse(smoke.route(root,'cold-games'))
+    def layout_device(self, directory, settings=None, override=None):
+        root=pathlib.Path(directory);r=smoke.Runtime(root,root,{})
+        r.installed=r.bridge=True
+        state=dict(settings=dict(settings or {'font_scale':'1.0','user_rotation':'0','accelerometer_rotation':'1'}),override=override)
+        def adb(name,*args,**kwargs):
+            if args[:2]==('shell','settings'):
+                verb,key=args[2],args[4]
+                if verb=='get':return (state['settings'][key] or 'null').encode()
+                if name.startswith('layout-restore-'):self.assertGreater(r.deadline,smoke.time.monotonic())
+                state['settings'][key]=None if verb=='delete' else args[5];return b''
+            if args[:3]==('shell','wm','density'):
+                if len(args)==3:return ('Physical density: 440\n'+('' if state['override'] is None else 'Override density: '+str(state['override'])+'\n')).encode()
+                state['override']=None if args[3]=='reset' else int(args[3]);return b''
+            if args==('shell','pidof',smoke.PACKAGE):return b'123'
+            if args==('shell','am','get-current-user'):return b'0'
+            if args==('shell','dumpsys','input_method'):return b'mInputShown=false'
+            if args==('shell','dumpsys','window','windows'):return b'unknown window selector fixture'
+            return b''
+        r.adb=mock.Mock(side_effect=adb);return r,state
+    def test_layout_failure_restores_absence_and_exact_override_without_replay(self):
+        for settings,override in [({'font_scale':None,'user_rotation':None,'accelerometer_rotation':'1'},None),({'font_scale':'1.0','user_rotation':'2','accelerometer_rotation':None},520)]:
+            with self.subTest(settings=settings,override=override),tempfile.TemporaryDirectory() as t:
+                r,state=self.layout_device(t,settings,override);ui=smoke.UI(r);original=dict(settings=state['settings'].copy(),override=override)
+                def compact_failure():
+                    r.adb('fixture-font','shell','settings','put','system','font_scale','1.3');r.adb('fixture-density','shell','wm','density','480')
+                    r.deadline=0;raise smoke.Hold('actual-style capture failure')
+                with mock.patch.object(ui,'portrait_probe'),mock.patch.object(ui,'compact_probe',side_effect=compact_failure),mock.patch.object(ui,'tap') as tap:
+                    with self.assertRaisesRegex(smoke.Hold,'capture failure'):ui.layout_checks('123')
+                    tap.assert_not_called()
+                self.assertEqual(state,original);self.assertEqual(r.deadline,0)
+                self.assertIn('capture failure',json.loads((pathlib.Path(t)/'layout-primary-failure.json').read_text())['error'])
+                restored=json.loads((pathlib.Path(t)/'layout-restoration.json').read_text());self.assertTrue(restored['exact']);self.assertEqual(restored['errors'],[])
+                for key,value in settings.items():
+                    call=next(c for c in r.adb.call_args_list if c.args[0]=='layout-restore-'+key)
+                    self.assertEqual(call.args[3],'delete' if value is None else 'put')
+                density=next(c for c in r.adb.call_args_list if c.args[0]=='layout-restore-density');self.assertEqual(density.args[-1],'reset' if override is None else str(override))
+    def test_layout_restore_attempts_every_field_when_one_command_fails(self):
+        with tempfile.TemporaryDirectory() as t:
+            r,state=self.layout_device(t);ui=smoke.UI(r);baseline=ui.layout_snapshot('before');original=r.adb.side_effect
+            def adb(name,*args,**kwargs):
+                if name=='layout-restore-font_scale':raise smoke.Hold('one restore failed')
+                return original(name,*args,**kwargs)
+            r.adb.side_effect=adb
+            with self.assertRaisesRegex(smoke.Hold,'restoration failed'):ui.restore_layout(baseline)
+            calls=[c.args[0] for c in r.adb.call_args_list]
+            self.assertTrue(all('layout-restore-'+key in calls for key in ('font_scale','user_rotation','accelerometer_rotation','density')))
+            result=json.loads((pathlib.Path(t)/'layout-restoration.json').read_text());self.assertFalse(result['exact']);self.assertEqual(len(result['errors']),1)
+    def test_portrait_requires_owned_focused_window_not_physical_size_or_other_frame(self):
+        ui=smoke.UI(mock.Mock());prefix='mCurrentFocus=Window{abc u0 '+smoke.PACKAGE+'/'+smoke.PACKAGE+'.MainActivity}\n'
+        frame='  Window #0 Window{abc u0 '+smoke.PACKAGE+'/'+smoke.PACKAGE+'.MainActivity}:\n    mFrame=[0,63][1080,2253]\n'
+        self.assertEqual(ui.portrait_window(prefix+frame)['height'],2190)
+        self.assertIsNone(ui.portrait_window('Physical size: 1080x2340\nmRotation=0\n'))
+        self.assertIsNone(ui.portrait_window(prefix+frame.replace('Window{abc','Window{def')))
+        self.assertIsNone(ui.portrait_window(prefix+frame+'    mFrame=[0,0][2340,1080]\n'))
+        self.assertIsNone(ui.portrait_window(prefix.replace(smoke.PACKAGE,'other.package')+frame))
+    def test_portrait_unknown_is_hold_and_observed_landscape_is_failure(self):
+        for mode in ('unknown','portrait','landscape'):
+            with self.subTest(mode=mode),tempfile.TemporaryDirectory() as t:
+                r,state=self.layout_device(t);ui=smoke.UI(r);original=r.adb.side_effect
+                width,height=(2340,1080) if mode=='landscape' else (1080,2340)
+                raw='unknown' if mode=='unknown' else 'mCurrentFocus=Window{abc u0 '+smoke.PACKAGE+'/'+smoke.PACKAGE+'.MainActivity}\n  Window #0 Window{abc u0 '+smoke.PACKAGE+'/'+smoke.PACKAGE+'.MainActivity}:\n    Frames: parent=[0,0][1080,2340] frame=[0,0]['+str(width)+','+str(height)+']\n'
+                def adb(name,*args,**kwargs):return raw.encode() if name=='portrait-window' else original(name,*args,**kwargs)
+                r.adb.side_effect=adb
+                (pathlib.Path(t)/'15-portrait-games.png').write_bytes(b'\x89PNG\r\n\x1a\n'+(13).to_bytes(4,'big')+b'IHDR'+width.to_bytes(4,'big')+height.to_bytes(4,'big')+b'fixture')
+                with mock.patch.object(ui,'wait'):
+                    if mode=='landscape':
+                        with self.assertRaisesRegex(smoke.Hold,'not portrait'):ui.portrait_probe()
+                    else:ui.portrait_probe()
+                result=json.loads((pathlib.Path(t)/'portrait.json').read_text())
+                self.assertTrue(result['physicalSizeNotProof'])
+                self.assertEqual(result['status'],'HOLD_NOT_TESTED_WINDOW_SELECTOR_UNAVAILABLE' if mode=='unknown' else 'FAIL_WINDOW_GEOMETRY_MISMATCH' if mode=='landscape' else 'CAPTURED_PORTRAIT_GEOMETRY_REVIEW_PENDING')
+                self.assertEqual(state['settings']['user_rotation'],'1')
+    def compact_root(self, kind):
+        # Relevant real F7 public node identities/bounds; altered cases exercise overlap guards.
+        root=smoke.ET.Element('hierarchy');root.append(self.node(desc='Основная навигация',bounds='[0,2062][1080,2340]'))
+        for name,b in [('Игры','[11,2084][276,2260]'),('Мои игры','[540,2084][805,2260]'),('Сообщения','[805,2084][1069,2260]')]:root.append(self.node(desc=name,bounds=b,clickable='true'))
+        if kind=='players':
+            root.append(self.node(desc='Свайп — просмотр игроков карточками',bounds='[155,1886][925,2018]',clickable='true'))
+            field=self.node('Найти игрока',desc='Имя игрока',bounds='[179,996][995,1128]',clickable='true');field.set('class','android.widget.EditText');root.append(field)
+        else:
+            root.append(self.node(desc='Показать на карте',bounds='[279,1881][801,2018]',clickable='true'));root.append(self.node(desc='Выбрать другой город',bounds='[44,762][486,987]',clickable='true'))
+        return root
+    def test_compact_geometry_rejects_obscured_disabled_and_outside_navigation(self):
+        ui=smoke.UI(mock.Mock())
+        for kind in ('games','players'):self.assertTrue(ui.compact_geometry(self.compact_root(kind),kind)['geometryOnly'])
+        for mode in ('dock-overlap','field-overlap','disabled-nav','outside-nav'):
+            with self.subTest(mode=mode):
+                root=self.compact_root('players')
+                if mode=='dock-overlap':root[4].set('bounds','[155,2050][925,2130]')
+                if mode=='field-overlap':root[5].set('bounds','[179,1900][995,2050]')
+                if mode=='disabled-nav':root[1].set('enabled','false')
+                if mode=='outside-nav':root[1].set('bounds','[0,20][200,100]')
+                with self.assertRaises(smoke.Hold):ui.compact_geometry(root,'players')
+    def test_compact_applies_real_setting_contract_and_records_both_qualified_states(self):
+        with tempfile.TemporaryDirectory() as t:
+            r,state=self.layout_device(t);ui=smoke.UI(r)
+            with mock.patch.object(ui,'wait',side_effect=[self.compact_root('games'),self.compact_root('players')]) as wait,mock.patch.object(ui,'tap') as tap,mock.patch.object(ui,'png_size',return_value=(1080,2340)):
+                ui.compact_probe();self.assertEqual(wait.call_args_list,[mock.call('games','16-compact-games'),mock.call('players','17-compact-players')]);tap.assert_called_once_with('games','Игроки','compact-players')
+            self.assertEqual(state['override'],480);self.assertEqual(state['settings']['font_scale'],'1.3')
+            result=json.loads((pathlib.Path(t)/'compact.json').read_text());self.assertEqual(result['nominalWidthDp'],360);self.assertIn('PENDING',result['visualReview'])
+    def test_native_receipt_retains_portrait_hold_separately_from_compact_capture(self):
+        with tempfile.TemporaryDirectory() as t:
+            root=pathlib.Path(t);evidence=root/'evidence';evidence.mkdir()
+            for name,data in [('portrait.json',dict(status='HOLD_NOT_TESTED_WINDOW_SELECTOR_UNAVAILABLE')),('compact.json',dict(status='CAPTURED_CONTROL_GEOMETRY_REVIEW_PENDING')),('layout-restoration.json',dict(exact=True,errors=[]))]:(evidence/name).write_text(json.dumps(data))
+            smoke.pack(evidence,root/'public.zip','CAPTURED_INDEPENDENT_VISUAL_REVIEW_PENDING',None,True)
+            with zipfile.ZipFile(root/'public.zip') as archive:receipt=json.loads(archive.read('receipt.json'))
+            self.assertEqual(receipt['cases']['portrait'],'HOLD_NOT_TESTED_WINDOW_SELECTOR_UNAVAILABLE')
+            self.assertEqual(receipt['cases']['compact360Font130'],'CAPTURED_CONTROL_GEOMETRY_REVIEW_PENDING')
+            self.assertEqual(receipt['cases']['settingsRestore'],'EXACT_RESTORED');self.assertEqual(receipt['cases']['coldRelaunch'],'NOT_REACHED')
+            self.assertIn('does not mean all scenarios passed',receipt['caseLimits'])
     def test_private_child_environment_does_not_replace_home(self):
         with tempfile.TemporaryDirectory() as t:
             env=dict(HOME='/original',CODEX_HOME='/original-codex',ANDROID_HOME='/sdk');r=smoke.Runtime(pathlib.Path(t),pathlib.Path(t),env)
