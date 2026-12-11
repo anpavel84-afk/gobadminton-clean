@@ -96,8 +96,11 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
     return focused && live.current.focused && live.current.peer===card && live.current.episode===episode && live.current.authorityKey===authorityKey && live.current.selfKey===selfKey && actor===authorityKey && snapshot.active && snapshot.foreground && snapshot.episode===episode && snapshot.selected===card;
   };
   const onCardLayout = (event:LayoutChangeEvent) => {
-    if(!current() || opacityOwner.retired)return;
+    if(opacityOwner.retired || live.current.peer!==card || live.current.episode!==episode || live.current.authorityKey!==authorityKey || live.current.selfKey!==selfKey)return;
+    // Native layout can precede route focus; retain its geometry without granting
+    // action authority or consuming the pending entry for an unfocused card.
     setSize({width:event.nativeEvent.layout.width,height:event.nativeEvent.layout.height});
+    if(!current())return;
     const next=entry.current;
     if(!next || next.peer!==card || next.episode!==episode || next.actorKey!==authorityKey)return;
     entry.current=null;

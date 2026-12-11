@@ -1200,7 +1200,7 @@ test('mounted interest runtime → real AuthCoordinator → native API; Close/ba
 
 // Execute the actual component's hook/event body. React Native layout/animation are host stubs;
 // auth, packet owner, closed ports, HTTP parsing and business results are the real source.
-async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:boolean;tutorial?:boolean;profileMissing?:boolean;trace?:boolean;queued?:boolean;reduced?:boolean;deferNativeLayout?:boolean}={}) {
+async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:boolean;tutorial?:boolean;profileMissing?:boolean;trace?:boolean;queued?:boolean;reduced?:boolean;deferNativeLayout?:boolean;focused?:boolean;measureInitial?:boolean}={}) {
   const pure=await import('../src/player-browse.ts');
   const trace=await import('../src/right-gesture-trace.ts');
   const source=readFileSync(new URL('../src/components/player-browse.tsx',import.meta.url),'utf8');
@@ -1247,7 +1247,7 @@ async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:
   let renderedOpacity:Value;
   const render=(snapshot=owner.getSnapshot())=>{
     cursor=0;
-    const value=renderBody({owner,state:snapshot,self:options.guest || options.profileMissing?null:{publicPlayerId:'self',displayName:'Мой профиль'},focused:true,
+    const value=renderBody({owner,state:snapshot,self:options.guest || options.profileMissing?null:{publicPlayerId:'self',displayName:'Мой профиль'},focused:options.focused!==false,
       status:'ready',loadingMore:false,moreError:false,onMore:()=>{},onRetry:()=>{},onClose:()=>{close++;owner.exit();},
       onLogin:()=>{login++;},onProfileRetry:()=>{profileRetries++;},onDetail:(id:string)=>details.push(id),detail:{id:'',status:'idle',data:null,error:null}});
     renderedOpacity=value.entryOpacity;
@@ -1256,7 +1256,7 @@ async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:
     return value;
   };
   let value=render();await new Promise(done=>setImmediate(done));value=render();
-  value.setSize({width:360,height:500});value=render();
+  if(options.measureInitial!==false){value.setSize({width:360,height:500});value=render();}
   return {render,writes,details,announcements,alerts,animations,positions,profileRetries:()=>profileRetries,login:()=>login,close:()=>close,back:()=>back!(),
     motionEvents,opacity:()=>renderedOpacity.currentValue,
     complete:(index:number,finished=true)=>{const animation=animations[index];assert.ok(animation);if(finished)animation.value.setValue(animation.toValue);animation.done?.({finished});},
@@ -3512,6 +3512,26 @@ async function guestSkipMotion(count=2,options:{reduced?:boolean;deferNativeLayo
   const left=()=>{const card=ui.render();card.handlers.onStartShouldSetPanResponder!({nativeEvent:{timestamp:1000}});card.handlers.onMoveShouldSetPanResponder!({nativeEvent:{timestamp:1080}},{dx:-130,dy:0});card.handlers.onPanResponderMove!({nativeEvent:{timestamp:1080}},{dx:-130,dy:0});ui.motionEvents.length=0;card.handlers.onPanResponderRelease!({nativeEvent:{timestamp:1081}},{dx:-130,dy:0});};
   return {owner,ui,calls,settings,peer,filters,left};
 }
+
+test('B107 native layout before focus remains available for the first horizontal gesture',async()=>{
+  const owner=new PlayInterestCoordinator({read:async()=>{throw Error('Guest private read');},send:async()=>{throw Error('Guest send');},random:()=> 'unused-layout-key'});
+  const peer={publicPlayerId:'peer',displayName:'Первый',cityId:null,areaKey:null,level:null,bio:null,trainer:false,lookingForGame:true};
+  owner.stage({cityId:null,name:'',looking:false,trainer:false},{items:[peer,{...peer,publicPlayerId:'other'}],nextCursor:null});owner.enter();
+  const settings={guest:true,queued:true,focused:false,deferNativeLayout:true,measureInitial:false};
+  const ui=await mountBrowseEvents(owner,settings);
+  try {
+    const unfocused=ui.render();assert.equal(unfocused.size.width,0);
+    unfocused.onCardLayout!({nativeEvent:{layout:{width:360,height:500}}});
+    settings.focused=true;const focused=ui.render();
+    assert.equal(focused.size.width,360);assert.equal(focused.size.height,500,'focus need not cause a second native layout');
+    focused.handlers.onStartShouldSetPanResponder!({nativeEvent:{timestamp:1000}});
+    assert.equal(focused.handlers.onMoveShouldSetPanResponder!({nativeEvent:{timestamp:1080}},{dx:-130,dy:0}),true,'first gesture uses actual pre-focus geometry');
+    owner.select('other',owner.getSnapshot().episode);ui.render();
+    unfocused.onCardLayout!({nativeEvent:{layout:{width:11,height:12}}});
+    assert.equal(ui.render().size.width,360,'late outgoing identity cannot overwrite current geometry');
+    assert.equal(ui.animations.length,0,'measurement alone cannot reveal an entry');
+  } finally {ui.cleanup();}
+});
 
 test('B106 delayed native card replacement never reveals the outgoing identity during incoming entry',async()=>{
   const {owner,ui,calls,left}=await guestSkipMotion(2,{deferNativeLayout:true});
