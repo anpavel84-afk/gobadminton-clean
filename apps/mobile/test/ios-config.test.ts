@@ -33,7 +33,7 @@ test('iOS config leaves the DEV Android block exactly unchanged', () => {
       data: [{ scheme: 'https', host: 'dev.gobadminton.ru', pathPrefix: '/players/' }],
       category: ['BROWSABLE', 'DEFAULT'],
     }],
-    versionCode: 105,
+    versionCode: 106,
   });
 });
 
