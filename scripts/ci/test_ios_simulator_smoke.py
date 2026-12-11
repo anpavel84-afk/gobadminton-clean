@@ -184,6 +184,32 @@ class SimulatorPolicy(unittest.TestCase):
             with self.subTest(after=after),self.assertRaises(ValueError):
                 validate_script(self.script.replace(before,after,1))
 
+    def test_ui_settings_query_selects_test_target_and_rejects_actual_app_only(self):
+        code=self.script.split("<<'PY_UI_SETTINGS'\n",1)[1].split('\nPY_UI_SETTINGS',1)[0]
+        # Relevant fields from actual48713567789 guest-settings.json SHA30ca7923cc109e47d9eb10976e8fc2e5bd58489b5b8eeeed2f97f2add9a7c655.
+        actual=[dict(target='GoBadmintonDEV',action='build',buildSettings=dict(PRODUCT_TYPE='com.apple.product-type.application'))]
+        ui=dict(target='GuestUITests',action='build',buildSettings=dict(PRODUCT_TYPE='com.apple.product-type.bundle.ui-testing',TEST_TARGET_NAME='GoBadmintonDEV',CODE_SIGNING_ALLOWED='NO',CODE_SIGNING_REQUIRED='NO',ARCHS='arm64',PLATFORM_NAME='iphonesimulator',TARGETED_DEVICE_FAMILY='1,2'))
+        with tempfile.TemporaryDirectory() as t:
+            p=pathlib.Path(t)/'settings.json';p.write_text(json.dumps(actual))
+            rejected=subprocess.run([sys.executable,'-B','-c',code,str(p),'GoBadmintonDEV'],capture_output=True)
+            self.assertNotEqual(rejected.returncode,0);self.assertIn(b'One actual UI target settings record',rejected.stderr)
+            p.write_text(json.dumps([ui]));accepted=subprocess.run([sys.executable,'-B','-c',code,str(p),'GoBadmintonDEV'],capture_output=True)
+            self.assertEqual(accepted.returncode,0,accepted.stderr)
+        line=[x for x in self.script.splitlines() if x.startswith('bounded "$EVIDENCE/guest-settings.json" 60 xcodebuild ')]
+        self.assertEqual(len(line),1);args=shlex.split(line[0])
+        self.assertIn('-project',args,'settings must explicitly select actual generated project and UI target')
+        self.assertEqual(args[args.index('-project')+1],'$PROJECT');self.assertEqual(args[args.index('-target')+1],'GuestUITests')
+        self.assertNotIn('-workspace',args);self.assertNotIn('-scheme',args);self.assertIn('-showBuildSettings',args)
+    def test_ui_settings_project_is_one_owned_real_generated_directory(self):
+        code=self.script.split("<<'PY_UI_PROJECT'\n",1)[1].split('\nPY_UI_PROJECT',1)[0]
+        with tempfile.TemporaryDirectory() as t:
+            root=pathlib.Path(t)
+            def invoke():return subprocess.run([sys.executable,'-B','-c',code,str(root)],capture_output=True)
+            self.assertNotEqual(invoke().returncode,0)
+            project=root/'GoBadmintonDEV.xcodeproj';project.mkdir()
+            one=invoke();self.assertEqual(one.returncode,0,one.stderr);self.assertEqual(one.stdout.decode().strip(),str(project))
+            other=root/'Other.xcodeproj';other.mkdir();self.assertNotEqual(invoke().returncode,0);other.rmdir()
+            project.rmdir();project.symlink_to(root,target_is_directory=True);self.assertNotEqual(invoke().returncode,0)
     def test_guest_test_argv_is_single_owned_unsigned_and_no_retries(self):
         line=[x for x in self.script.splitlines() if x.startswith('bounded "$EVIDENCE/guest-xctest.log" 600 xcodebuild ')]
         self.assertEqual(len(line),1);argv=shlex.split(line[0].split(' || UI_EXIT=$?')[0])

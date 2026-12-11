@@ -184,7 +184,15 @@ assert all(isinstance(v,str) and re.fullmatch(r'[0-9]+(?:\.[0-9]+){0,2}',v) for 
 pathlib.Path(sys.argv[4]).write_text(json.dumps({'bundleIdentifier':sys.argv[3],'executableSHA256':hashlib.sha256((app/sys.argv[2]).read_bytes()).hexdigest(),'InfoPlistSHA256':hashlib.sha256((app/'Info.plist').read_bytes()).hexdigest(),'platform':'iphonesimulator','configuration':'Release','arch':built_archs[0],'signed':False,'nativeVersion':version,'nativeBuild':build},indent=2)+'\n')
 PY_GENERATED
 bounded "$EVIDENCE/guest-project.log" 30 node "$WORK/scripts/ci/ios-guest-ui-project.cjs" "$WORK" "$EVIDENCE/generated.json" "$EVIDENCE/guest-project.json"
-bounded "$EVIDENCE/guest-settings.json" 60 xcodebuild -workspace "$WORKSPACE" -scheme GuestUI -configuration Release -sdk iphonesimulator -showBuildSettings -json ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM=
+PROJECT="$(python3 - "$WORK/apps/mobile/ios" <<'PY_UI_PROJECT'
+import pathlib,re,sys
+paths=[p for p in pathlib.Path(sys.argv[1]).glob('*.xcodeproj') if p.is_dir() and not p.is_symlink() and re.fullmatch(r'[A-Za-z0-9_]+\.xcodeproj',p.name)]
+assert len(paths)==1,'Expected one owned generated application project'
+print(paths[0])
+PY_UI_PROJECT
+)"
+[[ -n "$PROJECT" && "$PROJECT" != *$'\n'* ]]
+bounded "$EVIDENCE/guest-settings.json" 60 xcodebuild -project "$PROJECT" -target GuestUITests -configuration Release -sdk iphonesimulator -showBuildSettings -json ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM=
 python3 - "$EVIDENCE/guest-settings.json" "$SCHEME" <<'PY_UI_SETTINGS'
 import json,sys
 rows=[r['buildSettings'] for r in json.load(open(sys.argv[1])) if r['target']=='GuestUITests']
