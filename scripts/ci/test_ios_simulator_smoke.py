@@ -64,7 +64,7 @@ def validate_script(text):
                   'git -C "$ROOT" archive HEAD','pnpm install --frozen-lockfile --filter @gobadminton/mobile...',
                   'pnpm exec expo prebuild --platform ios --no-install','ps -p "$PID"','sleep 12',
                   'COMPILE_INSTALL_LAUNCH_CAPTURED_VISUAL_REVIEW_PENDING','xcrun simctl shutdown "$OWN_SIMULATOR"',
-                  'xcrun simctl delete "$OWN_SIMULATOR"','rm -rf -- "$TMP_ROOT"',"zipfile.ZipFile(output,'x'",'99*1024*1024']:
+                  'xcrun simctl delete "$OWN_SIMULATOR"','rm -rf -- "$TMP_ROOT"',"zipfile.ZipFile(staged,'x'",'os.link(staged,output)','99*1024*1024']:
         require(token in text)
     for command in [r'\bpod install\b',r'^bounded "\$EVIDENCE/xcodebuild.log" 2400 xcodebuild -workspace ',r'^OWN_SIMULATOR="\$\(xcrun simctl create ',r'120 xcrun simctl install ',r'30 xcrun simctl launch ']:
         require(len(re.findall(command,text,re.M)) == 1)
@@ -183,6 +183,51 @@ class SimulatorPolicy(unittest.TestCase):
             (evidence/'startup.png').symlink_to(evidence/'xcodebuild.log')
             link=subprocess.run([sys.executable,'-c',code,str(evidence),str(root/'link.zip'),'0','0'],capture_output=True)
             self.assertNotEqual(link.returncode,0)
+
+    def test_actual_json_stdout_keeps_diagnostics_and_command_failure_separate(self):
+        code=self.script.split("<<'PY_BOUNDED'\n",1)[1].split('\nPY_BOUNDED',1)[0]
+        pack=self.script.split("<<'PY_PACK'\n",1)[1].split('\nPY_PACK',1)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            root=pathlib.Path(directory)
+            for exit_code in [0,17]:
+                evidence=root/str(exit_code)
+                evidence.mkdir()
+                output=evidence/'workspace.json'
+                child="import sys,json;print(json.dumps({'workspace':{'schemes':['GoBadminton']}}));print('Synthetic ordinary Xcode warning',file=sys.stderr);raise SystemExit("+str(exit_code)+")"
+                result=subprocess.run([sys.executable,'-c',code,str(output),'2',sys.executable,'-c',child],capture_output=True)
+                self.assertEqual(result.returncode,exit_code,result.stderr)
+                self.assertEqual(json.loads(output.read_text()),{'workspace':{'schemes':['GoBadminton']}})
+                self.assertEqual((evidence/'workspace.stderr.log').read_text(),'Synthetic ordinary Xcode warning\n')
+                packed=subprocess.run([sys.executable,'-c',pack,str(evidence),str(root/(str(exit_code)+'.zip')),str(exit_code),'0'],capture_output=True)
+                self.assertEqual(packed.returncode,0,packed.stderr)
+                with zipfile.ZipFile(root/(str(exit_code)+'.zip')) as archive:
+                    self.assertEqual(archive.read('workspace.stderr.log'),b'Synthetic ordinary Xcode warning\n')
+                    self.assertEqual(json.loads(archive.read('receipt.json'))['originalExit'],exit_code)
+
+    def test_actual_pack_overflow_never_publishes_or_leaves_owned_staging(self):
+        code=self.script.split("<<'PY_PACK'\n",1)[1].split('\nPY_PACK',1)[0]
+        scaled=code.replace('99*1024*1024','1',1)
+        self.assertNotEqual(scaled,code)
+        with tempfile.TemporaryDirectory() as directory:
+            root=pathlib.Path(directory)
+            for original in [0,17]:
+                evidence=root/str(original)
+                evidence.mkdir()
+                (evidence/'source.json').write_text('{}')
+                output=root/(str(original)+'.zip')
+                failed=subprocess.run([sys.executable,'-c',scaled,str(evidence),str(output),str(original),'0'],capture_output=True)
+                self.assertNotEqual(failed.returncode,0)
+                self.assertIn(b'Compressed evidence exceeds',failed.stderr)
+                self.assertFalse(output.exists())
+                self.assertEqual(list(root.glob(output.name+'.*')),[])
+                self.assertEqual(json.loads((evidence/'receipt.json').read_text())['originalExit'],original)
+            # Publication is exclusive: an existing fixed output is never overwritten or removed.
+            (evidence/'receipt.json').unlink()
+            output.write_bytes(b'preexisting-owned-control')
+            refused=subprocess.run([sys.executable,'-c',code,str(evidence),str(output),'17','0'],capture_output=True)
+            self.assertNotEqual(refused.returncode,0)
+            self.assertEqual(output.read_bytes(),b'preexisting-owned-control')
+            self.assertEqual(list(root.glob(output.name+'.*')),[])
 
     def test_actual_owned_command_timeout_and_exit_preservation(self):
         code=self.script.split("<<'PY_BOUNDED'\n",1)[1].split('\nPY_BOUNDED',1)[0]

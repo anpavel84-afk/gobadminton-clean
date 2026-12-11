@@ -47,17 +47,20 @@ mkdir -p "$EVIDENCE" "$WORK"
 OWN_SIMULATOR=''
 bounded() {
   python3 - "$@" <<'PY_BOUNDED'
-import os,signal,subprocess,sys
+import contextlib,os,signal,subprocess,sys
 log,seconds,command=sys.argv[1],float(sys.argv[2]),sys.argv[3:]
-with open(log,'ab') as stream:
-    process=subprocess.Popen(command,stdout=stream,stderr=subprocess.STDOUT,start_new_session=True)
+with contextlib.ExitStack() as stack:
+    stream=stack.enter_context(open(log,'ab'))
+    # Machine-readable stdout must remain JSON even when Xcode prints diagnostics.
+    diagnostics=stack.enter_context(open(log[:-5]+'.stderr.log','ab')) if log.endswith('.json') else subprocess.STDOUT
+    process=subprocess.Popen(command,stdout=stream,stderr=diagnostics,start_new_session=True)
     try:code=process.wait(timeout=seconds)
     except subprocess.TimeoutExpired:
         os.killpg(process.pid,signal.SIGTERM)
         try:process.wait(timeout=10)
         except subprocess.TimeoutExpired:
             os.killpg(process.pid,signal.SIGKILL);process.wait()
-        stream.write(b'\nOWNED_COMMAND_TIMEOUT_NO_RETRY\n');code=124
+        (stream if diagnostics==subprocess.STDOUT else diagnostics).write(b'\nOWNED_COMMAND_TIMEOUT_NO_RETRY\n');code=124
 raise SystemExit(code if code>=0 else 128-code)
 PY_BOUNDED
 }
@@ -69,9 +72,9 @@ finish() {
     bounded "$EVIDENCE/cleanup.log" 30 xcrun simctl delete "$OWN_SIMULATOR" || cleanup=$?
   fi
   python3 - "$EVIDENCE" "$ARTIFACT" "$original" "$cleanup" <<'PY_PACK'
-import hashlib,json,pathlib,sys,zipfile
+import hashlib,json,os,pathlib,sys,tempfile,zipfile
 evidence=pathlib.Path(sys.argv[1]);output=pathlib.Path(sys.argv[2]);original=int(sys.argv[3]);cleanup=int(sys.argv[4])
-allowed={'source.json','policy.log','inventory.log','resources.log','dependencies.log','prebuild.log','pods.log','workspace.json','xcodebuild.log','Podfile.lock','generated.json','launch.log','process.log','startup-errors.log','startup.png','crash.ips','cleanup.log','simulator.json'}
+allowed={'source.json','policy.log','inventory.log','resources.log','dependencies.log','prebuild.log','pods.log','workspace.json','workspace.stderr.log','xcodebuild.log','Podfile.lock','generated.json','launch.log','process.log','startup-errors.log','startup.png','crash.ips','cleanup.log','simulator.json'}
 files=[]
 for p in sorted(evidence.iterdir()):
     if p.name not in allowed or not p.is_file() or p.is_symlink(): raise ValueError('Unexpected evidence')
@@ -82,9 +85,14 @@ for p in sorted(evidence.iterdir()):
     files.append({'name':p.name,'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()})
 receipt={'schema':'UNSIGNED_IOS_SIMULATOR_SMOKE_V1','originalExit':original,'ownSimulatorCleanupExit':cleanup,'status':'COMPILE_INSTALL_LAUNCH_CAPTURED_VISUAL_REVIEW_PENDING' if original==cleanup==0 else 'FAILED_RETAINED_NO_RETRY','files':files,'visualReview':'PENDING' if original==cleanup==0 else 'NOT_EVALUATED','claims':'Unsigned Simulator only. Screenshot requires independent visual review; launch exit0 alone is not rendered UI PASS. No physical iPhone/signing/account/auth/APNs/store/OTA claim.'}
 (evidence/'receipt.json').write_text(json.dumps(receipt,indent=2)+'\n')
-with zipfile.ZipFile(output,'x',compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:
-    for p in sorted(evidence.iterdir()):z.write(p,p.name)
-if output.stat().st_size>99*1024*1024: raise ValueError('Compressed evidence exceeds safe100MiB upload bound')
+# The fixed upload path is published only after the complete archive passes its cap.
+# Own staging is removed on success and every failure; existing output is never replaced.
+with tempfile.TemporaryDirectory(prefix=output.name+'.',dir=output.parent) as staging:
+    staged=pathlib.Path(staging)/'evidence.zip'
+    with zipfile.ZipFile(staged,'x',compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:
+        for p in sorted(evidence.iterdir()):z.write(p,p.name)
+    if staged.stat().st_size>99*1024*1024: raise ValueError('Compressed evidence exceeds safe100MiB upload bound')
+    os.link(staged,output)
 PY_PACK
   packed=$?
   [[ "$original" != 0 || "$packed" == 0 ]] || original=$packed
