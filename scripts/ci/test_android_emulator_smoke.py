@@ -19,9 +19,9 @@ class PolicyTests(unittest.TestCase):
     def env(self):
         return dict(GITHUB_EVENT_NAME='pull_request',GITHUB_REPOSITORY=smoke.REPO,GITHUB_HEAD_REF='automation/android-emulator-522',GITHUB_BASE_REF='dev',GITHUB_SHA='b'*40)
     def bound(self):
-        return mock.patch.multiple(smoke,M106='c'*40,BASELINE='c'*40,BASE_TREE='d'*40,APK_URL='https://files.anpavel.ru/projects/gobadminton/mobile/dev/alpha.100-arm64-v8a-'+('c'*12)+'-'+('e'*12)+'/GoBadminton-DEV-native-0.1.0-106-arm64.apk',APK_SHA256='e'*64,APK_BYTES=100,PUBLICATION_SHA256='f'*64,SIGN_SHA256='0'*64,PAYLOAD={p:'1'*64 for p in smoke.PAYLOAD})
+        return mock.patch.multiple(smoke,M107='c'*40,BASELINE='c'*40,BASE_TREE='d'*40,APK_URL='https://files.anpavel.ru/projects/gobadminton/mobile/dev/alpha.100-arm64-v8a-'+('c'*12)+'-'+('e'*12)+'/GoBadminton-DEV-native-0.1.0-107-arm64.apk',APK_SHA256='e'*64,APK_BYTES=100,PUBLICATION_SHA256='f'*64,SIGN_SHA256='0'*64,PAYLOAD={p:'1'*64 for p in smoke.PAYLOAD})
     def test_unbound_before_any_tools_network_or_staging(self):
-        with mock.patch.object(smoke,'M106','UNBOUND'), mock.patch.object(smoke,'source_proof') as source, mock.patch.object(smoke,'execute') as execute, tempfile.TemporaryDirectory() as t:
+        with mock.patch.object(smoke,'M107','UNBOUND'), mock.patch.object(smoke,'source_proof') as source, mock.patch.object(smoke,'execute') as execute, tempfile.TemporaryDirectory() as t:
             p=pathlib.Path(t)/'event.json';p.write_text(json.dumps(self.event()))
             with contextlib.redirect_stderr(io.StringIO()):self.assertEqual(smoke.main({**self.env(),'GITHUB_EVENT_PATH':str(p)}),1)
             source.assert_not_called();execute.assert_not_called()
@@ -313,6 +313,46 @@ class PolicyTests(unittest.TestCase):
             gestures=[c for c in r.adb.call_args_list if c.args[0]=='left-once'];self.assertEqual(len(gestures),1);self.assertEqual(gestures[0].args[4:7],('880','1263','200'))
             self.assertEqual([c.args[0] for c in r.adb.call_args_list],['left-once','left-pull'])
             self.assertTrue(any(c.args[0]=='motion.json' for c in r.write.call_args_list));self.assertEqual(r.spawn.call_count,1)
+    def cold_games(self):
+        root=smoke.ET.Element('hierarchy')
+        for text,desc in [('Москва',''),('Игры в Москве.',''),('Найдено: 9',''),('','Выбрать другой город')]:root.append(self.node(text,desc))
+        return root
+    def test_cold_relaunch_ordinary_launcher_retained_games_new_pid_and_single_stop(self):
+        with tempfile.TemporaryDirectory() as t,self.bound():
+            r=mock.Mock(evidence=pathlib.Path(t));ui=smoke.UI(r)
+            roots={'cold-before':smoke.ET.Element('hierarchy')};roots['cold-before'].extend([self.node('Имя игрока'),self.node(desc='Свайп — просмотр игроков карточками')])
+            def read(name):
+                root=roots.get(name,self.cold_games());(r.evidence/(name+'.xml')).write_bytes(smoke.ET.tostring(root));return root
+            result={'cold-before-pid':b'123','cold-stopped-pid':b'', 'cold-launcher':(smoke.PACKAGE+'/MainActivity\n').encode(),'cold-after-pid':b'456'}
+            r.adb.side_effect=lambda name,*a,**k:result.get(name,b'')
+            with mock.patch.object(ui,'read',side_effect=read),mock.patch.object(ui,'capture') as capture:
+                self.assertEqual(ui.cold_relaunch(),'456');capture.assert_called_once_with('14-cold-games')
+            commands={c.args[0]:c.args[1:] for c in r.adb.call_args_list}
+            self.assertEqual(commands['cold-stop'],('shell','am','force-stop',smoke.PACKAGE))
+            self.assertEqual(commands['cold-launch'],('shell','am','start','-W','-a','android.intent.action.MAIN','-c','android.intent.category.LAUNCHER','-n',smoke.PACKAGE+'/MainActivity'))
+            self.assertEqual(len([c for c in r.adb.call_args_list if c.args[0]=='cold-stop']),1)
+            self.assertFalse(any('input' in c.args for c in r.adb.call_args_list),'no repeated gesture or preference injection')
+            self.assertTrue((r.evidence/'14-cold-games.xml').is_file());self.assertEqual(r.write.call_args_list[-1].args[1]['afterPID'],'456')
+    def test_cold_relaunch_refuses_wrong_route_live_old_process_or_unproven_new_pid(self):
+        for mode in ['wrong-route','still-alive','same-pid']:
+            with self.subTest(mode=mode),tempfile.TemporaryDirectory() as t:
+                r=mock.Mock(evidence=pathlib.Path(t));ui=smoke.UI(r);players=smoke.ET.Element('hierarchy');players.extend([self.node('Имя игрока'),self.node(desc='Свайп — просмотр игроков карточками')])
+                results={'cold-before-pid':b'123','cold-stopped-pid':b'123' if mode=='still-alive' else b'','cold-launcher':(smoke.PACKAGE+'/MainActivity\n').encode(),'cold-after-pid':b'123'}
+                r.adb.side_effect=lambda name,*a,**k:results.get(name,b'')
+                with mock.patch.object(ui,'read',return_value=self.cold_games() if mode=='wrong-route' else players),mock.patch.object(ui,'wait'):
+                    with self.assertRaises(smoke.Hold):ui.cold_relaunch()
+                calls=[c.args[0] for c in r.adb.call_args_list]
+                if mode=='wrong-route':r.adb.assert_not_called()
+                if mode=='still-alive':self.assertNotIn('cold-launch',calls)
+                self.assertLessEqual(calls.count('cold-stop'),1);self.assertLessEqual(calls.count('cold-launch'),1)
+    def test_cold_games_requires_settled_moscow_and_excludes_onboarding_finder(self):
+        self.assertTrue(smoke.route(self.cold_games(),'cold-games'))
+        for extra in [('Название города',''),('Знакомство, шаг 1 из 3',''),('','Закрыть подсказку'),('','Закрыть свайп и вернуться к игрокам'),('Загружаем игры…','')]:
+            root=self.cold_games();root.append(self.node(*extra))
+            if extra[0]=='Знакомство, шаг 1 из 3':root.append(self.node('Пропустить'))
+            if extra[1]=='Закрыть свайп и вернуться к игрокам':root.append(self.node('Пропустить игрока'))
+            self.assertFalse(smoke.route(root,'cold-games'),extra)
+        root=self.cold_games();root.remove(root[2]);self.assertFalse(smoke.route(root,'cold-games'))
     def test_private_child_environment_does_not_replace_home(self):
         with tempfile.TemporaryDirectory() as t:
             env=dict(HOME='/original',CODEX_HOME='/original-codex',ANDROID_HOME='/sdk');r=smoke.Runtime(pathlib.Path(t),pathlib.Path(t),env)
