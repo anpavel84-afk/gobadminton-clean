@@ -47,7 +47,7 @@ def validate_workflow(text):
     require(match is not None)
     require(''.join(x.strip() for x in match.group(1).splitlines()) == "github.event_name == 'pull_request' &&github.repository_id == '1416250340' &&github.event.repository.private == false &&github.event.pull_request.head.repo.id == github.event.repository.id &&github.event.pull_request.head.repo.full_name == github.repository &&github.head_ref == 'automation/ios-simulator-522' &&github.base_ref == 'dev' &&github.event.pull_request.draft == false")
     require(re.findall(r'^\s+runs-on: (.+)$',jobs,re.M) == ['macos-26'])
-    require(re.findall(r'^\s+timeout-minutes: (.+)$',jobs,re.M) == ['75'])
+    require(re.findall(r'^\s+timeout-minutes: (.+)$',jobs,re.M) == ['90'])
     require(re.findall(r'^\s+uses: (.+)$',jobs,re.M) == ACTIONS)
     require(re.findall(r'^      - name: (.+)$',jobs,re.M) == ['Checkout admitted PR head','Pinned Node','Compile install and capture unsigned simulator startup','Upload bounded public evidence','Preserve smoke failure and require evidence'])
     require('ref: ${{ github.event.pull_request.head.sha }}' in jobs and 'persist-credentials: false' in jobs and 'fetch-depth: 0' in jobs)
@@ -109,7 +109,7 @@ class SimulatorPolicy(unittest.TestCase):
     def test_broader_workflow_permission_or_cost_rejected(self):
         pairs=[('pull_request:\n','pull_request_target:\n'),('branches: [dev]','branches: [main, dev]'),
                ('contents: read','contents: write'),('cancel-in-progress: false','cancel-in-progress: true'),
-               ('runs-on: macos-26','runs-on: macos-26-xlarge'),('timeout-minutes: 75','timeout-minutes: 150'),
+               ('runs-on: macos-26','runs-on: macos-26-xlarge'),('timeout-minutes: 90','timeout-minutes: 150'),
                ('head.repo.id == github.event.repository.id','head.repo.id != github.event.repository.id'),
                ('github.event.repository.private == false','github.event.repository.private == true'),
                ("github.head_ref == 'automation/ios-simulator-522'","github.head_ref != 'anything'"),
@@ -195,6 +195,22 @@ class SimulatorPolicy(unittest.TestCase):
                         exec(compile(code,'<actual PY_GENERATED>','exec'),{})
                     self.assertFalse(output.exists())
                     lipo.assert_called_once_with(command,text=True,timeout=30)
+
+    def test_actual_first_boot_wait_budgets_remain_finite(self):
+        actual={name:re.findall(pattern,self.script,re.M) for name,pattern in {
+            'bootstatus':r'^bounded "\$EVIDENCE/launch\.log" (\d+) xcrun simctl bootstatus "\$OWN_SIMULATOR" -b$',
+            'shutdown':r'^    bounded "\$EVIDENCE/cleanup\.log" (\d+) xcrun simctl shutdown "\$OWN_SIMULATOR"$',
+            'delete':r'^    bounded "\$EVIDENCE/cleanup\.log" (\d+) xcrun simctl delete "\$OWN_SIMULATOR" \|\| cleanup=\$\?$',
+            'compile':r'^bounded "\$EVIDENCE/xcodebuild\.log" (\d+) xcodebuild -workspace '
+        }.items()}
+        actual['jobMinutes']=re.findall(r'^    timeout-minutes: (\d+)$',self.workflow,re.M)
+        local_waits=sum(map(int,re.findall(r'bounded "\$EVIDENCE/[^"]+" (\d+)',self.script)))
+        lipo_waits=sum(map(int,re.findall(r'text=True,timeout=(\d+)',self.script)))
+        startup_waits=sum(map(int,re.findall(r'^sleep (\d+)$',self.script,re.M)))
+        actual['nominalLocalSeconds']=[str(local_waits+lipo_waits+startup_waits)]
+        self.assertEqual(actual,{'bootstatus':['600'],'shutdown':['120'],'delete':['30'],
+                                 'compile':['2400'],'jobMinutes':['90'],'nominalLocalSeconds':['4752']})
+        self.assertLess(int(actual['nominalLocalSeconds'][0]),int(actual['jobMinutes'][0])*60)
 
     def test_actual_event_guard_accepts_only_closed_public_head(self):
         for action in ['opened','synchronize','reopened']:

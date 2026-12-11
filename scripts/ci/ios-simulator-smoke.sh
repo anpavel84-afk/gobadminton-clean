@@ -68,7 +68,7 @@ finish() {
   original=$?; trap - EXIT INT TERM; set +e
   cleanup=0
   if [[ "$OWN_SIMULATOR" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]]; then
-    bounded "$EVIDENCE/cleanup.log" 30 xcrun simctl shutdown "$OWN_SIMULATOR"
+    bounded "$EVIDENCE/cleanup.log" 120 xcrun simctl shutdown "$OWN_SIMULATOR"
     bounded "$EVIDENCE/cleanup.log" 30 xcrun simctl delete "$OWN_SIMULATOR" || cleanup=$?
   fi
   python3 - "$EVIDENCE" "$ARTIFACT" "$original" "$cleanup" <<'PY_PACK'
@@ -177,7 +177,7 @@ PY_GENERATED
 OWN_SIMULATOR="$(xcrun simctl create "GoBadminton-522-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$RUNTIME")"
 [[ "$OWN_SIMULATOR" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]]
 bounded "$EVIDENCE/launch.log" 30 xcrun simctl boot "$OWN_SIMULATOR"
-bounded "$EVIDENCE/launch.log" 120 xcrun simctl bootstatus "$OWN_SIMULATOR" -b
+bounded "$EVIDENCE/launch.log" 600 xcrun simctl bootstatus "$OWN_SIMULATOR" -b
 bounded "$EVIDENCE/launch.log" 120 xcrun simctl install "$OWN_SIMULATOR" "$APP"
 LAUNCH_TIME="$(date +%s)"
 bounded "$EVIDENCE/launch.log" 30 xcrun simctl launch "$OWN_SIMULATOR" "$BUNDLE"
