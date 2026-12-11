@@ -32,6 +32,9 @@ REPO = 'anpavel84-afk/gobadminton-clean'
 ALLOWED = {'.github/workflows/android-emulator-smoke.yml', 'scripts/ci/android-emulator-smoke.py', 'scripts/ci/test_android_emulator_smoke.py'}
 PACKAGE = 'ru.gobadminton.mobile.dev'
 CERT = '5208faba0b474c6c94e4c237cbc345a10c7d3d0f5b3eb285ac8e271f9bd8c051'
+EMULATOR_URL = 'https://dl.google.com/android/repository/emulator-linux_x64-16740729.zip'
+EMULATOR_BYTES = 349658551
+EMULATOR_SHA256 = 'cbc7c3cfb83220b8a0f9c513fdab557712e74d339ec19ddffa43f23350ae9bdd'
 IMAGE_URL = 'https://dl.google.com/android/repository/sys-img/google_apis/x86_64-35_r09.zip'
 IMAGE_BYTES = 1738815903
 IMAGE_SHA256 = 'c67b9ba0ff5bc0eb6d046871bfa228af14d4d47b02f0cdae94f048e511b7566e'
@@ -105,7 +108,7 @@ def download(url, target, size, digest, deadline):
             h.update(chunk); f.write(chunk)
     require(total == size and h.hexdigest() == digest, 'download size/digest mismatch')
 
-def safe_zip(archive, destination=None, deadline=None):
+def safe_zip(archive, destination=None, deadline=None, root_name='x86_64', executable_modes=False):
     with zipfile.ZipFile(archive) as z:
         entries = z.infolist(); names = set(); total = 0
         require(0 < len(entries) <= 4096, 'ZIP entry count')
@@ -118,7 +121,7 @@ def safe_zip(archive, destination=None, deadline=None):
         if destination is not None:
             require(not destination.exists(), 'ZIP destination exists'); destination.mkdir()
             for e in entries:
-                require(pathlib.PurePosixPath(e.filename).parts[0] == 'x86_64', 'unexpected image root')
+                require(pathlib.PurePosixPath(e.filename).parts[0] == root_name, 'unexpected archive root')
                 out = destination.joinpath(*pathlib.PurePosixPath(e.filename).parts)
                 if e.is_dir(): out.mkdir(parents=True, exist_ok=True); continue
                 out.parent.mkdir(parents=True, exist_ok=True)
@@ -126,6 +129,7 @@ def safe_zip(archive, destination=None, deadline=None):
                     while chunk := src.read(MIB):
                         require(deadline is None or time.monotonic() < deadline, 'ZIP extraction deadline')
                         dst.write(chunk)  # ZipExtFile verifies actual CRC at EOF; any error aborts, never retry.
+                if executable_modes: out.chmod(0o755 if (e.external_attr >> 16) & 0o111 else 0o644)
         else:
             require(z.testzip() is None, 'ZIP CRC')
         return total
@@ -223,6 +227,35 @@ class Runtime:
             require(after.get('identity')==saved['before']['identity'] and after['mode']==saved['before']['mode'], 'KVM original mode restoration mismatch')
             self.kvm_restore=None
         finally: self.deadline=deadline
+    def inventory_tools(self, sdk):
+        builds=sorted((p for p in (sdk/'build-tools').glob('*') if re.fullmatch(r'\d+\.\d+\.\d+',p.name)),key=lambda p:tuple(map(int,p.name.split('.'))))
+        build=builds[-1] if builds else sdk/'build-tools/MISSING'
+        self.tools=dict(emulator=sdk/'emulator/emulator',adb=sdk/'platform-tools/adb',aapt=build/'aapt2',signer=build/'apksigner')
+        facts={}
+        for name,path in {**self.tools,**{n:pathlib.Path(shutil.which(n) or '/missing') for n in ('ffmpeg','ffprobe')}}.items():
+            exists=path.exists();regular=path.is_file();executable=regular and os.access(path,os.X_OK)
+            facts[name]=dict(path=str(path),exists=exists,isFile=regular,executable=executable,required=name in ('adb','aapt','signer'),role='ROOT_POSTPROCESSING_ONLY' if name in ('ffmpeg','ffprobe') else 'PINNED_FALLBACK_IF_ABSENT' if name=='emulator' else 'PREINSTALLED_REQUIRED')
+        self.write('tools-before.json',dict(tools=facts,buildTools=[p.name for p in builds]))
+        missing=[n for n in ('adb','aapt','signer') if not facts[n]['executable']]
+        require(not missing,'preinstalled build-tools/platform-tools unavailable: '+','.join(missing)+'; no SDK package install')
+        require(not (self.tools['emulator'].exists() or self.tools['emulator'].is_symlink()) or facts['emulator']['executable'],'existing emulator is not executable; do not overwrite')
+    def bootstrap_emulator(self, sdk):
+        for rel in ('platform-tools','build-tools'):
+            (self.work/'sdk'/rel).symlink_to(sdk/rel,target_is_directory=True)
+        if self.tools['emulator'].is_file() and os.access(self.tools['emulator'],os.X_OK):
+            (self.work/'sdk/emulator').symlink_to(sdk/'emulator',target_is_directory=True)
+            self.write('emulator-source.json',dict(source='PREINSTALLED',path=str(self.tools['emulator'])))
+        else:
+            archive=self.work/'emulator.zip'
+            download(EMULATOR_URL,archive,EMULATOR_BYTES,EMULATOR_SHA256,min(self.deadline,time.monotonic()+180))
+            destination=self.work/'emulator-bootstrap'
+            expanded=safe_zip(archive,destination,min(self.deadline,time.monotonic()+90),root_name='emulator',executable_modes=True)
+            own=destination/'emulator';props=(own/'source.properties').read_text()
+            require(re.search(r'^Pkg.Revision=37\.2\.13\s*$',props,re.M) and re.search(r'^Pkg.BuildId=16740729\s*$',props,re.M),'pinned emulator package identity')
+            self.tools['emulator']=own/'emulator'
+            require(self.tools['emulator'].is_file() and os.access(self.tools['emulator'],os.X_OK),'pinned emulator executable missing')
+            (self.work/'sdk/emulator').symlink_to(own,target_is_directory=True)
+            self.write('emulator-source.json',dict(source='OWN_PINNED_OFFICIAL_ARCHIVE',url=EMULATOR_URL,bytes=EMULATOR_BYTES,sha256=EMULATOR_SHA256,expanded=expanded,revision='37.2.13',buildId=16740729,license='EXISTING_OWNER_ACCEPTED_ANDROID_SDK_LICENSE_NO_NEW_ACCEPTANCE'))
     def preflight(self, sdk):
         require(os.uname().machine == 'x86_64' and 'VERSION_ID="24.04"' in pathlib.Path('/etc/os-release').read_text() and self.env.get('RUNNER_ENVIRONMENT') == 'github-hosted', 'standard hosted Ubuntu24.04 x86_64 required')
         self.prepare_kvm()
@@ -231,17 +264,14 @@ class Runtime:
             except OSError: pass
         for port in (5562, 5563, 5038):
             with socket.socket() as sock: sock.bind(('127.0.0.1', port))
-        builds = sorted((p for p in (sdk/'build-tools').glob('*') if re.fullmatch(r'\d+\.\d+\.\d+', p.name)), key=lambda p: tuple(map(int,p.name.split('.'))))
-        require(builds, 'preinstalled build-tools absent')
-        self.tools = dict(emulator=sdk/'emulator/emulator', adb=sdk/'platform-tools/adb', aapt=builds[-1]/'aapt2', signer=builds[-1]/'apksigner', ffmpeg=pathlib.Path(shutil.which('ffmpeg') or '/missing'), ffprobe=pathlib.Path(shutil.which('ffprobe') or '/missing'))
-        require(all(p.is_file() and os.access(p,os.X_OK) for p in self.tools.values()), 'preinstalled tools unavailable; no install')
-        for rel in ('emulator','platform-tools','build-tools'):
-            (self.work/'sdk'/rel).symlink_to(sdk/rel, target_is_directory=True)
-        accel = self.run('accel-check', [str(self.tools['emulator']), '-accel-check'],20).decode(errors='replace')
-        require('KVM' in accel and 'usable' in accel.lower(), 'actual emulator acceleration unavailable')
+        self.inventory_tools(sdk)
         require(shutil.disk_usage(self.work).free >= 12*1024**3, 'disk gate12GiB')
         mem = re.search(r'MemAvailable:\s*(\d+)',pathlib.Path('/proc/meminfo').read_text())
         require(mem and int(mem[1])*1024 >= 3*1024**3, 'RAM gate3GiB')
+        # KVM read/write was proven before any download. Missing emulator bootstrap precedes its actual accel-check.
+        self.bootstrap_emulator(sdk)
+        accel = self.run('accel-check', [str(self.tools['emulator']), '-accel-check'],20).decode(errors='replace')
+        require('KVM' in accel and 'usable' in accel.lower(), 'actual emulator acceleration unavailable')
         self.write('tools.json', {k:dict(path=str(v),sha256=sha(v)) for k,v in self.tools.items()})
     def meta(self, name):
         with open_exact(META,timeout=20) as r:
@@ -386,11 +416,10 @@ class UI:
             r.write('left-outcome.json',dict(before=before,after=after,error=None if motion_error is None else str(motion_error),noRetry=True))
             r.finish(recorder,16);r.adb('left-pull','pull','/sdcard/gb106-left.mp4',str(r.evidence/'left.mp4'),seconds=30)
         movie=r.evidence/'left.mp4';require(1024<movie.stat().st_size<16*MIB,'movie cap')
-        info=json.loads(r.run('ffprobe',[str(r.tools['ffprobe']),'-v','error','-show_format','-show_streams','-show_frames','-show_entries','frame=best_effort_timestamp_time:format=duration:stream=codec_type','-of','json',str(movie)],30))
-        pts=[float(f['best_effort_timestamp_time']) for f in info.get('frames',[]) if 'best_effort_timestamp_time' in f];require(pts and not any(s['codec_type']=='audio' for s in info['streams']),'actual no-audio movie/PTS required')
-        indices=sorted({min(range(len(pts)),key=lambda i:abs(pts[i]-t)) for t in [0,.4,.7,1,1.4,2,pts[-1]]})
-        r.run('decode',[str(r.tools['ffmpeg']),'-v','error','-i',str(movie),'-vf','select='+ '+'.join('eq(n\\,'+str(i)+')' for i in indices),'-vsync','0',str(r.evidence/'frame-%02d.png')],60)
-        r.write('motion.json',dict(before=before,after=after,sha256=sha(movie),encodedDuration=float(info['format']['duration']),decodedFrames=len(pts),selected=[dict(file='frame-%02d.png'%(n+1),frame=i,PTS=pts[i]) for n,i in enumerate(indices)],visualMotion='PENDING_INDEPENDENT_REVIEW_NOT_AUTOMATIC_PASS'))
+        with movie.open('rb') as f: require(b'ftyp' in f.read(64),'original screenrecord MP4 header missing')
+        r.write('motion.json',dict(before=before,after=after,sha256=sha(movie),bytes=movie.stat().st_size,requestedSeconds=12,
+            encodedDuration=None,decodedFrames=None,selected=[],postprocessing='PENDING_ROOT_FFPROBE_DECODE_ACTUAL_PTS_AND_INDEPENDENT_FRAME_REVIEW',
+            audioInspection='PENDING_ROOT_NO_ACTUAL_STREAM_CLAIM',visualMotion='PENDING_INDEPENDENT_REVIEW_NOT_AUTOMATIC_PASS'))
         if motion_error is not None:raise motion_error
     def guest(self):
         r=self.r;require(r.adb('font','shell','settings','get','system','font_scale').strip()==b'1.0','default font required; no settings changes')

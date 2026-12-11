@@ -136,6 +136,60 @@ class PolicyTests(unittest.TestCase):
                 with self.assertRaisesRegex(smoke.Hold,'read/write'):r.prepare_kvm()
                 self.assertFalse(r.cleanup());self.assertEqual(command.call_count,1);download.assert_not_called()
                 self.assertIn('another node',(pathlib.Path(t)/'cleanup.json').read_text())
+    def test_inventory_records_all_tools_before_missing_tool_gate(self):
+        with tempfile.TemporaryDirectory() as t:
+            r=smoke.Runtime(pathlib.Path(t),pathlib.Path(t),dict(RUNNER_ENVIRONMENT='github-hosted'))
+            with mock.patch.object(smoke.os,'uname',return_value=type('U',(),dict(machine='x86_64'))()),mock.patch.object(pathlib.Path,'read_text',return_value='VERSION_ID="24.04"'),mock.patch.object(pathlib.Path,'glob',return_value=[]),mock.patch.object(smoke.shutil,'which',return_value=None),mock.patch.object(smoke.socket,'socket'),mock.patch.object(r,'prepare_kvm'),mock.patch.object(smoke,'download') as download,mock.patch.object(r,'run') as command:
+                with self.assertRaises(smoke.Hold):r.preflight(pathlib.Path('/missing-sdk'))
+            inventory=pathlib.Path(t)/'tools-before.json'
+            self.assertTrue(inventory.is_file(),'individual tool inventory must precede combined gate')
+            facts=json.loads(inventory.read_text())['tools'];self.assertEqual(set(facts),{'emulator','adb','aapt','signer','ffmpeg','ffprobe'})
+            self.assertFalse(facts['ffmpeg']['required']);self.assertFalse(facts['ffprobe']['required'])
+            self.assertTrue(all(not facts[n]['executable'] for n in facts));download.assert_not_called();command.assert_not_called()
+    def sdk_fixture(self,path,emulator=False):
+        for n in ['platform-tools/adb','build-tools/37.0.0/aapt2','build-tools/37.0.0/apksigner']+(['emulator/emulator'] if emulator else []):
+            p=path/n;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(b'fixture never executed');p.chmod(0o755)
+    def test_existing_sdk_without_media_tools_reuses_emulator_without_download(self):
+        with tempfile.TemporaryDirectory() as t:
+            base=pathlib.Path(t);sdk=base/'original-sdk';work=base/'work';work.mkdir();self.sdk_fixture(sdk,True)
+            r=smoke.Runtime(work,work,{})
+            with mock.patch.object(smoke.shutil,'which',return_value=None),mock.patch.object(smoke,'download') as download:
+                r.inventory_tools(sdk);r.bootstrap_emulator(sdk);download.assert_not_called()
+            self.assertEqual(set(r.tools),{'emulator','adb','aapt','signer'})
+            self.assertEqual((work/'sdk/emulator').resolve(),sdk/'emulator')
+            facts=json.loads((work/'tools-before.json').read_text())['tools'];self.assertFalse(facts['ffmpeg']['required']);self.assertFalse(facts['ffmpeg']['executable'])
+    def test_missing_emulator_exact_owned_archive_safe_executable_extract(self):
+        with tempfile.TemporaryDirectory() as t:
+            base=pathlib.Path(t);sdk=base/'original-sdk';work=base/'work';work.mkdir();self.sdk_fixture(sdk)
+            r=smoke.Runtime(work,work,{})
+            def fetch(url,target,size,digest,deadline):
+                self.assertEqual((url,size,digest),(smoke.EMULATOR_URL,349658551,'cbc7c3cfb83220b8a0f9c513fdab557712e74d339ec19ddffa43f23350ae9bdd'))
+                with zipfile.ZipFile(target,'w') as z:
+                    e=zipfile.ZipInfo('emulator/emulator');e.external_attr=0o100755<<16;z.writestr(e,b'fixture never executed')
+                    z.writestr('emulator/source.properties','Pkg.Revision=37.2.13\nPkg.BuildId=16740729\n')
+            with mock.patch.object(smoke.shutil,'which',return_value=None),mock.patch.object(smoke,'download',side_effect=fetch) as download:
+                r.inventory_tools(sdk);r.bootstrap_emulator(sdk);download.assert_called_once()
+            self.assertFalse((sdk/'emulator').exists());self.assertEqual(r.tools['emulator'].stat().st_mode&0o777,0o755)
+            self.assertEqual((work/'sdk/emulator').resolve(),work/'emulator-bootstrap/emulator')
+            self.assertEqual(json.loads((work/'emulator-source.json').read_text())['source'],'OWN_PINNED_OFFICIAL_ARCHIVE')
+    def test_broken_existing_emulator_refuses_without_fallback_and_all_diagnostics_saved(self):
+        with tempfile.TemporaryDirectory() as t:
+            base=pathlib.Path(t);sdk=base/'original-sdk';work=base/'work';work.mkdir();self.sdk_fixture(sdk,True);(sdk/'emulator/emulator').chmod(0o644)
+            r=smoke.Runtime(work,work,{})
+            with mock.patch.object(smoke.shutil,'which',return_value=None),mock.patch.object(smoke,'download') as download:
+                with self.assertRaisesRegex(smoke.Hold,'existing emulator'):r.inventory_tools(sdk)
+                download.assert_not_called()
+            facts=json.loads((work/'tools-before.json').read_text())['tools'];self.assertTrue(facts['emulator']['isFile']);self.assertFalse(facts['emulator']['executable'])
+    def test_owned_emulator_zip_rejects_wrong_root_and_strips_special_mode_bits(self):
+        with tempfile.TemporaryDirectory() as t:
+            p=pathlib.Path(t);bad=p/'bad.zip'
+            with zipfile.ZipFile(bad,'w') as z:z.writestr('x86_64/not-emulator',b'x')
+            with self.assertRaisesRegex(smoke.Hold,'archive root'):smoke.safe_zip(bad,p/'bad',root_name='emulator',executable_modes=True)
+            good=p/'good.zip'
+            with zipfile.ZipFile(good,'w') as z:
+                e=zipfile.ZipInfo('emulator/bin');e.external_attr=0o106755<<16;z.writestr(e,b'x')
+            smoke.safe_zip(good,p/'good',root_name='emulator',executable_modes=True)
+            self.assertEqual((p/'good/emulator/bin').stat().st_mode&0o7777,0o755)
     def test_actual_bridge_required_and_install_single_intent(self):
         with tempfile.TemporaryDirectory() as t:
             r=smoke.Runtime(pathlib.Path(t),pathlib.Path(t),{})
@@ -214,12 +268,13 @@ class PolicyTests(unittest.TestCase):
             r=mock.Mock(evidence=pathlib.Path(t),tools=dict(adb=pathlib.Path('/fake/adb'),ffprobe=pathlib.Path('/fake/ffprobe'),ffmpeg=pathlib.Path('/fake/ffmpeg')));ui=smoke.UI(r)
             recorder=mock.Mock();recorder.poll.return_value=None;r.spawn.return_value=(recorder,)
             def adb(name,*args,**kwargs):
-                if name=='left-pull':pathlib.Path(args[-1]).write_bytes(b'movie'*300)
+                if name=='left-pull':pathlib.Path(args[-1]).write_bytes(b'\x00\x00\x00\x18ftypmp42'+b'movie'*300)
                 return b''
-            r.adb.side_effect=adb;r.run.side_effect=[json.dumps(dict(frames=[dict(best_effort_timestamp_time=str(x)) for x in [0,.5,1]],streams=[dict(codec_type='video')],format=dict(duration='1.1'))).encode(),b'']
+            r.adb.side_effect=adb;r.run.side_effect=AssertionError('hosted multimedia tools must not execute')
             with mock.patch.object(ui,'read',return_value=self.finder()),mock.patch.object(ui,'wait',side_effect=smoke.Hold('actual next route unavailable')),mock.patch.object(smoke.time,'sleep'):
                 with self.assertRaisesRegex(smoke.Hold,'next route'):ui.motion('Алексей')
-            self.assertTrue((r.evidence/'left.mp4').is_file());r.finish.assert_called_once_with((recorder,),16)
+            self.assertTrue((r.evidence/'left.mp4').is_file());r.finish.assert_called_once_with((recorder,),16);r.run.assert_not_called()
+            motion=r.write.call_args_list[-1].args[1];self.assertIsNone(motion['encodedDuration']);self.assertIn('PENDING_ROOT',motion['postprocessing'])
             gestures=[c for c in r.adb.call_args_list if c.args[0]=='left-once'];self.assertEqual(len(gestures),1);self.assertEqual(gestures[0].args[4:7],('880','1263','200'))
             self.assertEqual([c.args[0] for c in r.adb.call_args_list],['left-once','left-pull'])
             self.assertTrue(any(c.args[0]=='motion.json' for c in r.write.call_args_list));self.assertEqual(r.spawn.call_count,1)
