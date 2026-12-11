@@ -1,0 +1,412 @@
+#!/usr/bin/env python3
+"""One optional hosted guest capture. Root bindings + source QA precede any runtime."""
+import contextlib
+import hashlib
+import json
+import os
+import pathlib
+import re
+import shutil
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
+
+APK_URL = 'https://files.anpavel.ru/projects/gobadminton/mobile/dev/alpha.100-arm64-v8a-0cd0783e5289-18d0e9bd3336/GoBadminton-DEV-native-0.1.0-106-arm64.apk'
+APK_SHA256 = '18d0e9bd3336b52887f995e863e9a3a1a82ef02635d4c9492ef00f6b1d71c2a7'
+APK_BYTES = 22801830
+M106 = '0cd0783e52893d09ea7d69a2a64555041bbff8ad'
+BASELINE = '0cd0783e52893d09ea7d69a2a64555041bbff8ad'
+BASE_TREE = 'eab1e40b9ad20f71c8382bbd715df00ae8211093'
+PUBLICATION_SHA256 = 'da7609812eddeb1ddcd0ef15809a38c4b2619d0b4a81c91b4f17eb170233d9a1'
+SIGN_SHA256 = '931679553c97b29691ccba43685d6ba646a43e92148756719be60004ed8214b2'
+PAYLOAD = {'package.json': '6cc359e6ae89f0c4b67ac8ba600bf71b985277cc2598beb584f946aad7fce1ed', 'pnpm-lock.yaml': '58d7f4bae15a834bc1d3746f77e914087b046f72a2fd04254ea65adaeeb23160', 'apps/mobile/package.json': '903ecf8139e05963a784903b188f68da64453f8392fe266a58985946b5ad47ba', 'apps/mobile/app.json': '260979c4bb410dfadf5f0b6eede319faca2624ada962916d245e4fd02e379e63', '.github/workflows/ci.yml': '5113da5c3dcdf943290da5a45e12c1571de59b8ff029845be28cc66c539226f0'}
+REPO = 'anpavel84-afk/gobadminton-clean'
+ALLOWED = {'.github/workflows/android-emulator-smoke.yml', 'scripts/ci/android-emulator-smoke.py', 'scripts/ci/test_android_emulator_smoke.py'}
+PACKAGE = 'ru.gobadminton.mobile.dev'
+CERT = '5208faba0b474c6c94e4c237cbc345a10c7d3d0f5b3eb285ac8e271f9bd8c051'
+IMAGE_URL = 'https://dl.google.com/android/repository/sys-img/google_apis/x86_64-35_r09.zip'
+IMAGE_BYTES = 1738815903
+IMAGE_SHA256 = 'c67b9ba0ff5bc0eb6d046871bfa228af14d4d47b02f0cdae94f048e511b7566e'
+META = 'https://dev.gobadminton.ru/v1/meta'
+MIB = 1024**2
+LOG_CAP = 2*MIB
+SERIAL = 'emulator-5562'
+
+class Hold(RuntimeError):
+    pass
+
+def require(ok, message):
+    if not ok:
+        raise Hold(message)
+
+def sha(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(MIB), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+def admission(event, env):
+    pr = event.get('pull_request') or {}; repo = event.get('repository') or {}
+    head = pr.get('head') or {}; base = pr.get('base') or {}
+    require(env.get('GITHUB_EVENT_NAME') == 'pull_request' and env.get('GITHUB_REPOSITORY') == REPO, 'event identity')
+    require(event.get('action') in ('opened', 'synchronize', 'reopened') and pr.get('state') == 'open' and pr.get('draft') is False, 'open nondraft PR required')
+    for r in (repo, head.get('repo') or {}, base.get('repo') or {}):
+        require(r.get('id') == 1416250340 and r.get('full_name') == REPO and r.get('private') is False and r.get('visibility') == 'public', 'public same-repository identity')
+    require(head['repo'].get('fork') is False and base['repo'].get('fork') is False, 'fork refused')
+    require(head.get('ref') == env.get('GITHUB_HEAD_REF') == 'automation/android-emulator-522' and base.get('ref') == env.get('GITHUB_BASE_REF') == 'dev', 'closed branch allowlist')
+    require(re.fullmatch('[0-9a-f]{40}', head.get('sha', '')) is not None, 'event head SHA')
+    # Must precede git, tool discovery, staging, network and emulator access. Never compare synthetic GITHUB_SHA.
+    require(all(re.fullmatch('[0-9a-f]{40}', v) for v in (M106, BASELINE, BASE_TREE)) and M106 == BASELINE, 'release bindings UNBOUND')
+    require(all(re.fullmatch('[0-9a-f]{64}', v) for v in (APK_SHA256, PUBLICATION_SHA256, SIGN_SHA256, *PAYLOAD.values())), 'release bindings UNBOUND')
+    require(type(APK_BYTES) is int and 0 < APK_BYTES < 100*MIB, 'APK bytes UNBOUND')
+    require(re.fullmatch(r'https://files\.anpavel\.ru/projects/gobadminton/mobile/dev/[A-Za-z0-9._-]+/GoBadminton-DEV-native-0\.1\.0-106-arm64\.apk', APK_URL) is not None and '-'+M106[:12]+'-'+APK_SHA256[:12]+'/' in APK_URL, 'APK URL UNBOUND or outside owned publication')
+    return head['sha']
+
+def validate_snapshot(head, expected, base_tree, ancestor, changed, dirty, hashes, mobile_tree, baseline_mobile):
+    require(head == expected and base_tree == BASE_TREE and ancestor and not dirty, 'actual HEAD/baseline/clean source refused')
+    require(len(changed) == 3 and {tuple(x) for x in changed} == {('A', p) for p in ALLOWED}, 'only three additive helper paths admitted')
+    require(hashes == PAYLOAD and mobile_tree == baseline_mobile, 'application/package/lock payload changed')
+
+def source_proof(root, expected, env):
+    def git(*args, check=True):
+        p = subprocess.run(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-C', str(root), *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
+        require(not check or p.returncode == 0, 'local git source check failed')
+        return p.stdout.decode().strip() if check else p.returncode
+    changed = [x.split('\t') for x in git('diff', '--name-status', BASELINE, expected).splitlines()]
+    hashes = {p: sha(root/p) for p in PAYLOAD}
+    validate_snapshot(git('rev-parse', 'HEAD'), expected, git('rev-parse', BASELINE+'^{tree}'), git('merge-base', '--is-ancestor', BASELINE, expected, check=False) == 0, changed, git('status', '--porcelain'), hashes, git('rev-parse', 'HEAD:apps/mobile'), git('rev-parse', BASELINE+':apps/mobile'))
+    return dict(head=expected, tree=git('rev-parse', 'HEAD^{tree}'), baseline=BASELINE, baselineTree=BASE_TREE, payloadSHA256=hashes, helperSHA256={p: sha(root/p) for p in sorted(ALLOWED)}, run=env.get('GITHUB_RUN_ID'), attempt=env.get('GITHUB_RUN_ATTEMPT'), job=env.get('GITHUB_JOB'), image=env.get('ImageVersion'), APK=dict(url=APK_URL, sha256=APK_SHA256, bytes=APK_BYTES, source=M106, publication=PUBLICATION_SHA256, sign=SIGN_SHA256))
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, response, code, message, headers, newurl):
+        raise Hold('redirect refused before requesting another URL')
+
+def open_exact(url, timeout):
+    require(url.startswith('https://'), 'HTTPS required')
+    return urllib.request.build_opener(NoRedirect()).open(url, timeout=timeout)
+
+def download(url, target, size, digest, deadline):
+    require(not target.exists(), 'download target already exists')
+    with open_exact(url, timeout=30) as response, target.open('xb') as f:
+        require(response.status == 200 and response.geturl() == url, 'exact HTTPS download response')
+        h = hashlib.sha256(); total = 0
+        for chunk in iter(lambda: response.read(MIB), b''):
+            require(time.monotonic() < deadline, 'download deadline; no retry')
+            total += len(chunk); require(total <= size, 'download exceeds pinned bytes')
+            h.update(chunk); f.write(chunk)
+    require(total == size and h.hexdigest() == digest, 'download size/digest mismatch')
+
+def safe_zip(archive, destination=None, deadline=None):
+    with zipfile.ZipFile(archive) as z:
+        entries = z.infolist(); names = set(); total = 0
+        require(0 < len(entries) <= 4096, 'ZIP entry count')
+        for e in entries:
+            p = pathlib.PurePosixPath(e.filename); mode = (e.external_attr >> 16) & 0o170000
+            require(not p.is_absolute() and p.parts and '..' not in p.parts and not any(':' in x for x in p.parts) and '\\' not in e.filename and '\x00' not in e.filename, 'unsafe ZIP path')
+            require(e.filename not in names and mode in (0, stat.S_IFREG, stat.S_IFDIR) and not e.flag_bits & 1, 'unsafe ZIP type/duplicate/encryption')
+            names.add(e.filename); total += e.file_size
+            require(e.file_size <= 4*1024**3 and total <= 8*1024**3, 'ZIP expansion cap')
+        if destination is not None:
+            require(not destination.exists(), 'ZIP destination exists'); destination.mkdir()
+            for e in entries:
+                require(pathlib.PurePosixPath(e.filename).parts[0] == 'x86_64', 'unexpected image root')
+                out = destination.joinpath(*pathlib.PurePosixPath(e.filename).parts)
+                if e.is_dir(): out.mkdir(parents=True, exist_ok=True); continue
+                out.parent.mkdir(parents=True, exist_ok=True)
+                with z.open(e) as src, out.open('xb') as dst:
+                    while chunk := src.read(MIB):
+                        require(deadline is None or time.monotonic() < deadline, 'ZIP extraction deadline')
+                        dst.write(chunk)  # ZipExtFile verifies actual CRC at EOF; any error aborts, never retry.
+        else:
+            require(z.testzip() is None, 'ZIP CRC')
+        return total
+
+def stop(process):
+    if process.poll() is None:
+        os.killpg(process.pid, signal.SIGTERM)
+        try: process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL); process.wait(timeout=5)
+
+class Runtime:
+    def __init__(self, work, evidence, env):
+        self.work, self.evidence = work, evidence
+        self.deadline = time.monotonic()+1500; self.processes = []; self.completed = set(); self.counter = 0; self.bridge = False; self.installed = False
+        self.env = env.copy()
+        for key, sub in {'ANDROID_HOME':'sdk', 'ANDROID_SDK_ROOT':'sdk', 'ANDROID_USER_HOME':'android-user', 'ANDROID_PREFS_ROOT':'android-user', 'ANDROID_EMULATOR_HOME':'android-user', 'ANDROID_AVD_HOME':'avd', 'XDG_CACHE_HOME':'cache', 'XDG_CONFIG_HOME':'config', 'TMPDIR':'tmp'}.items():
+            (work/sub).mkdir(exist_ok=True); self.env[key] = str(work/sub)
+        self.env.update(ANDROID_ADB_SERVER_PORT='5038', ADB_SERVER_PORT='5038')
+    def write(self, name, value):
+        (self.evidence/name).write_text(json.dumps(value, ensure_ascii=False, indent=2)+'\n')
+    def spawn(self, name, argv, cap=LOG_CAP):
+        self.counter += 1
+        p = subprocess.Popen(argv, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        buffers = [bytearray(), bytearray()]; threads = []
+        for stream, buf in zip((p.stdout, p.stderr), buffers):
+            def drain(stream=stream, buf=buf):
+                while chunk := stream.read(65536):
+                    buf.extend(chunk)
+                    if len(buf) > cap: del buf[:-cap]
+            t = threading.Thread(target=drain, daemon=True); t.start(); threads.append(t)
+        item = (p, name, argv, buffers, threads, time.time()); self.processes.append(item)
+        return item
+    def finish(self, item, seconds, check=True):
+        p, name, argv, buffers, threads, started = item
+        timedout = False
+        try: p.wait(timeout=max(0.1, min(seconds, self.deadline-time.monotonic())))
+        except subprocess.TimeoutExpired: timedout = True; stop(p)
+        for t in threads: t.join(timeout=3)
+        out, err = bytes(buffers[0]), bytes(buffers[1])
+        (self.evidence/(name+'.log')).write_bytes((out+err)[-LOG_CAP:])
+        self.write(name+'-command.json', dict(argv=argv, startedUTC=started, endedUTC=time.time(), exit=p.returncode, timeout=timedout, noRetry=True))
+        self.completed.add(p)
+        require(not timedout, name+' timeout; no retry')
+        require(not check or p.returncode == 0, name+' command failed; no retry')
+        return out
+    def run(self, name, argv, seconds=30, check=True, cap=LOG_CAP):
+        return self.finish(self.spawn(name, argv, cap), seconds, check)
+    def adb(self, name, *args, seconds=30, check=True, cap=LOG_CAP):
+        return self.run(name, [str(self.tools['adb']), '-P', '5038', '-s', SERIAL, *args], seconds, check, cap)
+    def preflight(self, sdk):
+        require(os.uname().machine == 'x86_64' and 'VERSION_ID="24.04"' in pathlib.Path('/etc/os-release').read_text() and self.env.get('RUNNER_ENVIRONMENT') == 'github-hosted', 'standard hosted Ubuntu24.04 x86_64 required')
+        require(pathlib.Path('/dev/kvm').exists() and stat.S_ISCHR(pathlib.Path('/dev/kvm').stat().st_mode) and os.access('/dev/kvm', os.R_OK|os.W_OK), 'KVM read/write unavailable; no download or TCG')
+        for comm in pathlib.Path('/proc').glob('[0-9]*/comm'):
+            try: require(not re.fullmatch(r'(?:emulator|qemu-system.*)', comm.read_text().strip()), 'another emulator exists')
+            except OSError: pass
+        for port in (5562, 5563, 5038):
+            with socket.socket() as sock: sock.bind(('127.0.0.1', port))
+        builds = sorted((p for p in (sdk/'build-tools').glob('*') if re.fullmatch(r'\d+\.\d+\.\d+', p.name)), key=lambda p: tuple(map(int,p.name.split('.'))))
+        require(builds, 'preinstalled build-tools absent')
+        self.tools = dict(emulator=sdk/'emulator/emulator', adb=sdk/'platform-tools/adb', aapt=builds[-1]/'aapt2', signer=builds[-1]/'apksigner', ffmpeg=pathlib.Path(shutil.which('ffmpeg') or '/missing'), ffprobe=pathlib.Path(shutil.which('ffprobe') or '/missing'))
+        require(all(p.is_file() and os.access(p,os.X_OK) for p in self.tools.values()), 'preinstalled tools unavailable; no install')
+        for rel in ('emulator','platform-tools','build-tools'):
+            (self.work/'sdk'/rel).symlink_to(sdk/rel, target_is_directory=True)
+        accel = self.run('accel-check', [str(self.tools['emulator']), '-accel-check'],20).decode(errors='replace')
+        require('KVM' in accel and 'usable' in accel.lower(), 'actual emulator acceleration unavailable')
+        require(shutil.disk_usage(self.work).free >= 12*1024**3, 'disk gate12GiB')
+        mem = re.search(r'MemAvailable:\s*(\d+)',pathlib.Path('/proc/meminfo').read_text())
+        require(mem and int(mem[1])*1024 >= 3*1024**3, 'RAM gate3GiB')
+        self.write('tools.json', {k:dict(path=str(v),sha256=sha(v)) for k,v in self.tools.items()})
+    def meta(self, name):
+        with open_exact(META,timeout=20) as r:
+            require(r.status==200 and r.geturl()==META, 'public meta response'); raw=r.read(MIB+1)
+        require(len(raw)<=MIB and json.loads(raw)['gitSha']==M106, 'DEV changed; stop, do not mix source')
+        self.write(name+'.json',dict(url=META,status=200,sha256=hashlib.sha256(raw).hexdigest(),body=json.loads(raw),scope='HOST_GET_NOT_DEVICE_HTTP_TRACE'))
+    def prepare(self):
+        apk=self.work/'app.apk'; download(APK_URL,apk,APK_BYTES,APK_SHA256,min(self.deadline,time.monotonic()+90)); expanded=safe_zip(apk)
+        text=self.run('apk-manifest',[str(self.tools['aapt']),'dump','badging',str(apk)]).decode()
+        require("package: name='"+PACKAGE+"'" in text and "versionCode='106'" in text and "versionName='0.1.0'" in text and "native-code: 'arm64-v8a'" in text, 'APK identity/ABI mismatch')
+        cert=self.run('apk-certificate',[str(self.tools['signer']),'verify','--verbose','--print-certs',str(apk)]).decode()
+        digests=re.findall(r'certificate SHA-256 digest: ([0-9a-fA-F]{64})',cert)
+        require(len(digests)==1 and digests[0].lower()==CERT, 'owned certificate mismatch')
+        with zipfile.ZipFile(apk) as z:
+            require({n.split('/')[1] for n in z.namelist() if n.startswith('lib/') and n.endswith('.so')}=={'arm64-v8a'} and b'https://dev.gobadminton.ru' in z.read('assets/index.android.bundle'), 'actual native ABI/DEV bundle')
+        archive=self.work/'image.zip'; download(IMAGE_URL,archive,IMAGE_BYTES,IMAGE_SHA256,min(self.deadline,time.monotonic()+600))
+        parent=self.work/'sdk/system-images/android-35/google_apis'; parent.parent.mkdir(parents=True,exist_ok=True)
+        image_bytes=safe_zip(archive,parent,min(self.deadline,time.monotonic()+240)); image=parent/'x86_64'
+        props=(image/'source.properties').read_text()
+        require(re.search(r'^Pkg.Revision\s*=\s*9\s*$',props,re.M) and 'AndroidVersion.ApiLevel=35' in props.replace(' ',''), 'image package/revision')
+        require((image/'system.img').is_file() and (image/'ramdisk.img').is_file(), 'image payload absent')
+        self.write('image.json',dict(url=IMAGE_URL,sha256=IMAGE_SHA256,bytes=IMAGE_BYTES,expanded=image_bytes,sourcePropertiesSHA256=sha(image/'source.properties')))
+        avd=self.work/'avd/GoBadminton106.avd'; avd.mkdir(); (self.work/'avd/GoBadminton106.ini').write_text('avd.ini.encoding=UTF-8\npath='+str(avd)+'\ntarget=android-35\n')
+        config=dict(AvdId='GoBadminton106',**{'abi.type':'x86_64','hw.cpu.arch':'x86_64','hw.cpu.ncore':'2','hw.ramSize':'2560','image.sysdir.1':str(image),'tag.id':'google_apis','target':'android-35','hw.lcd.height':'2340','hw.lcd.width':'1080','hw.lcd.density':'440','disk.dataPartition.size':'2147483648','hw.gpu.enabled':'yes','hw.gpu.mode':'swiftshader','hw.keyboard':'yes','hw.mainKeys':'no','hw.audioInput':'no','hw.audioOutput':'no','showDeviceFrame':'no','fastboot.forceColdBoot':'yes','PlayStore.enabled':'false','hw.sdCard':'no'})
+        (avd/'config.ini').write_text(''.join(k+'='+v+'\n' for k,v in config.items()))
+        self.spawn('adb-server',[str(self.tools['adb']),'-P','5038','nodaemon','server'])
+        self.spawn('emulator',[str(self.tools['emulator']),'-avd','GoBadminton106','-sysdir',str(image),'-port','5562','-accel','on','-cores','2','-memory','2560','-gpu','swiftshader','-no-window','-no-audio','-no-boot-anim','-no-snapshot-load','-no-snapshot-save','-no-metrics'])
+        boot_end=min(self.deadline,time.monotonic()+180)
+        while time.monotonic()<boot_end:
+            if self.adb('boot-'+str(self.counter),'shell','getprop','sys.boot_completed',seconds=min(8,boot_end-time.monotonic()),check=False).strip()==b'1': break
+            time.sleep(max(0,min(2,boot_end-time.monotonic())))
+        else: raise Hold('boot180s timeout; no retry')
+        self.require_bridge()
+        free=self.adb('data-free','shell','df','-k','/data').decode().splitlines()[-1].split()
+        require(len(free)>=4 and int(free[3])*1024>=max(256*MIB,3*expanded+APK_BYTES), 'actual guest data gate')
+        self.install(apk)
+    def require_bridge(self):
+        abi=self.adb('guest-abi','shell','getprop','ro.product.cpu.abilist').decode().strip(); bridge=self.adb('guest-bridge','shell','getprop','ro.dalvik.vm.native.bridge').decode().strip()
+        self.write('bridge.json',dict(abilist=abi,nativeBridge=bridge,historicalInference=False))
+        require('arm64-v8a' in abi.split(',') and bridge=='libndk_translation.so', 'actual guest ARM64 translation unavailable; no install')
+        self.bridge=True
+    def install(self, apk):
+        require(self.bridge and not self.installed, 'verified bridge and exactly one install required')
+        self.installed=True; self.write('install-intent.json',dict(count=1,serial=SERIAL,package=PACKAGE,sha256=APK_SHA256))
+        require(b'Success' in self.adb('install','install','--no-streaming',str(apk),seconds=150), 'install failed; no retry')
+        package=self.adb('installed-package','shell','dumpsys','package',PACKAGE).decode()
+        require(re.search(r'\bversionCode=106\b',package) and 'primaryCpuAbi=arm64-v8a' in package, 'installed identity mismatch')
+        remote=self.adb('installed-path','shell','pm','path',PACKAGE).decode().strip(); require(remote.startswith('package:/data/app/') and '\n' not in remote,'installed base path')
+        installed=self.work/'installed.apk'; self.adb('installed-pull','pull',remote[8:],str(installed),seconds=60);require(sha(installed)==APK_SHA256,'installed APK hash mismatch')
+        self.write('identity.json',dict(package=PACKAGE,versionCode=106,versionName='0.1.0',installedSHA256=sha(installed),certificateSHA256=CERT,source=M106,actualFreshInstall=True))
+    def cleanup(self):
+        errors=[]
+        for item in reversed(self.processes):
+            if item[0] in self.completed: continue
+            try: stop(item[0]); self.finish(item,1,check=False)
+            except Exception as e: errors.append(type(e).__name__+': '+str(e))
+        self.write('cleanup.json',dict(errors=errors,ownedPIDs=[x[0].pid for x in self.processes],allStopped=all(x[0].poll() is not None for x in self.processes)))
+        return not errors and all(x[0].poll() is not None for x in self.processes)
+
+def visible(node):
+    if node.get('visible-to-user') == 'false': return False
+    try: bounds(node); return True
+    except Hold: return False
+
+def values(root):
+    return {n.get(k,'') for n in root.iter('node') if visible(n) for k in ('text','content-desc') if n.get(k)}
+
+def route(root, kind):
+    v=values(root)
+    checks={'story':'Знакомство, шаг 1 из 3' in v and 'Пропустить' in v,'city':'Название города' in v,'games':'Выбрать другой город' in v and 'Москва' in v and not any('Загружаем игры' in s or 'Не удалось' in s for s in v),'profile':'Помощь и документы' in v,'help':bool(v & {'Всё начинается с игры','Заявка и подтверждение','Личные и игровые сообщения','Общайтесь спокойно','Контакт пока не опубликован','О сервисе →'}),'about':any(re.search(r'GoBadminton DEV.*0\.1\.0\s*\(106\)',s) for s in v),'players':'Имя игрока' in v and 'Свайп — просмотр игроков карточками' in v,'tutorial':'Закрыть подсказку' in v,'finder':'Закрыть свайп и вернуться к игрокам' in v and 'Пропустить игрока' in v}
+    checks['finder-entry'] = checks['tutorial'] or checks['finder']
+    return checks.get(kind,False)
+
+def bounds(node):
+    m=re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]',node.get('bounds',''))
+    require(m is not None,'missing fresh bounds'); a,b,c,d=map(int,m.groups());require(0<=a<c<=1080 and 0<=b<d<=2340,'bounds outside actual viewport');return a,b,c,d
+
+def target(root,label):
+    parents={c:p for p in root.iter() for c in p}; found=[]
+    for n in root.iter('node'):
+        if label not in (n.get('text'),n.get('content-desc')) or not visible(n):continue
+        while n.get('clickable')!='true' and n in parents:n=parents[n]
+        if n.get('clickable')=='true' and n.get('enabled')=='true' and visible(n):
+            b=bounds(n)
+            if b not in found:found.append(b)
+    require(len(found)==1,'unique visible enabled action missing: '+label);return found[0]
+
+class UI:
+    def __init__(self,r):self.r=r;self.deadline=time.monotonic()+300
+    def read(self,name):
+        require(time.monotonic()<self.deadline,'UI300s deadline')
+        self.r.adb(name+'-dump','shell','uiautomator','dump','/sdcard/gb106.xml',seconds=15)
+        raw=self.r.adb(name+'-xml','exec-out','cat','/sdcard/gb106.xml',seconds=10)
+        require(len(raw)<2*MIB,'XML cap');root=ET.fromstring(raw);(self.r.evidence/(name+'.xml')).write_bytes(raw)
+        require(any(n.get('package')==PACKAGE for n in root.iter('node')),'expected native package not visible');return root
+    def wait(self,kind,name):
+        end=min(self.deadline,time.monotonic()+30);poll=0
+        while True:
+            observed=name+'-poll-'+str(poll);root=self.read(observed);poll+=1
+            if route(root,kind):
+                shutil.copyfile(self.r.evidence/(observed+'.xml'),self.r.evidence/(name+'.xml'))
+                self.capture(name);return root
+            require(time.monotonic()<end,'expected route not reached: '+kind);time.sleep(1)
+    def capture(self,name):
+        raw=self.r.adb(name+'-png','exec-out','screencap','-p',cap=16*MIB);require(raw.startswith(b'\x89PNG\r\n\x1a\n') and len(raw)>1024,'actual PNG missing');(self.r.evidence/(name+'.png')).write_bytes(raw)
+    def tap(self,kind,label,name):
+        root=self.read(name+'-before');require(route(root,kind),'wrong route prevents input: '+kind);a,b,c,d=target(root,label)
+        self.r.adb(name+'-tap','shell','input','tap',str((a+c)//2),str((b+d)//2));return root
+    def scroll_help(self):
+        for i in range(7):
+            root=self.read('help-scroll-'+str(i));require(route(root,'help'),'wrong Help route')
+            if 'О сервисе →' in values(root):self.tap('help','О сервисе →','about');return
+            require(i<6,'ordinary About link not reached')
+            scroll=[n for n in root.iter('node') if n.get('scrollable')=='true'];require(len(scroll)==1,'unique Help scroll view')
+            a,b,c,d=bounds(scroll[0]);self.r.adb('help-scroll-input-'+str(i),'shell','input','swipe',str((a+c)//2),str(b+(d-b)*4//5),str((a+c)//2),str(b+(d-b)//5),'450')
+    def identity(self,root):
+        require(route(root,'finder'),'Finder card required');close=target(root,'Закрыть свайп и вернуться к игрокам')
+        # Cover metadata is level label followed by optional city/area, not the separate self-report disclaimer.
+        row=r'(?:NTRP (?:[1-6]\.[05]|7\.0)|Уровень не указан|Начинающий|Средний|Продвинутый)(?: · [^\n]+)*'
+        level=[n for n in root.iter('node') if visible(n) and close[3]<bounds(n)[1] and re.fullmatch(row,n.get('text',''))]
+        require(len(level)==1,'one visible card level required');top=bounds(level[0])[1]
+        names=[(bounds(n)[3],n.get('text')) for n in root.iter('node') if visible(n) and n.get('text') and n not in level and close[3]<bounds(n)[1] and bounds(n)[3]<=top+3]
+        require(names,'visible public card identity missing');return max(names)[1]
+    def motion(self,before):
+        r=self.r
+        # Re-read immediately before the single gesture; coordinates come from actual chrome/card bounds.
+        root=self.read('left-action');require(self.identity(root)==before,'card changed before gesture');close=target(root,'Закрыть свайп и вернуться к игрокам');skip=target(root,'Пропустить игрока');y=close[3]+(skip[1]-close[3])*11//20;require(close[3]+80<y<skip[1]-80,'safe actual card gesture region')
+        margin=max(16,1080-close[2]);require(close[0]>1080//2 and margin<1080//4,'fresh Finder chrome geometry')
+        width=1080-2*margin;x1=margin+width*84//100;x2=margin+width*16//100
+        recorder=r.spawn('left-recorder',[str(r.tools['adb']),'-P','5038','-s',SERIAL,'shell','screenrecord','--time-limit','12','--bit-rate','4000000','/sdcard/gb106-left.mp4'])
+        time.sleep(.6);require(recorder[0].poll() is None,'recorder exited before gesture; no repeat')
+        r.write('left-intent.json',dict(count=1,before=before,coordinates=[x1,y,x2,y,500],utc=time.time(),viewport=[1080,2340],closeBounds=close,skipBounds=skip))
+        after=None;motion_error=None
+        try:
+            r.adb('left-once','shell','input','swipe',str(x1),str(y),str(x2),str(y),'500')
+            after=self.identity(self.wait('finder','12-finder-after'))
+            require(after!=before,'single left did not advance; no retry')
+        except Exception as exc:motion_error=exc
+        finally:
+            r.write('left-outcome.json',dict(before=before,after=after,error=None if motion_error is None else str(motion_error),noRetry=True))
+            r.finish(recorder,16);r.adb('left-pull','pull','/sdcard/gb106-left.mp4',str(r.evidence/'left.mp4'),seconds=30)
+        movie=r.evidence/'left.mp4';require(1024<movie.stat().st_size<16*MIB,'movie cap')
+        info=json.loads(r.run('ffprobe',[str(r.tools['ffprobe']),'-v','error','-show_format','-show_streams','-show_frames','-show_entries','frame=best_effort_timestamp_time:format=duration:stream=codec_type','-of','json',str(movie)],30))
+        pts=[float(f['best_effort_timestamp_time']) for f in info.get('frames',[]) if 'best_effort_timestamp_time' in f];require(pts and not any(s['codec_type']=='audio' for s in info['streams']),'actual no-audio movie/PTS required')
+        indices=sorted({min(range(len(pts)),key=lambda i:abs(pts[i]-t)) for t in [0,.4,.7,1,1.4,2,pts[-1]]})
+        r.run('decode',[str(r.tools['ffmpeg']),'-v','error','-i',str(movie),'-vf','select='+ '+'.join('eq(n\\,'+str(i)+')' for i in indices),'-vsync','0',str(r.evidence/'frame-%02d.png')],60)
+        r.write('motion.json',dict(before=before,after=after,sha256=sha(movie),encodedDuration=float(info['format']['duration']),decodedFrames=len(pts),selected=[dict(file='frame-%02d.png'%(n+1),frame=i,PTS=pts[i]) for n,i in enumerate(indices)],visualMotion='PENDING_INDEPENDENT_REVIEW_NOT_AUTOMATIC_PASS'))
+        if motion_error is not None:raise motion_error
+    def guest(self):
+        r=self.r;require(r.adb('font','shell','settings','get','system','font_scale').strip()==b'1.0','default font required; no settings changes')
+        require(b'1080x2340' in r.adb('viewport','shell','wm','size'),'actual viewport mismatch')
+        activity=r.adb('launcher','shell','cmd','package','resolve-activity','--brief','-a','android.intent.action.MAIN','-c','android.intent.category.LAUNCHER',PACKAGE).decode().splitlines()[-1]
+        require(re.fullmatch(re.escape(PACKAGE)+r'/[A-Za-z0-9._]+',activity),'ordinary launcher component')
+        r.adb('launch','shell','am','start','-W','-a','android.intent.action.MAIN','-c','android.intent.category.LAUNCHER','-n',activity)
+        self.wait('story','01-entry');self.tap('story','Пропустить','skip');self.wait('city','02-city');self.tap('city','Все доступные города','all-cities');self.wait('city','03-city-list');self.tap('city','Выбрать Москва','moscow');self.wait('games','04-games')
+        pid=r.adb('pid','shell','pidof',PACKAGE).decode().strip();require(re.fullmatch(r'\d+',pid),'native app process not alive')
+        self.tap('games','Профиль','profile');self.wait('profile','05-profile');self.tap('profile','Помощь','help');self.wait('help','06-help');self.scroll_help();self.wait('about','07-about106')
+        self.tap('about','GoBadminton — Игры','games');self.wait('games','08-games');self.tap('games','Игроки','players');self.wait('players','09-players');self.tap('players','Свайп — просмотр игроков карточками','finder')
+        root=self.wait('finder-entry','10-finder-entry')
+        if route(root,'tutorial'):self.capture('10-tutorial');self.tap('tutorial','Закрыть подсказку','tutorial-close')
+        root=self.wait('finder','11-finder-before');before=self.identity(root)
+        self.motion(before)
+        self.tap('finder','Закрыть свайп и вернуться к игрокам','finder-close');self.wait('players','13-players-final')
+        r.adb('app-log','logcat','-d','--pid='+pid,'-v','threadtime','-t','400');r.adb('crash-log','logcat','-d','-b','crash','-t','100')
+
+def pack(evidence, output, status, error, cleanup):
+    files=[]
+    for p in sorted(evidence.iterdir()):
+        require(p.is_file() and not p.is_symlink() and re.fullmatch(r'[a-z0-9][a-z0-9_.-]*\.(?:png|xml|json|mp4|log)',p.name),'unexpected evidence path/type')
+        require(p.stat().st_size <= (LOG_CAP if p.suffix=='.log' else 16*MIB),'artifact file cap')
+        files.append(dict(name=p.name,bytes=p.stat().st_size,sha256=sha(p)))
+    require(sum(x['bytes'] for x in files)<99*MIB,'artifact raw cap')
+    (evidence/'receipt.json').write_text(json.dumps(dict(schema='OPTIONAL_ANDROID106_HOSTED_GUEST_CAPTURE_V1',status=status,error=error,cleanup=cleanup,files=files,claims='Fresh hosted emulator only; host meta is not device HTTP trace. Native render/motion requires independent PNG/movie review. No upgrade/phone/private auth/store/OTA/fullparity claim.'),indent=2)+'\n')
+    require(not output.exists() and not output.is_symlink(),'artifact already exists')
+    staged=evidence.parent/'evidence.zip'
+    with zipfile.ZipFile(staged,'x',zipfile.ZIP_DEFLATED) as z:
+        for p in sorted(evidence.iterdir()):z.write(p,p.name)
+    require(staged.stat().st_size<100*MIB,'artifact ZIP cap')
+    with zipfile.ZipFile(staged) as z:require(z.testzip() is None,'artifact CRC')
+    os.link(staged,output)
+
+def execute(env, source):
+    parent=pathlib.Path(env['RUNNER_TEMP']).resolve();require(parent.is_dir(),'runner temp absent');output=parent/'android-emulator-522-evidence.zip';require(not output.exists() and not output.is_symlink(),'artifact exists')
+    with tempfile.TemporaryDirectory(prefix='gobadminton-android106-',dir=parent) as tmp:
+        work=pathlib.Path(tmp);evidence=work/'evidence';evidence.mkdir();r=Runtime(work,evidence,env);status='FAILED_RETAINED_NO_RETRY';error=None;cleanup=False
+        try:
+            r.write('source.json',source)
+            sdk=pathlib.Path(env.get('ANDROID_SDK_ROOT') or env.get('ANDROID_HOME') or '/missing').resolve()
+            r.preflight(sdk);r.meta('meta-before');r.prepare();UI(r).guest();status='CAPTURED_INDEPENDENT_VISUAL_REVIEW_PENDING'
+        except Exception as exc:error=type(exc).__name__+': '+str(exc)
+        finally:
+            if 'tools' in r.__dict__:
+                try:r.meta('meta-after')
+                except Exception as exc:error=(error or '')+'; meta-after: '+str(exc);status='FAILED_RETAINED_NO_RETRY'
+            if r.installed and not (evidence/'crash-log.log').exists():
+                try:r.adb('failure-crash-log','logcat','-d','-b','crash','-t','100',seconds=10)
+                except Exception as exc:r.write('failure-crash-read.json',dict(error=str(exc)))
+            cleanup=r.cleanup()
+            if not cleanup:status='FAILED_RETAINED_NO_RETRY'
+            pack(evidence,output,status,error,cleanup)
+        return 0 if error is None and cleanup else 1
+
+def main(env=None):
+    env=os.environ if env is None else env
+    try:
+        event=json.loads(pathlib.Path(env['GITHUB_EVENT_PATH']).read_bytes());expected=admission(event,env)
+        root=pathlib.Path(__file__).resolve().parents[2];source=source_proof(root,expected,env)
+        return execute(env,source)
+    except (Hold,KeyError,OSError,ValueError,subprocess.SubprocessError) as exc:
+        print('HOLD:',exc,file=sys.stderr);return 1
+
+if __name__=='__main__':
+    def interrupted(_signum,_frame):raise Hold('job interrupted; owned cleanup required')
+    signal.signal(signal.SIGTERM,interrupted);signal.signal(signal.SIGINT,interrupted)
+    sys.exit(main())

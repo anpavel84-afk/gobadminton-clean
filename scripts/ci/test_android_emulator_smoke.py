@@ -1,0 +1,193 @@
+import contextlib
+import importlib.util
+import io
+import json
+import pathlib
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+import zipfile
+
+spec=importlib.util.spec_from_file_location('smoke',pathlib.Path(__file__).with_name('android-emulator-smoke.py'))
+smoke=importlib.util.module_from_spec(spec);spec.loader.exec_module(smoke)
+
+class PolicyTests(unittest.TestCase):
+    def event(self):
+        repo=dict(id=1416250340,private=False,visibility='public',full_name=smoke.REPO,fork=False)
+        return dict(action='synchronize',repository=repo,pull_request=dict(state='open',draft=False,base=dict(ref='dev',repo=repo.copy()),head=dict(ref='automation/android-emulator-522',sha='a'*40,repo=repo.copy())))
+    def env(self):
+        return dict(GITHUB_EVENT_NAME='pull_request',GITHUB_REPOSITORY=smoke.REPO,GITHUB_HEAD_REF='automation/android-emulator-522',GITHUB_BASE_REF='dev',GITHUB_SHA='b'*40)
+    def bound(self):
+        return mock.patch.multiple(smoke,M106='c'*40,BASELINE='c'*40,BASE_TREE='d'*40,APK_URL='https://files.anpavel.ru/projects/gobadminton/mobile/dev/alpha.100-arm64-v8a-'+('c'*12)+'-'+('e'*12)+'/GoBadminton-DEV-native-0.1.0-106-arm64.apk',APK_SHA256='e'*64,APK_BYTES=100,PUBLICATION_SHA256='f'*64,SIGN_SHA256='0'*64,PAYLOAD={p:'1'*64 for p in smoke.PAYLOAD})
+    def test_unbound_before_any_tools_network_or_staging(self):
+        with mock.patch.object(smoke,'M106','UNBOUND'), mock.patch.object(smoke,'source_proof') as source, mock.patch.object(smoke,'execute') as execute, tempfile.TemporaryDirectory() as t:
+            p=pathlib.Path(t)/'event.json';p.write_text(json.dumps(self.event()))
+            with contextlib.redirect_stderr(io.StringIO()):self.assertEqual(smoke.main({**self.env(),'GITHUB_EVENT_PATH':str(p)}),1)
+            source.assert_not_called();execute.assert_not_called()
+    def test_unbound_refusal_remains_early_under_mock_bound_release(self):
+        with self.bound():
+            self.test_unbound_before_any_tools_network_or_staging()
+    def test_open_same_repo_accepts_actual_event_head_not_synthetic_sha(self):
+        with self.bound():self.assertEqual(smoke.admission(self.event(),self.env()),'a'*40)
+    def test_fork_draft_closed_branch_and_private_refused(self):
+        with self.bound():
+            for field,value in [('fork',True),('private',True)]:
+                e=self.event();e['pull_request']['head']['repo'][field]=value
+                with self.assertRaises(smoke.Hold):smoke.admission(e,self.env())
+            for key,value in [('state','closed'),('draft',True)]:
+                e=self.event();e['pull_request'][key]=value
+                with self.assertRaises(smoke.Hold):smoke.admission(e,self.env())
+            e=self.event();e['pull_request']['head']['ref']='other'
+            with self.assertRaises(smoke.Hold):smoke.admission(e,self.env())
+    def test_snapshot_actual_head_additive_allowlist_and_payload(self):
+        with self.bound():
+            args=['a'*40,'a'*40,'d'*40,True,[('A',p) for p in smoke.ALLOWED],'',smoke.PAYLOAD,'m','m'];smoke.validate_snapshot(*args)
+            for index,value in [(0,'b'*40),(2,'x'*40),(3,False),(4,[('M',p) for p in smoke.ALLOWED]),(5,'dirty'),(6,{}),(7,'changed')]:
+                bad=args.copy();bad[index]=value
+                with self.assertRaises(smoke.Hold):smoke.validate_snapshot(*bad)
+    def test_wrong_head_refuses_before_execute(self):
+        with self.bound(),mock.patch.object(smoke,'source_proof',side_effect=smoke.Hold('actual HEAD')) as source,mock.patch.object(smoke,'execute') as execute,tempfile.TemporaryDirectory() as t:
+            p=pathlib.Path(t)/'event.json';p.write_text(json.dumps(self.event()))
+            with contextlib.redirect_stderr(io.StringIO()):self.assertEqual(smoke.main({**self.env(),'GITHUB_EVENT_PATH':str(p)}),1)
+            source.assert_called_once();execute.assert_not_called()
+    def test_download_digest_size_redirect_and_no_retry(self):
+        class Response(io.BytesIO):
+            status=200
+            def geturl(self):return self.url
+        for size,digest,url,reason in [(3,'0'*64,'https://example.test/a','digest'),(2,'0'*64,'https://example.test/a','bytes'),(4,'0'*64,'https://example.test/a','size'),(3,'0'*64,'https://example.test/redirect','HTTPS')]:
+            response=Response(b'abc');response.url=url
+            with self.subTest(reason=reason),tempfile.TemporaryDirectory() as t,mock.patch.object(smoke,'open_exact',return_value=response) as get:
+                with self.assertRaisesRegex(smoke.Hold,reason):smoke.download('https://example.test/a',pathlib.Path(t)/'a',size,digest,smoke.time.monotonic()+10)
+                get.assert_called_once()
+    def test_redirect_refuses_before_followup_request(self):
+        with self.assertRaisesRegex(smoke.Hold,'redirect refused'):
+            smoke.NoRedirect().redirect_request(None,None,302,'found',{},'https://other.invalid/private')
+    def test_stop_signals_only_owned_group_with_finite_escalation(self):
+        p=mock.Mock(pid=1234);p.poll.return_value=None;p.wait.side_effect=[subprocess.TimeoutExpired('owned',10),0]
+        with mock.patch.object(smoke.os,'killpg') as kill:
+            smoke.stop(p);self.assertEqual(kill.call_args_list,[mock.call(1234,smoke.signal.SIGTERM),mock.call(1234,smoke.signal.SIGKILL)]);self.assertEqual(p.wait.call_args_list,[mock.call(timeout=10),mock.call(timeout=5)])
+    def test_zip_paths_symlinks_crc_and_safe_extract(self):
+        with tempfile.TemporaryDirectory() as t:
+            t=pathlib.Path(t)
+            for i,name in enumerate(['../escape','/absolute','x86_64/../../escape','x86_64\\escape']):
+                p=t/str(i)
+                with zipfile.ZipFile(p,'w') as z:z.writestr(name,b'x')
+                with self.assertRaises(smoke.Hold):smoke.safe_zip(p,t/('out'+str(i)))
+            p=t/'link'
+            with zipfile.ZipFile(p,'w') as z:
+                entry=zipfile.ZipInfo('x86_64/link');entry.external_attr=(0o120777<<16);z.writestr(entry,'target')
+            with self.assertRaises(smoke.Hold):smoke.safe_zip(p)
+            p=t/'valid'
+            with zipfile.ZipFile(p,'w') as z:z.writestr('x86_64/file',b'payload')
+            self.assertEqual(smoke.safe_zip(p,t/'good'),7);self.assertEqual((t/'good/x86_64/file').read_bytes(),b'payload')
+            corrupt=bytearray(p.read_bytes());at=corrupt.index(b'payload');corrupt[at]=0;p.write_bytes(corrupt)
+            with self.assertRaises(zipfile.BadZipFile):smoke.safe_zip(p,t/'badcrc')
+    def test_no_kvm_before_large_download(self):
+        with tempfile.TemporaryDirectory() as t:
+            r=smoke.Runtime(pathlib.Path(t),pathlib.Path(t),dict(RUNNER_ENVIRONMENT='github-hosted'))
+            with mock.patch.object(smoke.os,'uname',return_value=type('U',(),dict(machine='x86_64'))()),mock.patch.object(pathlib.Path,'read_text',return_value='VERSION_ID="24.04"'),mock.patch.object(pathlib.Path,'exists',return_value=False),mock.patch.object(smoke,'download') as download,mock.patch.object(r,'run') as command:
+                with self.assertRaisesRegex(smoke.Hold,'KVM'):r.preflight(pathlib.Path('/fake/sdk'))
+                download.assert_not_called();command.assert_not_called()
+    def test_actual_bridge_required_and_install_single_intent(self):
+        with tempfile.TemporaryDirectory() as t:
+            r=smoke.Runtime(pathlib.Path(t),pathlib.Path(t),{})
+            with mock.patch.object(r,'adb',side_effect=[b'x86_64',b'0']) as adb:
+                with self.assertRaisesRegex(smoke.Hold,'translation'):r.require_bridge()
+                with self.assertRaisesRegex(smoke.Hold,'bridge'):r.install(pathlib.Path('/not-used'))
+                self.assertEqual(adb.call_count,2)
+            r.bridge=True;r.installed=True
+            with mock.patch.object(r,'adb') as adb:
+                with self.assertRaises(smoke.Hold):r.install(pathlib.Path('/not-used'))
+                adb.assert_not_called()
+    def test_timeout_stops_owned_process_without_replay(self):
+        with tempfile.TemporaryDirectory() as t:
+            r=smoke.Runtime(pathlib.Path(t),pathlib.Path(t),{});p=mock.Mock(pid=1234,returncode=-15);p.wait.side_effect=subprocess.TimeoutExpired('one',1);p.poll.return_value=None
+            item=(p,'one',['one'],[bytearray(),bytearray()],[],0)
+            with mock.patch.object(smoke,'stop') as stop:
+                with self.assertRaisesRegex(smoke.Hold,'no retry'):r.finish(item,1)
+                self.assertEqual(p.wait.call_count,1);stop.assert_called_once_with(p)
+    def test_cleanup_only_recorded_owned_processes(self):
+        with tempfile.TemporaryDirectory() as t:
+            r=smoke.Runtime(pathlib.Path(t),pathlib.Path(t),{});one=mock.Mock(pid=11);two=mock.Mock(pid=22);one.poll.return_value=two.poll.return_value=0;r.processes=[(one,'one',[],[],[],0),(two,'two',[],[],[],0)]
+            with mock.patch.object(smoke,'stop') as stop,mock.patch.object(r,'finish'):
+                self.assertTrue(r.cleanup());self.assertEqual(stop.call_args_list,[mock.call(two),mock.call(one)])
+    def test_wrong_route_and_ambiguous_button_prevent_input(self):
+        xml='<hierarchy><node package="'+smoke.PACKAGE+'" text="Войти" clickable="true" enabled="true" bounds="[0,0][100,100]"/></hierarchy>'
+        r=mock.Mock();ui=smoke.UI(r)
+        with mock.patch.object(ui,'read',return_value=smoke.ET.fromstring(xml)):
+            with self.assertRaisesRegex(smoke.Hold,'wrong route'):ui.tap('players','Войти','bad')
+            r.adb.assert_not_called()
+    def test_completed_commands_are_not_refinalized_by_cleanup(self):
+        with tempfile.TemporaryDirectory() as t:
+            r=smoke.Runtime(pathlib.Path(t),pathlib.Path(t),{});p=mock.Mock(pid=33,returncode=0);p.poll.return_value=0
+            item=(p,'done',['one'],[bytearray(b'ok'),bytearray()],[],123.0);r.processes=[item]
+            self.assertEqual(r.finish(item,1),b'ok');before=(pathlib.Path(t)/'done-command.json').read_bytes()
+            with mock.patch.object(smoke,'stop') as stop,mock.patch.object(r,'finish') as finish:
+                self.assertTrue(r.cleanup());stop.assert_not_called();finish.assert_not_called()
+            self.assertEqual((pathlib.Path(t)/'done-command.json').read_bytes(),before)
+    def node(self,text='',desc='',bounds='[0,0][100,100]',clickable='false'):
+        return smoke.ET.Element('node',dict(text=text,**{'content-desc':desc,'bounds':bounds,'clickable':clickable,'enabled':'true','package':smoke.PACKAGE}))
+    def finder(self):
+        root=smoke.ET.Element('hierarchy')
+        for n in [self.node(desc='Закрыть свайп и вернуться к игрокам',bounds='[920,120][1040,240]',clickable='true'),self.node(desc='Пропустить игрока',bounds='[60,2100][400,2200]',clickable='true'),self.node(text='Алексей',bounds='[20,700][500,760]'),self.node(text='NTRP 4.5 · Москва · Север',bounds='[20,780][700,820]'),self.node(text='Уровень — со слов игрока',bounds='[20,830][700,865]')]:root.append(n)
+        return root
+    def test_cover_identity_excludes_disclaimer_and_refuses_ambiguous_meta(self):
+        ui=smoke.UI(mock.Mock());root=self.finder()
+        self.assertEqual(ui.identity(root),'Алексей')
+        root.append(self.node(text='NTRP 3.5 · Казань',bounds='[0,3000][700,3040]'))
+        self.assertEqual(ui.identity(root),'Алексей')
+        root.append(self.node(text='NTRP 3.5 · Казань',bounds='[20,900][700,940]'))
+        with self.assertRaisesRegex(smoke.Hold,'one visible card level'):ui.identity(root)
+    def test_cover_metadata_accepts_actual_level_catalog_with_disclaimer(self):
+        ui=smoke.UI(mock.Mock())
+        levels=['Уровень не указан','Начинающий','Средний','Продвинутый']+[f'NTRP {n/2:.1f}' for n in range(2,15)]
+        for level in levels:
+            with self.subTest(level=level):
+                root=self.finder();root[3].set('text',level+' · Москва · Север')
+                self.assertEqual(ui.identity(root),'Алексей')
+    def test_offscreen_labels_do_not_select_or_qualify_and_ambiguity_refuses(self):
+        root=smoke.ET.Element('hierarchy');root.append(self.node('О сервисе →',bounds='[0,3000][100,3100]',clickable='true'))
+        self.assertNotIn('О сервисе →',smoke.values(root))
+        root.append(self.node('О сервисе →',bounds='[0,20][100,100]',clickable='true'));self.assertEqual(smoke.target(root,'О сервисе →'),(0,20,100,100))
+        root.append(self.node('О сервисе →',bounds='[200,20][300,100]',clickable='true'))
+        with self.assertRaisesRegex(smoke.Hold,'unique'):smoke.target(root,'О сервисе →')
+    def test_wait_accepts_late_tutorial_and_preserves_poll_observations(self):
+        with tempfile.TemporaryDirectory() as t:
+            r=mock.Mock(evidence=pathlib.Path(t));ui=smoke.UI(r);first=smoke.ET.Element('hierarchy');first.append(self.node('Имя игрока'));second=smoke.ET.Element('hierarchy');second.append(self.node(desc='Закрыть подсказку',clickable='true'))
+            roots=iter([first,second])
+            def read(name):
+                root=next(roots);(r.evidence/(name+'.xml')).write_bytes(smoke.ET.tostring(root));return root
+            with mock.patch.object(ui,'read',side_effect=read),mock.patch.object(ui,'capture') as capture,mock.patch.object(smoke.time,'sleep'):
+                self.assertIs(ui.wait('finder-entry','entry'),second);capture.assert_called_once_with('entry')
+            self.assertTrue((r.evidence/'entry-poll-0.xml').is_file());self.assertTrue((r.evidence/'entry-poll-1.xml').is_file());self.assertTrue(smoke.route(smoke.ET.fromstring((r.evidence/'entry.xml').read_bytes()),'tutorial'))
+            self.assertTrue(smoke.route(self.finder(),'finder-entry'))
+    def test_one_started_movie_retained_on_after_route_failure_and_fresh_geometry(self):
+        with tempfile.TemporaryDirectory() as t:
+            r=mock.Mock(evidence=pathlib.Path(t),tools=dict(adb=pathlib.Path('/fake/adb'),ffprobe=pathlib.Path('/fake/ffprobe'),ffmpeg=pathlib.Path('/fake/ffmpeg')));ui=smoke.UI(r)
+            recorder=mock.Mock();recorder.poll.return_value=None;r.spawn.return_value=(recorder,)
+            def adb(name,*args,**kwargs):
+                if name=='left-pull':pathlib.Path(args[-1]).write_bytes(b'movie'*300)
+                return b''
+            r.adb.side_effect=adb;r.run.side_effect=[json.dumps(dict(frames=[dict(best_effort_timestamp_time=str(x)) for x in [0,.5,1]],streams=[dict(codec_type='video')],format=dict(duration='1.1'))).encode(),b'']
+            with mock.patch.object(ui,'read',return_value=self.finder()),mock.patch.object(ui,'wait',side_effect=smoke.Hold('actual next route unavailable')),mock.patch.object(smoke.time,'sleep'):
+                with self.assertRaisesRegex(smoke.Hold,'next route'):ui.motion('Алексей')
+            self.assertTrue((r.evidence/'left.mp4').is_file());r.finish.assert_called_once_with((recorder,),16)
+            gestures=[c for c in r.adb.call_args_list if c.args[0]=='left-once'];self.assertEqual(len(gestures),1);self.assertEqual(gestures[0].args[4:7],('880','1263','200'))
+            self.assertEqual([c.args[0] for c in r.adb.call_args_list],['left-once','left-pull'])
+            self.assertTrue(any(c.args[0]=='motion.json' for c in r.write.call_args_list));self.assertEqual(r.spawn.call_count,1)
+    def test_private_child_environment_does_not_replace_home(self):
+        with tempfile.TemporaryDirectory() as t:
+            env=dict(HOME='/original',CODEX_HOME='/original-codex',ANDROID_HOME='/sdk');r=smoke.Runtime(pathlib.Path(t),pathlib.Path(t),env)
+            self.assertEqual(env,dict(HOME='/original',CODEX_HOME='/original-codex',ANDROID_HOME='/sdk'));self.assertEqual(r.env['HOME'],'/original');self.assertEqual(r.env['CODEX_HOME'],'/original-codex');self.assertTrue(r.env['ANDROID_PREFS_ROOT'].startswith(t))
+    def test_artifact_excludes_apk_and_existing_output(self):
+        with tempfile.TemporaryDirectory() as t:
+            t=pathlib.Path(t);e=t/'e';e.mkdir();(e/'app.apk').write_bytes(b'no')
+            with self.assertRaisesRegex(smoke.Hold,'unexpected evidence'):smoke.pack(e,t/'out.zip','FAILED','test',True)
+    def test_workflow_no_dispatch_pinned_head_readonly_bounds(self):
+        w=pathlib.Path(__file__).parents[2]/'.github/workflows/android-emulator-smoke.yml';text=w.read_text()
+        for required in ['ubuntu-24.04','timeout-minutes: 30','contents: read','github.event.pull_request.head.sha','persist-credentials: false','retention-days: 3','11bd71901bbe5b1630ceea73d27597364c9af683','ea165f8d65b6e75b540449e92b4886f43607fa02']:
+            self.assertIn(required,text)
+        self.assertNotIn('workflow_dispatch',text);self.assertNotIn('GITHUB_SHA',text);self.assertNotIn('secrets.',text)
+
+if __name__=='__main__':unittest.main()
