@@ -1221,15 +1221,19 @@ async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:
     if(old && deps.length===old.deps.length && deps.every((v,i)=>Object.is(v,old.deps[i])))return;
     jobs.push(()=>{old?.cleanup?.();const cleanup=fn();effects[n]={deps,cleanup:typeof cleanup==='function'?cleanup:undefined};});
   };
-  const animations:{toValue:unknown;duration:number;done?:(result:{finished:boolean})=>void}[]=[],positions:unknown[]=[];
-  class ValueXY { x={interpolate:()=>0};setValue(v:unknown){positions.push(v);}stopAnimation(){}getTranslateTransform(){return [];} }
-  class Value {setValue(){}stopAnimation(){}}
+  const animations:{toValue:unknown;duration:number;value:{setValue:(v:unknown)=>void};done?:(result:{finished:boolean})=>void}[]=[],positions:unknown[]=[];
+  // Preserve native-driver handoff ordering, including scalar opacity, not just final selection.
+  const motionEvents:{kind:'pose'|'opacity'|'select';value:unknown;opacity:number}[]=[];
+  let opacity=1,selected=owner.getSnapshot().selected;
+  const unsubscribe=owner.subscribe(()=>{const next=owner.getSnapshot().selected;if(next!==selected){selected=next;motionEvents.push({kind:'select',value:next,opacity});}});
+  class ValueXY { x={interpolate:()=>0};setValue(v:unknown){positions.push(v);motionEvents.push({kind:'pose',value:v,opacity});}stopAnimation(){}getTranslateTransform(){return [];} }
+  class Value {constructor(initial:number){opacity=initial;}setValue(v:unknown){assert.equal(typeof v,'number');opacity=v as number;motionEvents.push({kind:'opacity',value:v,opacity});}stopAnimation(){}}
   const renderBody=runInNewContext(`(${stripTypeScriptTypes(body)})`,{
     ...pure,...trace,Constants:{expoConfig:{extra:{rightGestureTrace:options.trace===true},android:{package:'ru.gobadminton.mobile.dev'},slug:'gobadminton-mobile-dev'}},Platform:{OS:'android'},API_ORIGIN:'https://dev.gobadminton.ru',useState,useRef,useEffect:effect,useLayoutEffect:effect,useRouter:()=>({push:()=>{throw Error('Unexpected navigation');}}),
     useReduceMotion:()=>options.reduced===true,useSafeAreaInsets:()=>({bottom:16}),useWindowDimensions:()=>({height:780,width:360,fontScale:1}),playerMediaUrl:()=>null,
     Alert:{alert:(_title:string,_message:string,buttons:{text:string;onPress?:()=>void}[])=>alerts.push(buttons)},
     findNodeHandle:()=>null,AccessibilityInfo:{announceForAccessibility:(line:string)=>announcements.push(line),setAccessibilityFocus:()=>{}},
-    Animated:{ValueXY,Value,timing:(_value:unknown,config:{toValue:unknown;duration:number})=>({start:(done?:(result:{finished:boolean})=>void)=>{if(options.queued)animations.push({...config,done});else done?.({finished:true});}})},
+    Animated:{ValueXY,Value,timing:(value:{setValue:(v:unknown)=>void},config:{toValue:unknown;duration:number})=>({start:(done?:(result:{finished:boolean})=>void)=>{if(options.queued)animations.push({...config,value,done});else done?.({finished:true});}})},
     PanResponder:{create:(value:unknown)=>value},
     BackHandler:{addEventListener:(_name:string,fn:()=>boolean)=>{back=fn;return {remove:()=>{back=undefined;}};}},
     AsyncStorage:{getItem:async()=>options.tutorial?null:'complete',setItem:async(key:string,value:string)=>{writes.push({key,value});}},
@@ -1245,7 +1249,9 @@ async function mountBrowseEvents(owner:PlayInterestCoordinator, options:{guest?:
   let value=render();await new Promise(done=>setImmediate(done));value=render();
   value.setSize({width:360,height:500});value=render();
   return {render,writes,details,announcements,alerts,animations,positions,profileRetries:()=>profileRetries,login:()=>login,close:()=>close,back:()=>back!(),
-    cleanup:()=>effects.forEach(e=>e.cleanup?.())};
+    motionEvents,opacity:()=>opacity,
+    complete:(index:number,finished=true)=>{const animation=animations[index];assert.ok(animation);if(finished)animation.value.setValue(animation.toValue);animation.done?.({finished});},
+    cleanup:()=>{unsubscribe();effects.forEach(e=>e.cleanup?.());}};
 }
 test('fresh outgoing and mutual cards retain explicit, capability-gated withdrawal',async()=>{
   const source=readFileSync(new URL('../src/components/player-browse.tsx',import.meta.url),'utf8');
@@ -3481,6 +3487,91 @@ test('native trace hook failure cannot prevent an actual RIGHT reservation',asyn
   owner.stage({cityId:null,name:'',looking:false,trainer:false},{items:[peer],nextCursor:null});owner.enter();const ui=await mountBrowseEvents(owner,{trace:true});
   try {await new Promise(done=>setImmediate(done));const card=ui.render();card.handlers.onStartShouldSetPanResponder!({nativeEvent:{timestamp:1000}});card.handlers.onMoveShouldSetPanResponder!({nativeEvent:{timestamp:1080}},{dx:130,dy:0});card.handlers.onPanResponderRelease!({nativeEvent:{timestamp:1081}},{dx:130,dy:0});await new Promise(done=>setImmediate(done));assert.equal(sent.length,1);}
   finally {ui.cleanup();if(prior)globalHook.nativeLoggingHook=prior;else delete globalHook.nativeLoggingHook;}
+});
+
+
+// Use the existing actual-component harness: native rendering is still qualified separately.
+async function guestSkipMotion(count=2,options:{reduced?:boolean}={}) {
+  const calls={read:0,send:0,act:0};
+  const owner=new PlayInterestCoordinator({read:async()=>{calls.read++;throw Error('Guest private read');},send:async()=>{calls.send++;throw Error('Guest send');},random:()=> 'unused-guest-key'});
+  const original=owner.act.bind(owner);owner.act=(...args:Parameters<typeof owner.act>)=>{calls.act++;return original(...args);};
+  const peer={publicPlayerId:'peer',displayName:'Первый',cityId:null,areaKey:null,level:null,bio:null,trainer:false,lookingForGame:true};
+  const filters={cityId:null,name:'',looking:false,trainer:false};
+  owner.stage(filters,{items:[peer,...(count>1?[{...peer,publicPlayerId:'other',displayName:'Второй'}]:[])],nextCursor:null});owner.enter();
+  const settings={guest:true,queued:true,reduced:options.reduced===true};
+  const ui=await mountBrowseEvents(owner,settings);
+  const left=()=>{const card=ui.render();card.handlers.onStartShouldSetPanResponder!({nativeEvent:{timestamp:1000}});card.handlers.onMoveShouldSetPanResponder!({nativeEvent:{timestamp:1080}},{dx:-130,dy:0});card.handlers.onPanResponderMove!({nativeEvent:{timestamp:1080}},{dx:-130,dy:0});ui.motionEvents.length=0;card.handlers.onPanResponderRelease!({nativeEvent:{timestamp:1081}},{dx:-130,dy:0});};
+  return {owner,ui,calls,settings,peer,filters,left};
+}
+
+test('B105 guest skip masks the outgoing card before selection and pose reset, then reveals only the next card',async()=>{
+  for(const control of ['gesture','button'] as const){
+    const {owner,ui,calls,left}=await guestSkipMotion();
+    try {
+      if(control==='gesture')left();else {ui.motionEvents.length=0;ui.render().action('skip');}
+      assert.equal(owner.getSnapshot().selected,'peer');assert.equal(ui.animations.length,1);
+      assert.ok((ui.animations[0]!.toValue as {x:number}).x < -360,'completed exit clears the left viewport');
+      ui.complete(0);
+      assert.equal(ui.opacity(),0,'outgoing surface must be hidden before the next React card commit');
+      const mask=ui.motionEvents.findIndex(e=>e.kind==='opacity'&&e.value===0),selection=ui.motionEvents.findIndex(e=>e.kind==='select'&&e.value==='other');
+      assert.ok(mask>=0&&selection>mask,'mask is applied before owner selection, not after a pose reset');
+      assert.equal(owner.getSnapshot().selected,'other');
+      assert.equal(ui.render().card,'other');
+      const resets=ui.motionEvents.filter(e=>e.kind==='pose'&&(e.value as {x:number;y:number}).x===0&&(e.value as {x:number;y:number}).y===0);
+      assert.ok(resets.length>0);assert.ok(resets.every(e=>e.opacity===0),'shared pose resets while the outgoing surface is masked');
+      assert.equal(ui.animations[1]?.duration,160);ui.complete(1);assert.equal(ui.opacity(),1);
+      ui.animations[0]!.done?.({finished:true});assert.equal(owner.getSnapshot().selected,'other');
+      assert.equal(ui.motionEvents.filter(e=>e.kind==='select').length,1,'late completion cannot advance twice');
+      assert.deepEqual(calls,{read:0,send:0,act:0});
+    } finally {ui.cleanup();}
+  }
+});
+
+test('B105 guest skip cancellation and retired context cannot select or mask a replacement',async()=>{
+  for(const change of ['cancel','filter','actor','foreground','close'] as const){
+    const {owner,ui,calls,left,peer,filters}=await guestSkipMotion();
+    try {
+      left();
+      if(change==='filter')owner.stage({...filters,name:'new context'},{items:[peer],nextCursor:null});
+      if(change==='actor')owner.setActor({actorId:'replacement',sessionId:'new-session',generation:2});
+      if(change==='foreground')owner.setForeground(false);
+      if(change==='close')owner.exit();
+      if(change!=='cancel')ui.render();
+      const selected=owner.getSnapshot().selected,before=ui.motionEvents.length;
+      ui.complete(0,change!=='cancel');
+      assert.equal(owner.getSnapshot().selected,selected);assert.equal(ui.opacity(),1);
+      const callback=ui.motionEvents.slice(before);
+      assert.equal(callback.some(e=>e.kind==='opacity'&&e.value===0||e.kind==='select'),false);
+      if(change!=='cancel')assert.equal(callback.length,1,'only the simulated native exit completion is recorded; stale JS callback does not reset a replacement');
+      assert.equal(ui.animations.length,1);assert.equal(calls.send,0);assert.equal(calls.act,0);
+    } finally {ui.cleanup();}
+  }
+});
+
+test('B105 guest skip respects reduced motion initially and when enabled before completion',async()=>{
+  for(const initial of [true,false]){
+    const {owner,ui,calls,left,settings}=await guestSkipMotion(2,{reduced:initial});
+    try {
+      left();if(initial)assert.equal(ui.animations[0]!.duration,0);
+      if(!initial){settings.reduced=true;ui.render();}
+      ui.complete(0);assert.equal(owner.getSnapshot().selected,'other');assert.equal(ui.render().card,'other');
+      assert.equal(ui.opacity(),1);assert.equal(ui.animations.length,1,'reduced motion does not queue the entry fade');
+      assert.deepEqual(calls,{read:0,send:0,act:0});
+    } finally {ui.cleanup();}
+  }
+});
+
+test('B105 last guest skip reaches exhaustion; undo and later page append never retain a hidden card',async()=>{
+  const {owner,ui,calls,left,peer}=await guestSkipMotion(1);
+  try {
+    left();ui.complete(0);assert.equal(ui.render().card,undefined);assert.equal(ui.opacity(),1);
+    assert.equal(ui.animations.length,1,'no invented next-card fade at end of stack');
+    ui.render().undo();assert.equal(ui.render().card,'peer');assert.equal(ui.opacity(),1);
+    left();ui.complete(1);assert.equal(ui.render().card,undefined);
+    owner.catalog({items:[peer,{...peer,publicPlayerId:'appended',displayName:'Следующая страница'}],nextCursor:null});
+    ui.render();assert.equal(ui.render().card,'appended');assert.equal(ui.opacity(),1);
+    assert.equal(owner.getSnapshot().selected,'appended');assert.deepEqual(calls,{read:0,send:0,act:0});
+  } finally {ui.cleanup();}
 });
 
 test('qualified RIGHT holds its release pose until confirmed outgoing and completed exit',async()=>{
