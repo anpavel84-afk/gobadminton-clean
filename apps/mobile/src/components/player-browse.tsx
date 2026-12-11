@@ -1,7 +1,7 @@
 import type { ComponentRef } from 'react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Alert, Animated, BackHandler, findNodeHandle, Image, Modal, PanResponder, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
-import type { GestureResponderEvent, PanResponderCallbacks, PanResponderGestureState } from 'react-native';
+import type { GestureResponderEvent, LayoutChangeEvent, PanResponderCallbacks, PanResponderGestureState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { API_ORIGIN } from '../public-api.ts';
@@ -73,7 +73,6 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
   const [size,setSize] = useState({width:0,height:0});
   const reducedRef=useRef(reduced);reducedRef.current=reduced;
   const [pose] = useState(()=>new Animated.ValueXY());
-  const [entryOpacity] = useState(()=>new Animated.Value(1));
   const [holding,setHolding] = useState(false);
   const motion = useRef<{packet:NonNullable<BrowseSnapshot['command']>['packet']; peer:string; episode:number; actorKey:string; dx:number; velocity:number}|null>(null);
   const entry = useRef<{peer:string; episode:number; actorKey:string}|null>(null);
@@ -84,10 +83,29 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
   live.current={peer:peer?.publicPlayerId,episode:state.episode,focused,authorityKey,selfKey};
   const actorKey = tutorialStorageKey(state.actor?.actorId ?? null);
   const card = peer?.publicPlayerId, episode = state.episode;
+  // A retired native surface may outlive the React selection commit. Never share its
+  // opacity with the incoming keyed surface: its mask must stay down after exit.
+  const opacityOwner=useMemo(()=>({
+    value:new Animated.Value(entry.current && entry.current.peer===card && entry.current.episode===episode && entry.current.actorKey===authorityKey ? 0 : 1),
+    retired:false,
+  }),[card,episode,authorityKey]);
+  const entryOpacity=opacityOwner.value;
   const current = () => {
     const snapshot=owner.getSnapshot();
     const actor=JSON.stringify([snapshot.actor?.actorId,snapshot.actor?.sessionId,snapshot.actor?.generation]);
     return focused && live.current.focused && live.current.peer===card && live.current.episode===episode && live.current.authorityKey===authorityKey && live.current.selfKey===selfKey && actor===authorityKey && snapshot.active && snapshot.foreground && snapshot.episode===episode && snapshot.selected===card;
+  };
+  const onCardLayout = (event:LayoutChangeEvent) => {
+    if(opacityOwner.retired || live.current.peer!==card || live.current.episode!==episode || live.current.authorityKey!==authorityKey || live.current.selfKey!==selfKey)return;
+    // Native layout can precede route focus; retain its geometry without granting
+    // action authority or consuming the pending entry for an unfocused card.
+    setSize({width:event.nativeEvent.layout.width,height:event.nativeEvent.layout.height});
+    if(!current())return;
+    const next=entry.current;
+    if(!next || next.peer!==card || next.episode!==episode || next.actorKey!==authorityKey)return;
+    entry.current=null;
+    if(reducedRef.current)entryOpacity.setValue(1);
+    else Animated.timing(entryOpacity,{toValue:1,duration:160,useNativeDriver:true}).start();
   };
   const blocked = !focused || !state.foreground || !!state.match || tutorialReady!==actorKey || tutorial!==0;
   const blockedRef=useRef(blocked);blockedRef.current=blocked;
@@ -133,14 +151,16 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
   useEffect(() => () => { mediaWarmup.current?.retire(); }, []);
   useLayoutEffect(() => {
     gesture.current?.cancel();motion.current=null;flying.current=false;setHolding(false);pose.stopAnimation();pose.setValue({x:0,y:0});setInfo(null);setIntent(null);setActionNotice(null);
-    const next=entry.current;entry.current=null;
+    const next=entry.current;
     if(next && next.peer===card && next.episode===episode && next.actorKey===authorityKey && focused && state.foreground && !reduced) {
-      entryOpacity.setValue(0);Animated.timing(entryOpacity,{toValue:1,duration:160,useNativeDriver:true}).start();
-    } else entryOpacity.setValue(1);
+      // Reveal only after this incoming native view reports layout, not merely when
+      // React has selected it while the old native identity can still be mounted.
+      entryOpacity.setValue(0);
+    } else {entry.current=null;if(!opacityOwner.retired)entryOpacity.setValue(1);}
     if(card) AccessibilityInfo.announceForAccessibility(`Игрок: ${peer!.displayName}`);
     return () => {gesture.current?.cancel();motion.current=null;pose.stopAnimation();entryOpacity.stopAnimation();};
   }, [card,episode,pose,authorityKey,focused,state.foreground]);
-  useEffect(() => {if(reduced){entryOpacity.stopAnimation();entryOpacity.setValue(1);}},[reduced,entryOpacity]);
+  useEffect(() => {if(reduced){entryOpacity.stopAnimation();if(!opacityOwner.retired)entryOpacity.setValue(1);}},[reduced,entryOpacity]);
   useEffect(() => {
     let active=true;setTutorialReady(null);setTutorial(0);
     void AsyncStorage.getItem(actorKey).then(value=>{if(active){setTutorial(value==='complete'?0:1);setTutorialReady(actorKey);}})
@@ -204,7 +224,8 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
     Animated.timing(pose,{toValue:{x:nowReduced?0:x,y:0},duration:nowReduced?0:browseExitDurationMs(x-dx,velocity),useNativeDriver:true}).start(({finished})=>{
       if(token && motion.current!==token)return;
       if(finished && current() && valid()){
-        if((token || smoothEntry) && !reducedRef.current){const index=players.findIndex(p=>p.publicPlayerId===card);const next=players.slice(index+1).find(p=>!skipped.includes(p.publicPlayerId));if(next){entry.current={peer:next.publicPlayerId,episode,actorKey:authorityKey};entryOpacity.setValue(0);}}
+        if((token || smoothEntry) && !reducedRef.current){const index=players.findIndex(p=>p.publicPlayerId===card);const next=players.slice(index+1).find(p=>!skipped.includes(p.publicPlayerId));if(next)entry.current={peer:next.publicPlayerId,episode,actorKey:authorityKey};}
+        opacityOwner.retired=true;entryOpacity.stopAnimation();entryOpacity.setValue(0);
         advance();
       }
       if(token){motion.current=null;setHolding(false);}
@@ -358,7 +379,7 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
       {peer ? <>
         <Animated.View key={card} {...handlers.panHandlers} style={{flex:1,minHeight:0,backgroundColor:colors.ink,overflow:'hidden',opacity:entryOpacity,
           transform:reduced?[]:[...pose.getTranslateTransform(),{rotate:pose.x.interpolate({inputRange:[-Math.max(1,size.width),0,Math.max(1,size.width)],outputRange:['-12deg','0deg','12deg'],extrapolate:'clamp'})}]}}
-          onLayout={event=>setSize({width:event.nativeEvent.layout.width,height:event.nativeEvent.layout.height})}>
+          onLayout={onCardLayout}>
           {info===null ? <View style={{flex:1,minHeight:0}}>
             <View style={{flex:1,minHeight:0,alignItems:'center',justifyContent:'flex-end',paddingBottom:16,overflow:'hidden'}}>
               {cover && cover!==failedCover ? <Image accessible={false} source={{uri:cover}} resizeMode="cover"

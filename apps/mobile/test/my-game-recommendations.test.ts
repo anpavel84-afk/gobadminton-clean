@@ -15,7 +15,7 @@ import {
 } from '../src/game-recommendations.ts';
 test('APK61 My Games recommendations mount hide/withdraw with current release versionCode', () => {
   const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
-  assert.equal(JSON.parse(read('../app.json')).expo.android.versionCode, 106);
+  assert.equal(JSON.parse(read('../app.json')).expo.android.versionCode, 107);
   const page = read('../app/my-games.tsx');
   assert.match(page, /MyGameRecommendations/);
   assert.match(page, /MyGameRecommendationAttached/);
