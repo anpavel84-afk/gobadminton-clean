@@ -190,6 +190,41 @@ class PolicyTests(unittest.TestCase):
                 e=zipfile.ZipInfo('emulator/bin');e.external_attr=0o106755<<16;z.writestr(e,b'x')
             smoke.safe_zip(good,p/'good',root_name='emulator',executable_modes=True)
             self.assertEqual((p/'good/emulator/bin').stat().st_mode&0o7777,0o755)
+    def test_city_query_uses_actual_field_fresh_filtered_target_and_observed_ime_only(self):
+        # Actual AA03-city-list.xml SHA90dc622abfdbc349eaf9d890f0a8cf71294c609dfb8487658e1809fa4f6f4537 relevant nodes.
+        original=smoke.ET.Element('hierarchy');entry=self.node('Введите город',desc='Название города',bounds='[44,839][1036,988]',clickable='true');entry.set('class','android.widget.EditText');entry.set('focused','false');original.append(entry)
+        for city,y in [('Волгоград',1411),('Воронеж',1649),('Екатеринбург',1886),('Казань',2123)]:original.append(self.node(desc='Выбрать '+city,bounds=f'[713,{y}][984,{y+124}]',clickable='true'))
+        self.assertTrue(smoke.route(original,'city'));self.assertNotIn('Выбрать Москва',smoke.values(original))
+        with self.assertRaisesRegex(smoke.Hold,'unique visible enabled action missing'):smoke.target(original,'Выбрать Москва')
+        for mode in ['hidden','shown','unknown','ambiguous']:
+            with self.subTest(mode=mode),tempfile.TemporaryDirectory() as t:
+                state=dict(tapped=False,typed=False,back=False);r=mock.Mock(evidence=pathlib.Path(t));ui=smoke.UI(r)
+                def read(name):
+                    root=smoke.ET.fromstring(smoke.ET.tostring(original));root[0].set('focused',str(state['tapped']).lower())
+                    if mode=='ambiguous':root.append(smoke.ET.fromstring(smoke.ET.tostring(root[0])))
+                    if state['typed']:
+                        root[0].set('text','moscow')
+                        for n in list(root)[1:]:root.remove(n)
+                        root.append(self.node(desc='Выбрать Москва',bounds='[600,1300][1000,1420]',clickable='true'))
+                    (pathlib.Path(t)/(name+'.xml')).write_bytes(smoke.ET.tostring(root));return root
+                def adb(name,*args,**kwargs):
+                    if name=='city-search-tap':state['tapped']=True
+                    if name=='city-search-input':self.assertTrue(state['tapped']);self.assertEqual(args,('shell','input','text','moscow'));state['typed']=True
+                    if name=='city-keyboard-back':state['back']=True
+                    if name in ('city-ime-state','city-ime-after'):return b'no current visibility field' if mode=='unknown' else b'mInputShown='+ (b'true' if mode=='shown' and not state['back'] else b'false')
+                    return b''
+                r.adb.side_effect=adb
+                with mock.patch.object(ui,'read',side_effect=read),mock.patch.object(ui,'capture'):
+                    if mode in ('unknown','ambiguous'):
+                        with self.assertRaises(smoke.Hold):ui.choose_moscow()
+                    else:ui.choose_moscow()
+                calls={x.args[0]:x.args[1:] for x in r.adb.call_args_list}
+                if mode=='ambiguous':r.adb.assert_not_called();continue
+                self.assertEqual(calls['city-search-tap'],('shell','input','tap','540','913'))
+                if mode=='unknown':self.assertNotIn('moscow-tap',calls);self.assertNotIn('city-keyboard-back',calls);continue
+                self.assertEqual(calls['moscow-tap'],('shell','input','tap','800','1360'))
+                self.assertEqual('city-keyboard-back' in calls,mode=='shown')
+                self.assertEqual(sum(c.args[0]=='city-search-input' for c in r.adb.call_args_list),1)
     def test_actual_bridge_required_and_install_single_intent(self):
         with tempfile.TemporaryDirectory() as t:
             r=smoke.Runtime(pathlib.Path(t),pathlib.Path(t),{})

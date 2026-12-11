@@ -344,6 +344,7 @@ def values(root):
 def route(root, kind):
     v=values(root)
     checks={'story':'Знакомство, шаг 1 из 3' in v and 'Пропустить' in v,'city':'Название города' in v,'games':'Выбрать другой город' in v and 'Москва' in v and not any('Загружаем игры' in s or 'Не удалось' in s for s in v),'profile':'Помощь и документы' in v,'help':bool(v & {'Всё начинается с игры','Заявка и подтверждение','Личные и игровые сообщения','Общайтесь спокойно','Контакт пока не опубликован','О сервисе →'}),'about':any(re.search(r'GoBadminton DEV.*0\.1\.0\s*\(106\)',s) for s in v),'players':'Имя игрока' in v and 'Свайп — просмотр игроков карточками' in v,'tutorial':'Закрыть подсказку' in v,'finder':'Закрыть свайп и вернуться к игрокам' in v and 'Пропустить игрока' in v}
+    checks['city-moscow'] = checks['city'] and 'Выбрать Москва' in v and any(visible(n) and n.get('class')=='android.widget.EditText' and n.get('content-desc')=='Название города' and n.get('text','').casefold()=='moscow' for n in root.iter('node'))
     checks['finder-entry'] = checks['tutorial'] or checks['finder']
     return checks.get(kind,False)
 
@@ -382,6 +383,28 @@ class UI:
     def tap(self,kind,label,name):
         root=self.read(name+'-before');require(route(root,kind),'wrong route prevents input: '+kind);a,b,c,d=target(root,label)
         self.r.adb(name+'-tap','shell','input','tap',str((a+c)//2),str((b+d)//2));return root
+    def choose_moscow(self):
+        def field(root):
+            require(route(root,'city'),'ordinary City route required before query')
+            fields=[n for n in root.iter('node') if visible(n) and n.get('class')=='android.widget.EditText' and n.get('content-desc')=='Название города' and n.get('enabled')=='true' and n.get('clickable')=='true']
+            require(len(fields)==1,'one fresh visible City TextInput required');return fields[0]
+        root=self.read('city-search-before');node=field(root)
+        require(node.get('text','') in ('','Введите город'),'fresh City query must be empty')
+        a,b,c,d=bounds(node);self.r.adb('city-search-tap','shell','input','tap',str((a+c)//2),str((b+d)//2))
+        node=field(self.read('city-search-focused'))
+        require(node.get('focused')=='true' and node.get('text','') in ('','Введите город'),'City TextInput must actually be focused before typing')
+        self.r.write('city-query-intent.json',dict(query='moscow',count=1,transport='ORDINARY_FOCUSED_TEXTINPUT_ASCII',utc=time.time()))
+        self.r.adb('city-search-input','shell','input','text','moscow')
+        self.wait('city-moscow','03-city-moscow')
+        def ime(name):
+            raw=self.r.adb(name,'shell','dumpsys','input_method',seconds=10).decode(errors='replace')
+            states=set(re.findall(r'\bmInputShown\s*[=:]\s*(true|false)\b',raw))
+            require(len(states)==1,'actual IME visibility ambiguous; no Back guess');return states=={'true'}
+        if ime('city-ime-state'):
+            require(route(self.read('city-keyboard-before'),'city-moscow'),'City changed before actual keyboard dismissal')
+            self.r.adb('city-keyboard-back','shell','input','keyevent','4')
+            require(not ime('city-ime-after'),'actual City keyboard still shown; no retry')
+        self.tap('city-moscow','Выбрать Москва','moscow')
     def scroll_help(self):
         for i in range(7):
             root=self.read('help-scroll-'+str(i));require(route(root,'help'),'wrong Help route')
@@ -427,7 +450,7 @@ class UI:
         activity=r.adb('launcher','shell','cmd','package','resolve-activity','--brief','-a','android.intent.action.MAIN','-c','android.intent.category.LAUNCHER',PACKAGE).decode().splitlines()[-1]
         require(re.fullmatch(re.escape(PACKAGE)+r'/[A-Za-z0-9._]+',activity),'ordinary launcher component')
         r.adb('launch','shell','am','start','-W','-a','android.intent.action.MAIN','-c','android.intent.category.LAUNCHER','-n',activity)
-        self.wait('story','01-entry');self.tap('story','Пропустить','skip');self.wait('city','02-city');self.tap('city','Все доступные города','all-cities');self.wait('city','03-city-list');self.tap('city','Выбрать Москва','moscow');self.wait('games','04-games')
+        self.wait('story','01-entry');self.tap('story','Пропустить','skip');self.wait('city','02-city');self.choose_moscow();self.wait('games','04-games')
         pid=r.adb('pid','shell','pidof',PACKAGE).decode().strip();require(re.fullmatch(r'\d+',pid),'native app process not alive')
         self.tap('games','Профиль','profile');self.wait('profile','05-profile');self.tap('profile','Помощь','help');self.wait('help','06-help');self.scroll_help();self.wait('about','07-about106')
         self.tap('about','GoBadminton — Игры','games');self.wait('games','08-games');self.tap('games','Игроки','players');self.wait('players','09-players');self.tap('players','Свайп — просмотр игроков карточками','finder')
