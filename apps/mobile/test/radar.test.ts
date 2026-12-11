@@ -119,7 +119,7 @@ test('NativeApi closes selected transports: preview key, owning DELETE header an
   const app=JSON.parse(readFileSync(new NodeURL('../app.json',import.meta.url),'utf8')).expo;
   const plugin=app.plugins.find((p:unknown)=>Array.isArray(p)&&p[0]==='expo-location')[1];
   for(const key of ['locationAlwaysPermission','locationAlwaysAndWhenInUsePermission','motionUsagePermission','locationFullAccuracyPermission','isIosBackgroundLocationEnabled','isAndroidBackgroundLocationEnabled','isAndroidForegroundServiceEnabled','isAndroidMotionActivityEnabled'])assert.equal(plugin[key],false);
-  assert.equal(app.android.versionCode, 106);
+  assert.equal(app.android.versionCode, 107);
   assert.equal(JSON.parse(readFileSync(new NodeURL('../package.json',import.meta.url),'utf8')).dependencies['expo-location'],'58.0.22');
 });
 
@@ -709,7 +709,7 @@ test('#522 live preview and manual open retire on expiry, player change and inva
   assert.match(players, /person && safeInspection\?\.preview && liveRadarPreview\(safeInspection\.preview, person\.publicPlayerId, now\)/);
   assert.match(players, /openRadarPreviewGame\(preview, person\.publicPlayerId, gameId, safeInspection\.context, Date\.now\(\)\)/);
   assert.match(players, /pathname: '\/games\/\[id\]'/);
-  assert.equal(appVersionCode(), 106);
+  assert.equal(appVersionCode(), 107);
 });
 
 test('#522 started game drops alone; remaining future games and tap stay live until radar/authority expiry', async () => {
