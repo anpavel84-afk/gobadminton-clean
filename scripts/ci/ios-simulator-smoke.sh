@@ -125,8 +125,8 @@ PY_DISK
 }
 xcrun simctl list --json >"$EVIDENCE/simulator.json"
 RUNTIME="$(python3 - "$EVIDENCE/simulator.json" <<'PY_RUNTIME'
-import json,sys
-j=json.load(open(sys.argv[1]));r=[r for r in j['runtimes'] if r['isAvailable'] and r['version']=='26.4' and r['identifier']=='com.apple.CoreSimulator.SimRuntime.iOS-26-4']
+import json,re,sys
+j=json.load(open(sys.argv[1]));r=[r for r in j['runtimes'] if r['isAvailable'] and re.fullmatch(r'26\.4(?:\.[0-9]+)?',r['version']) is not None and r['identifier']=='com.apple.CoreSimulator.SimRuntime.iOS-26-4']
 assert len(r)==1 and any(x['identifier']=='com.apple.CoreSimulator.SimDeviceType.iPhone-17' for x in j['devicetypes']),'Exact installed iPhone17/iOS26.4 unavailable'
 print(r[0]['identifier'])
 PY_RUNTIME

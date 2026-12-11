@@ -115,6 +115,41 @@ class SimulatorPolicy(unittest.TestCase):
             with self.subTest(extra=extra),self.assertRaises(ValueError):
                 validate_workflow(self.workflow+extra)
 
+    def test_actual_installed_runtime_patch_and_closed_inventory_guards(self):
+        code=self.script.split("<<'PY_RUNTIME'\n",1)[1].split('\nPY_RUNTIME',1)[0]
+        # Relevant fields copied verbatim from official run48686393587/a1 simulator.json,
+        # SHA25667f76379015d1b1749fc119190ea2aa8ad5d70401b1b28907c929f14e35978a1.
+        actual={'runtimes':[{'identifier':'com.apple.CoreSimulator.SimRuntime.iOS-26-4',
+                             'version':'26.4.1','isAvailable':True}],
+                'devicetypes':[{'identifier':'com.apple.CoreSimulator.SimDeviceType.iPhone-17'}]}
+        with tempfile.TemporaryDirectory() as directory:
+            inventory=pathlib.Path(directory)/'simulator.json'
+            def invoke(value):
+                inventory.write_text(json.dumps(value))
+                return subprocess.run([sys.executable,'-c',code,str(inventory)],capture_output=True)
+            for version in ['26.4.1','26.4']:
+                value=copy.deepcopy(actual)
+                value['runtimes'][0]['version']=version
+                accepted=invoke(value)
+                self.assertEqual(accepted.returncode,0,accepted.stderr)
+                self.assertEqual(accepted.stdout,b'com.apple.CoreSimulator.SimRuntime.iOS-26-4\n')
+            for version in ['26.2','26.5','26.40','26.4x','26.4.','26.4.-1','26.4.1beta','26.4.1.2','26.4.1\n']:
+                value=copy.deepcopy(actual)
+                value['runtimes'][0]['version']=version
+                with self.subTest(version=version):
+                    self.assertNotEqual(invoke(value).returncode,0)
+            bad_id=copy.deepcopy(actual)
+            bad_id['runtimes'][0]['identifier']='com.apple.CoreSimulator.SimRuntime.iOS-26-5'
+            unavailable=copy.deepcopy(actual)
+            unavailable['runtimes'][0]['isAvailable']=False
+            duplicate=copy.deepcopy(actual)
+            duplicate['runtimes'].append(copy.deepcopy(actual['runtimes'][0]))
+            no_phone=copy.deepcopy(actual)
+            no_phone['devicetypes']=[]
+            for label,value in [('wrongID',bad_id),('unavailable',unavailable),('duplicate',duplicate),('missingPhone',no_phone)]:
+                with self.subTest(inventory=label):
+                    self.assertNotEqual(invoke(value).returncode,0)
+
     def test_actual_event_guard_accepts_only_closed_public_head(self):
         for action in ['opened','synchronize','reopened']:
             event=fixture_event()
