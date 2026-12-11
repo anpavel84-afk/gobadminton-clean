@@ -44,8 +44,10 @@ export class PushController {
   @Get("me/push")
   @Header("Cache-Control", "no-store")
   async state(@Req() request: FastifyRequest) {
-    const consumer = await this.auth.requireSession(request);
-    return this.push.getState(consumer.userId, consumer.sessionId);
+    const consumer = await this.auth.requirePrincipal(request);
+    return consumer.transport === "bearer"
+      ? this.push.getNativeState(consumer)
+      : this.push.getState(consumer.userId, consumer.sessionId);
   }
 
   @Put("me/push/preference")
@@ -54,8 +56,13 @@ export class PushController {
     @Req() request: FastifyRequest,
     @Res({ passthrough: true }) reply: FastifyReply,
   ) {
-    const consumer = await this.auth.requireCookieMutation(request);
+    const consumer = await this.auth.requirePrincipalMutation(request);
     const key = this.idempotency.requireKey(request.headers["idempotency-key"]);
+    if (consumer.transport === "bearer") {
+      const result = await this.push.setNativePreference(consumer, key, request.body);
+      reply.status(result.statusCode);
+      return result.body;
+    }
     const body = (request.body ?? {}) as PushPreferenceBody;
     const result = await this.push.setPreference(
       consumer.userId,

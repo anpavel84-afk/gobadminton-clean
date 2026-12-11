@@ -47,3 +47,7 @@ export type PushRegisterResultDto = {
   accountFence: string;
   deviceCount: number;
 };
+
+/** Native exposes account preferences only, never browser device/fence/key metadata. */
+export type NativePushStateDto = Pick<PushStateDto,
+  "featureAvailable" | "preferenceEnabled" | "preferenceVersion" | "eventPreferences">;

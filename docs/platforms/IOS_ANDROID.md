@@ -1,3 +1,19 @@
+## #522 · native105 notification preference release metadata · SOURCE ONLY / PARTIAL · 2026-12-11
+
+Android counter105 packages the reviewed account-wide notification preference source `d5501cce38444d28b9d023bdd108e2c0bcbea023`; addressed independent QA `4383f1dc97dc01e10f540d2b4169357c33823a5247dbd5eb71f86441fb93dade` closes the original cleanup/remount P2. Current native accepted union is177 distinct (175 plus2); metadata18 owning executions are not new distinct functionality.
+
+Only release metadata advances here. Frozen safe UNKNOWN commands, explicit retry, durable cleanup, view/account/session fences and shared browser-compatible preference rules retain their source scope. No native phone registration, notification permission or phone-delivery promise is added; iOS identity/buildNumber, SDK, dependencies and three HTTPS filters stay unchanged.
+
+SOURCE ONLY / PARTIAL: final metadata QA and future current Product CI/M105/DEV/owned APK/device evidence remain UNBOUND. Full native parity remains mandatory; all historical checkpoints and original FAILs below retain their source scope.
+
+## #522 · Native account notification preferences · SOURCE PREP / PARTIAL
+
+Native Profile prepares explicit account-wide notification preferences using the existing shared web preference/CAS/idempotency rules. Native reads expose only preference fields; device/VAPID/account-fence data and browser subscription commands remain outside the native surface.
+
+This controls preferences for already registered account devices. It does not register this phone, request OS permission or deliver native phone push. UNKNOWN is a frozen original packet with explicit retry or acknowledged retirement followed by a fresh read; auth/account/view retirement cannot dispatch or adopt stale commands.
+
+Counter104, SDK, dependencies, permissions and native IDs are unchanged. Independent source QA, current CI/DEV/binary/runtime and actual notification delivery are not claimed. Full native parity remains mandatory; historical checkpoints below retain their own scope.
+
 ## #522 · native104 email CHANGE release metadata · SOURCE ONLY / PARTIAL · 2026-12-10
 
 Android counter104 packages the existing explicit two-mailbox CHANGE source prepared on merged M103; it does not add another authentication rule or renew the original login window. The same original User/session/method owns current proof, new proof and final replacement.

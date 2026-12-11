@@ -1,3 +1,4 @@
+import { NotificationPreferencesCard } from '../src/components/notification-preferences.tsx';
 import { useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from 'react';
 import { BackHandler, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
@@ -145,6 +146,7 @@ export default function Profile() {
           <ProfileEditor />
         </>}
         {settingsOpen && <>
+          <NotificationPreferencesCard />
           <View style={styles.card} onLayout={e => {
             settingsY.current = e.nativeEvent.layout.y;
             if (scrollSettingsOnLayout.current) {

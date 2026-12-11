@@ -24931,20 +24931,64 @@
           "Push"
         ],
         "summary": "Push preference and device registration state",
-        "description": "Authenticated. When WEB_PUSH_ENABLED=0, featureAvailable=false and no VAPID public key. Never returns endpoint/p256dh/auth or other account subscriptions.",
+        "description": "Authenticated. When WEB_PUSH_ENABLED=0, featureAvailable=false and no VAPID public key. Never returns endpoint/p256dh/auth or other account subscriptions. NativeBearer is allowed only on these two exact preference endpoints; mixed credentials are rejected. Native reads return only featureAvailable/preferenceEnabled/preferenceVersion/eventPreferences. Native write body is strictly typed/closed, original native client/family is checked in-transaction after waits and on replay. No native OS push registration/delivery is enabled.",
         "responses": {
           "200": {
             "description": "Push state",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PushState"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PushState"
+                    },
+                    {
+                      "$ref": "#/components/schemas/NativePushPreferenceState"
+                    }
+                  ]
                 }
               }
             }
           },
           "401": {
             "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "cookieSession": []
+          },
+          {
+            "NativeBearer": []
+          }
+        ],
+        "x-push-preference-transports": {
+          "protocol": "native-account-notification-preferences-v1",
+          "browser": {
+            "security": [
+              {
+                "cookieSession": []
+              }
+            ],
+            "requiredHeaders": []
+          },
+          "native": {
+            "security": [
+              {
+                "NativeBearer": []
+              }
+            ],
+            "rejectConsumerCookie": true,
+            "requiredHeaders": [
+              "Authorization"
+            ],
+            "requestSchema": null,
+            "responseSchema": {
+              "$ref": "#/components/schemas/NativePushPreferenceState"
+            }
           }
         }
       }
@@ -24956,7 +25000,7 @@
           "Push"
         ],
         "summary": "Set product push preference (default OFF)",
-        "description": "Independent of OS permission. Idempotency-Key + cookie/Origin/CSRF. expectedVersion CAS.",
+        "description": "Independent of OS permission. Idempotency-Key + cookie/Origin/CSRF. expectedVersion CAS. NativeBearer is allowed only on these two exact preference endpoints; mixed credentials are rejected. Native reads return only featureAvailable/preferenceEnabled/preferenceVersion/eventPreferences. Native write body is strictly typed/closed, original native client/family is checked in-transaction after waits and on replay. No native OS push registration/delivery is enabled.",
         "parameters": [
           {
             "name": "Idempotency-Key",
@@ -24971,19 +25015,20 @@
           {
             "name": "X-CSRF-Token",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+            "description": "Required and validated for cookie mutations; not required for native bearer."
           },
           {
             "name": "Origin",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             },
-            "description": "Exact allowed consumer web Origin; validated by requireCookieMutation."
+            "description": "Required and validated for cookie mutations; not required for native bearer."
           }
         ],
         "requestBody": {
@@ -24991,29 +25036,36 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "required": [
-                  "enabled",
-                  "expectedVersion"
-                ],
-                "properties": {
-                  "enabled": {
-                    "type": "boolean"
-                  },
-                  "expectedVersion": {
-                    "type": "integer",
-                    "minimum": 0
-                  },
-                  "eventPreferences": {
-                    "allOf": [
-                      {
-                        "$ref": "#/components/schemas/PushEventPreferencesPatch"
-                      }
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "enabled",
+                      "expectedVersion"
                     ],
-                    "description": "Optional per-event group toggles; omitted groups unchanged. Default OFF; not auto-enabled by message consent."
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "expectedVersion": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "eventPreferences": {
+                        "allOf": [
+                          {
+                            "$ref": "#/components/schemas/PushEventPreferencesPatch"
+                          }
+                        ],
+                        "description": "Optional per-event group toggles; omitted groups unchanged. Default OFF; not auto-enabled by message consent."
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "$ref": "#/components/schemas/NativePushPreferenceRequest"
                   }
-                },
-                "additionalProperties": false
+                ]
               }
             }
           }
@@ -25040,6 +25092,50 @@
           },
           "422": {
             "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "cookieSession": []
+          },
+          {
+            "NativeBearer": []
+          }
+        ],
+        "x-push-preference-transports": {
+          "protocol": "native-account-notification-preferences-v1",
+          "browser": {
+            "security": [
+              {
+                "cookieSession": []
+              }
+            ],
+            "requiredHeaders": [
+              "Origin",
+              "X-CSRF-Token",
+              "Idempotency-Key"
+            ]
+          },
+          "native": {
+            "security": [
+              {
+                "NativeBearer": []
+              }
+            ],
+            "rejectConsumerCookie": true,
+            "requiredHeaders": [
+              "Authorization",
+              "Idempotency-Key"
+            ],
+            "requestSchema": {
+              "$ref": "#/components/schemas/NativePushPreferenceRequest"
+            },
+            "responseSchema": {
+              "$ref": "#/components/schemas/PushPreferenceResult"
+            }
           }
         }
       }
@@ -48381,6 +48477,51 @@
             ]
           }
         ]
+      },
+      "NativePushPreferenceState": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "featureAvailable",
+          "preferenceEnabled",
+          "preferenceVersion",
+          "eventPreferences"
+        ],
+        "properties": {
+          "featureAvailable": {
+            "type": "boolean"
+          },
+          "preferenceEnabled": {
+            "type": "boolean"
+          },
+          "preferenceVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "eventPreferences": {
+            "$ref": "#/components/schemas/PushEventPreferences"
+          }
+        }
+      },
+      "NativePushPreferenceRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "enabled",
+          "expectedVersion"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "eventPreferences": {
+            "$ref": "#/components/schemas/PushEventPreferencesPatch"
+          }
+        }
       }
     }
   }

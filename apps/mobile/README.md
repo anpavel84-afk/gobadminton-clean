@@ -1,3 +1,11 @@
+## #522 · native105 account notification preferences · SOURCE ONLY / PARTIAL · 2026-12-11
+
+Android source `versionCode: 105` packages explicit account-wide notification preference read, edit and save from `d5501cce38444d28b9d023bdd108e2c0bcbea023`. Independent source QA `4383f1dc97dc01e10f540d2b4169357c33823a5247dbd5eb71f86441fb93dade` closes the retained cleanup/remount finding; current native evidence is177 distinct cases (175 plus2), with original FAILs preserved.
+
+This metadata checkpoint changes only counter/owning assertions: its18 executions are overlap, not18 new product cases. Shared server CAS/idempotency and original-session fences stay unchanged. These account preferences affect already registered devices; they do not register this phone, request OS permission or establish native phone notification delivery.
+
+SOURCE ONLY / PARTIAL: final metadata QA and future Product CI/M105/DEV/APK/device results remain UNBOUND. Full native parity remains mandatory. Historical source, QA, delivery checkpoints and FAILs below retain their exact original scope.
+
 ## #522 · native104 email CHANGE · SOURCE ONLY / PARTIAL · 2026-12-10
 
 Android source `versionCode: 104` prepares the native current-mailbox plus new-mailbox CHANGE flow already implemented in canonical source `562b08a7cdb8ce0ff2ff30278b01200f00ba82a8`. Final replacement requires a separate explicit confirmation in the same original account/session.

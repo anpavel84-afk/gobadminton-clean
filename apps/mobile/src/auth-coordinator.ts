@@ -1,3 +1,4 @@
+import { NotificationPreferencesCoordinator } from './notification-preferences.ts';
 import { parseNativeEmailChangeChallenge, parseNativeEmailChangeReceipt, parseNativeEmailChangeTerminalReceipt, NativeEmailChangeTerminalError } from './native-auth-protocol.ts';
 import type { NativeEmailChangeCommand } from './native-auth-protocol.ts';
 import type { PublicEntryOwnership } from './public-links.ts';
@@ -116,6 +117,7 @@ export class AuthCoordinator {
   readonly cover: ProfileCoverCoordinator;
   readonly trainer: TrainerProfileCoordinator;
   readonly gameContactPreference: GameContactPreferenceCoordinator;
+  readonly notificationPreferences: NotificationPreferencesCoordinator;
   readonly gameCourtBooking: GameCourtBookingCoordinator;
   readonly gameChatEntry: GameChatEntryCoordinator;
   readonly gameCover: GameCoverCoordinator;
@@ -238,6 +240,13 @@ export class AuthCoordinator {
       read: () => this.participationRead(access => deps.api.gamePreferences(access)),
       send: (packet, authority) => this.participationRead(access => deps.api.mutateGamePreferences(access, packet), authority),
     }, deps.random);
+    this.notificationPreferences = new NotificationPreferencesCoordinator({
+      read: actor => this.participationRead(access => deps.api.notificationPreferences(access), actor),
+      send: (packet, authority, permit) => this.participationRead(access => {
+        if (!permit()) throw new ProfileError('invalid');
+        return deps.api.saveNotificationPreferences(access, packet);
+      }, authority),
+    }, deps.store, deps.random);
     // Organizer-declared court arrangement: GET/PUT principal opt-in; eligibility before private GET.
     // Permit rechecked after token await on managed pages, private GET, and PUT — not PUT-only.
     this.gameCourtBooking = new GameCourtBookingCoordinator({
@@ -746,6 +755,7 @@ export class AuthCoordinator {
     if (this.snapshot.status !== 'hydrating') {
       this.messages.setActor(actor); this.gameManagement.setActor(actor); this.profile.setActor(actor);
       this.avatar.setActor(actor); this.cover.setActor(actor); this.trainer.setActor(actor);
+      this.notificationPreferences.setActor(actor);
       this.gameContactPreference.setActor(actor); this.gameCourtBooking.setActor(actor);
       this.gameChatEntry.setActor(actor);
       this.gameCover.setActor(actor);
@@ -1632,6 +1642,7 @@ export class AuthCoordinator {
     if (forgetCreation) this.avatar.forget();
     if (forgetCreation) this.cover.forget();
     if (forgetCreation) this.trainer.forget();
+    if (forgetCreation) this.notificationPreferences.forget();
     if (forgetCreation) this.gameContactPreference.forget();
     if (forgetCreation) this.gameCourtBooking.forget();
     if (forgetCreation) this.gameChatEntry.forget();
