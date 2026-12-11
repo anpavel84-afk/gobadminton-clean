@@ -278,7 +278,7 @@ export function PlayerBrowse({owner,state,self,focused,placeLabel,cities=[],stat
       return !!token;
     }
     motion.current=null;setHolding(false);
-    exit(-1,velocity,dx);return false;
+    exit(-1,velocity,dx,null,true);return false;
   };
   const confirmWithdraw = () => {
     if(!current() || blockedRef.current || !card || requestFeedback(owner.getSnapshot(),'withdraw'))return;
