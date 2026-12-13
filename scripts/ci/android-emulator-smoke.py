@@ -19,14 +19,14 @@ import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 
-APK_URL = 'UNBOUND107_APK_URL'
-APK_SHA256 = 'UNBOUND107_APK_SHA256'
-APK_BYTES = 'UNBOUND107_APK_BYTES'
+APK_URL = 'https://files.anpavel.ru/projects/gobadminton/mobile/dev/alpha.100-arm64-v8a-8a355105688c-acb19da5e25f/GoBadminton-DEV-native-0.1.0-107-arm64.apk'
+APK_SHA256 = 'acb19da5e25f286d6755dc642283e506952b67e6b66485bf21efbbef7c5fb7da'
+APK_BYTES = 22801830
 M107 = '8a355105688ca3e31cdb6a94b7c9a6def79d6c7f'
 BASELINE = '8a355105688ca3e31cdb6a94b7c9a6def79d6c7f'
 BASE_TREE = 'c0ded93ae9a1d41efc2ea57191775394d6bf3380'
-PUBLICATION_SHA256 = 'UNBOUND107_PUBLICATION_SHA256'
-SIGN_SHA256 = 'UNBOUND107_SIGN_SHA256'
+PUBLICATION_SHA256 = '2eaf0f73569ed7134a25ed278e9b6872c501794fe1b15857e048d0c353086e60'
+SIGN_SHA256 = '02c250b2aa1b3809f5577cff7e5befb50c53cc98488b03aaa65cc9e9c0a4bd44'
 PAYLOAD = {'package.json': '6cc359e6ae89f0c4b67ac8ba600bf71b985277cc2598beb584f946aad7fce1ed', 'pnpm-lock.yaml': '58d7f4bae15a834bc1d3746f77e914087b046f72a2fd04254ea65adaeeb23160', 'apps/mobile/package.json': '903ecf8139e05963a784903b188f68da64453f8392fe266a58985946b5ad47ba', 'apps/mobile/app.json': '426adfbb15bff56b6027a7016cf8e8ffb7e16223041bbd8f495fddebca5eac9b', '.github/workflows/ci.yml': '5113da5c3dcdf943290da5a45e12c1571de59b8ff029845be28cc66c539226f0'}
 REPO = 'anpavel84-afk/gobadminton-clean'
 ALLOWED = {'.github/workflows/android-emulator-smoke.yml', 'scripts/ci/android-emulator-smoke.py', 'scripts/ci/test_android_emulator_smoke.py'}
