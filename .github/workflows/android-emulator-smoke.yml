@@ -1,0 +1,29 @@
+name: Optional Android106 emulator guest capture
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [dev]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    if: github.event.pull_request.state == 'open' && github.event.pull_request.draft == false && github.event.repository.id == 1416250340 && github.event.repository.private == false && github.event.pull_request.head.repo.id == 1416250340 && github.event.pull_request.head.repo.fork == false && github.event.pull_request.base.repo.id == 1416250340 && github.event.pull_request.head.ref == 'automation/android-emulator-522'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Owning deterministic policy tests
+        run: python3 -B scripts/ci/test_android_emulator_smoke.py
+      - name: One bound native guest capture
+        run: python3 -B scripts/ci/android-emulator-smoke.py
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android106-guest-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/android-emulator-522-evidence.zip
+          if-no-files-found: ignore
+          retention-days: 3
