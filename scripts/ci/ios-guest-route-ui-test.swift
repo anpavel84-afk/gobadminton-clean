@@ -112,7 +112,8 @@ final class GuestRoute: XCTestCase {
         capture("03-games")
         let navigation = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Основная навигация"))
         try wait("One main navigation") { navigation.count == 1 }
-        try tap("Игроки", in: navigation.element(boundBy: 0))
+        // iOS exposes the tablist label and tabs as accessibility siblings.
+        try tap("Игроки")
         let name = try field("Имя игрока")
         name.tap()
         name.typeText("UITest522Z")

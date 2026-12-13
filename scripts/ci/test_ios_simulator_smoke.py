@@ -415,6 +415,14 @@ console.log(JSON.stringify({result,objects:o,appID:app,appUnchanged:before===JSO
         self.assertIn('results.filter { $0.exists && $0.isEnabled }.count == 1',city)
         self.assertIn('matches("Выбрать Москва").count == 1',city)
 
+    def test_players_tab_query_allows_flattened_ios_navigation(self):
+        swift=(ROOT/'scripts/ci/ios-guest-route-ui-test.swift').read_text()
+        route=swift.split('capture("03-games")',1)[1].split('let name = try field("Имя игрока")',1)[0]
+        # Actual run48728851565/a1 exposes the nav label and tab as AX siblings.
+        self.assertIn('try wait("One main navigation") { navigation.count == 1 }',route)
+        self.assertIn('try tap("Игроки")',route)
+        self.assertNotRegex(route,r'try tap\("Игроки",\s*in:')
+
     def test_actual_guest_export_is_bounded_selected_and_checks_one_real_result(self):
         code=self.script.split("<<'PY_GUEST_EXPORT'\n",1)[1].split('\nPY_GUEST_EXPORT',1)[0]
         with tempfile.TemporaryDirectory() as directory:
