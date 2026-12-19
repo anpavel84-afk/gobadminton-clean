@@ -444,6 +444,49 @@ console.log(JSON.stringify({result,objects:o,appID:app,appUnchanged:before===JSO
                         with self.assertRaisesRegex(AssertionError,'One actual passing test'):exec(compile(code,'<actual guest export>','exec'),{})
                 self.assertEqual(len(list(evidence.glob('guest-*.png'))),7)
 
+    def test_durable_guest_stdout_uses_actual_summary_shape_and_closed_bounded_fields(self):
+        code=self.script.split("<<'PY_GUEST_STDOUT'\n",1)[1].split('\nPY_GUEST_STDOUT',1)[0]
+        # Relevant fields copied verbatim from actual 599 run48728851565/a1 summary.
+        actual={'result':'Failed','totalTestCount':1,'passedTests':0,'failedTests':1,'skippedTests':0,
+                'testFailures':[{'failureText':'failed - Expected native state: Игроки',
+                                 'targetName':'GuestUITests','testIdentifier':1,
+                                 'testIdentifierString':'GuestRoute/testGuestRoute()',
+                                 'testIdentifierURL':'test://com.apple.xcode/GoBadmintonDEV/GuestUITests/GuestRoute/testGuestRoute',
+                                 'testName':'testGuestRoute()'}]}
+        with tempfile.TemporaryDirectory() as directory:
+            evidence=pathlib.Path(directory);summary=evidence/'guest-summary.json'
+            def invoke(value,native='65',export='0'):
+                if value is not None:summary.write_text(json.dumps(value))
+                return subprocess.run([sys.executable,'-c',code,str(evidence),native,'0',native,export],capture_output=True,check=True)
+            self.assertEqual(invoke(None).stdout,b'')
+            for name in ['01-entry','02-city','03-games','08-failure']:(evidence/('guest-'+name+'.png')).write_bytes(b'fixture')
+            (evidence/'guest-09-private.png').write_bytes(b'private')
+            failed=invoke(actual,export='1')
+            value=json.loads(failed.stdout.decode().removeprefix('IOS_GUEST_SUMMARY '))
+            self.assertEqual(value['testFailures'],[{'failureText':actual['testFailures'][0]['failureText'],'testName':'testGuestRoute()'}])
+            self.assertEqual(value['exportedMilestones'],['01-entry','02-city','03-games','08-failure'])
+            self.assertEqual((value['nativeTestExit'],value['exportExit'],value['originalExit']),(65,1,65))
+            self.assertNotIn(b'testIdentifier',failed.stdout)
+            success=copy.deepcopy(actual);success.update(result='Passed',passedTests=1,failedTests=0,testFailures=[])
+            passed=json.loads(invoke(success,'0').stdout.decode().removeprefix('IOS_GUEST_SUMMARY '))
+            self.assertEqual((passed['result'],passed['counts']['passedTests'],passed['testFailures'],passed['nativeTestExit']),('Passed',1,[],0))
+            hostile=copy.deepcopy(actual)
+            secret='/Users/private/token=SECRET\n::error::PRIVATE'
+            hostile.update(result=secret,devicesAndConfigurations=[secret],totalTestCount=True)
+            hostile['testFailures']=[{'failureText':secret+'x'*10000,'testName':secret}]*100
+            bounded=invoke(hostile).stdout
+            redacted=json.loads(bounded.decode().removeprefix('IOS_GUEST_SUMMARY '))
+            self.assertLess(len(bounded),2048)
+            self.assertEqual(len(redacted['testFailures']),4)
+            self.assertEqual(redacted['failuresOmitted'],96)
+            self.assertNotIn('totalTestCount',redacted['counts'])
+            for private in [b'SECRET',b'/Users',b'::error::',b'private',b'devicesAndConfigurations']:self.assertNotIn(private,bounded)
+            summary.write_text('{bad JSON')
+            self.assertEqual(invoke(None).stdout,b'')
+            summary.write_bytes(b'x'*(1024*1024+1))
+            self.assertEqual(invoke(None).stdout,b'')
+        self.assertLess(self.script.index("<<'PY_GUEST_STDOUT'"),self.script.index("<<'PY_PACK'"))
+
     def test_actual_export_stage_runs_through_bounded_and_preserves_validation_failure(self):
         # Execute the real shell wrapper plus the real export stage. A direct exec of
         # the Python body cannot catch stdin being consumed by the wrapper itself.

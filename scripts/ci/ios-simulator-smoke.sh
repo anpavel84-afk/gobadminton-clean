@@ -72,6 +72,44 @@ finish() {
     bounded "$EVIDENCE/cleanup.log" 30 xcrun simctl delete "$OWN_SIMULATOR" || cleanup=$?
 
   fi
+  # Publish only closed guest diagnostics before artifact validation/expiry can hide them.
+  python3 - "$EVIDENCE" "$original" "$cleanup" "${UI_EXIT:-}" "${EXPORT_EXIT:-}" <<'PY_GUEST_STDOUT'
+import json,pathlib,sys
+evidence=pathlib.Path(sys.argv[1]);summary=evidence/'guest-summary.json'
+if not summary.is_file() or summary.is_symlink():raise SystemExit(0)
+# No raw tool text, hierarchy, device metadata, URLs or filesystem paths enter stdout.
+if summary.stat().st_size>1024*1024:raise SystemExit(0)
+try:j=json.loads(summary.read_bytes())
+except (ValueError,UnicodeError):raise SystemExit(0)
+if not isinstance(j,dict):raise SystemExit(0)
+labels={'Пропустить','Название города','One enabled Moscow result','Выбрать Москва',
+        'Settled Moscow Games','One main navigation','Игроки','Имя игрока',
+        'Actual software keyboard','Keyboard dismissed and Reset visible','Сбросить фильтры',
+        'Search reset','Профиль','Guest Help section','Помощь','Help reader','О сервисе →',
+        'About actual native version/build'}
+allowed={'failed - Expected native state: '+label for label in labels}
+allowed.update('failed - '+s for s in ['One visible native scroll view required',
+               'Actual compiled native identity missing','Ordinary About link not reached'])
+failures=j.get('testFailures',[]);failures=failures if isinstance(failures,list) else []
+selected=[]
+for failure in failures[:4]:
+    if not isinstance(failure,dict):continue
+    text=failure.get('failureText')
+    selected.append({'testName':'testGuestRoute()' if failure.get('testName')=='testGuestRoute()' else 'WITHHELD',
+                     'failureText':text if isinstance(text,str) and text in allowed else 'WITHHELD_UNRECOGNIZED_FAILURE_TEXT'})
+def exit_code(value):
+    return int(value) if value.isascii() and value.isdigit() and len(value)<=3 and int(value)<=255 else None
+counts={k:j[k] for k in ['totalTestCount','passedTests','failedTests','skippedTests']
+        if type(j.get(k)) is int and 0<=j[k]<=1000000}
+milestones=[]
+for name in ['01-entry','02-city','03-games','04-keyboard','05-reset','06-help','07-about','08-failure']:
+    p=evidence/('guest-'+name+'.png')
+    if p.is_file() and not p.is_symlink():milestones.append(name)
+print('IOS_GUEST_SUMMARY '+json.dumps({'result':j.get('result') if j.get('result') in ['Passed','Failed','Skipped','Unknown'] else 'UNKNOWN',
+      'counts':counts,'testFailures':selected,'failuresOmitted':max(0,len(failures)-4),
+      'exportedMilestones':milestones,'originalExit':exit_code(sys.argv[2]),'cleanupExit':exit_code(sys.argv[3]),
+      'nativeTestExit':exit_code(sys.argv[4]),'exportExit':exit_code(sys.argv[5])},ensure_ascii=True,separators=(',',':')))
+PY_GUEST_STDOUT
   python3 - "$EVIDENCE" "$ARTIFACT" "$original" "$cleanup" <<'PY_PACK'
 import hashlib,json,os,pathlib,re,sys,tempfile,zipfile
 evidence=pathlib.Path(sys.argv[1]);output=pathlib.Path(sys.argv[2]);original=int(sys.argv[3]);cleanup=int(sys.argv[4])
