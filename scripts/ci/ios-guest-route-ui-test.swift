@@ -79,6 +79,31 @@ final class GuestRoute: XCTestCase {
         return views[0]
     }
 
+    private func headerMatches(_ label: String) -> [XCUIElement] {
+        let views = app.scrollViews.allElementsBoundByIndex.filter { $0.exists && $0.isHittable }
+        guard views.count == 1 else { return [] }
+        let nested = views[0].descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex.filter {
+            $0.exists && $0.isEnabled && $0.isHittable && $0.elementType != .staticText
+        }
+        return matches(label).filter { candidate in
+            !nested.contains { $0.elementType == candidate.elementType && $0.label == candidate.label && $0.frame.equalTo(candidate.frame) }
+        }
+    }
+
+    private func headerAction(_ label: String, seconds: TimeInterval = 15) throws -> XCUIElement {
+        _ = try scroll()
+        try wait(label, seconds: seconds) { self.headerMatches(label).count == 1 }
+        let found = headerMatches(label)
+        guard found.count == 1 else { throw RouteFailure.invalid("Ambiguous action: " + label) }
+        return found[0]
+    }
+
+    private func tapHeader(_ label: String) throws {
+        let element = try headerAction(label)
+        guard element.isHittable && element.isEnabled else { throw RouteFailure.invalid("Action changed: " + label) }
+        element.tap()
+    }
+
     func testGuestRoute() throws {
         let version = ProcessInfo.processInfo.environment["EXPECTED_NATIVE_VERSION"] ?? ""
         let build = ProcessInfo.processInfo.environment["EXPECTED_NATIVE_BUILD"] ?? ""
@@ -132,7 +157,7 @@ final class GuestRoute: XCTestCase {
             return value.isEmpty || value == "Найти игрока"
         }
         capture("05-reset", hierarchy: true)
-        try tap("Профиль")
+        try tapHeader("Профиль")
         try wait("Guest Help section") { self.text("Помощь и документы") }
         try tap("Помощь")
         try wait("Help reader") { self.text("Всё начинается с игры") }

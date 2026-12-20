@@ -423,6 +423,45 @@ console.log(JSON.stringify({result,objects:o,appID:app,appUnchanged:before===JSO
         self.assertIn('try tap("Игроки")',route)
         self.assertNotRegex(route,r'try tap\("Игроки",\s*in:')
 
+    def test_header_profile_selector_excludes_duplicate_scroll_profile_and_keeps_nav_siblings(self):
+        # Actual Mac run50495014253: two hittable Профиль buttons; label-only uniqueness never holds.
+        # Header {{338,74},{48,48}}; in-content error-card Button {{35,583.3},{332,48.3}} inside ScrollView top 135.
+        swift=(ROOT/'scripts/ci/ios-guest-route-ui-test.swift').read_text()
+        header={'label':'Профиль','type':'button','exists':True,'enabled':True,'hittable':True,'frame':(338.0,74.0,48.0,48.0)}
+        content={'label':'Профиль','type':'button','exists':True,'enabled':True,'hittable':True,'frame':(35.0,583.3,332.0,48.3)}
+        static={'label':'Каталог для текущей сессии недоступен. Проверьте вход в профиле.','type':'staticText','exists':True,'enabled':True,'hittable':False,'frame':(35.0,540.0,332.0,40.0)}
+        scroll={'exists':True,'hittable':True,'frame':(0.0,135.0,390.0,709.0),'descendants':[content,static]}
+        elements=[header,content,static]
+        def eligible(item):
+            return item['exists'] and item['enabled'] and item['hittable'] and item['type']!='staticText'
+        def matches(label,pool):
+            return [item for item in pool if item['label']==label and eligible(item)]
+        def header_matches(label,pool,scrolls):
+            visible=[view for view in scrolls if view['exists'] and view['hittable']]
+            if len(visible)!=1: return []
+            nested=matches(label,visible[0]['descendants'])
+            return [candidate for candidate in matches(label,pool) if not any(n['type']==candidate['type'] and n['label']==candidate['label'] and n['frame']==candidate['frame'] for n in nested)]
+        self.assertEqual(matches('Профиль',elements),[header,content])
+        self.assertEqual(header_matches('Профиль',elements,[scroll]),[header])
+        extra=dict(header);extra['frame']=(20.0,74.0,48.0,48.0)
+        self.assertEqual(len(header_matches('Профиль',elements+[extra],[scroll])),2)
+        self.assertEqual(header_matches('Профиль',[content,static],[scroll]),[])
+        self.assertEqual(header_matches('Профиль',elements,[scroll,dict(scroll)]),[])
+        helper=swift.split('private func headerMatches(_ label: String)',1)[1].split('func testGuestRoute() throws',1)[0]
+        for token in ['scrollViews','exists && $0.isHittable','views.count == 1','descendants(matching: .any)','matches(label)','isEnabled','isHittable','elementType != .staticText','frame.equalTo','headerMatches(label).count == 1','Ambiguous action:','try scroll()','element.tap()']:
+            self.assertIn(token,helper)
+        reset=swift.split('capture("05-reset"',1)[1].split('try wait("Guest Help section"',1)[0]
+        self.assertIn('try tapHeader("Профиль")',reset)
+        self.assertNotIn('try tap("Профиль")',reset)
+        self.assertIn('self.matches(label, in: scope).count == 1',swift)
+        self.assertNotIn('firstMatch',swift)
+        for forbidden in ['coordinate(','launchArguments','launchEnvironment']:
+            self.assertNotIn(forbidden,swift)
+        route=swift.split('capture("03-games")',1)[1].split('let name = try field("Имя игрока")',1)[0]
+        self.assertIn('try wait("One main navigation") { navigation.count == 1 }',route)
+        self.assertIn('try tap("Игроки")',route)
+        self.assertNotRegex(route,r'try tap\("Игроки",\s*in:')
+
     def test_actual_guest_export_is_bounded_selected_and_checks_one_real_result(self):
         code=self.script.split("<<'PY_GUEST_EXPORT'\n",1)[1].split('\nPY_GUEST_EXPORT',1)[0]
         with tempfile.TemporaryDirectory() as directory:
